@@ -3,19 +3,22 @@ import {
   ArrowUpRight, ChevronRight, FlaskConical, PencilLine, Plus, Star, Tickets, Trash2, Undo2,
 } from 'lucide-react'
 import { digits } from '../domain/chart'
+import type { ExportSheet } from '../domain/exportSheet'
 import { maxName, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
 import { parseSample, toTicket, type Ticket } from '../domain/tickets'
 import type { BookControls } from './useBook'
 import { BookStatus } from './BookStatus'
 import { Dialog } from './PreviewDialog'
 import { Numbers } from './Numbers'
+import { ExportButtons, SheetPreview } from './SheetExport'
 import { TicketCheck } from './TicketCheck'
 
 type FormView =
   | { page: 'edit'; entry: Entry }
   | { page: 'favorite'; entry?: Ticket; from: 'tickets' | 'favorites' }
   | { page: 'editFavorite'; entry: Favorite }
-export type BookView = { page: 'tickets' | 'favorites' | 'check' } | FormView
+export type BookView = { page: 'tickets' | 'favorites' | 'check' }
+  | { page: 'export'; sheet: ExportSheet } | FormView
 type Props = {
   controls: BookControls
   show: (view: BookView) => void
@@ -23,7 +26,7 @@ type Props = {
 }
 const titles = {
   tickets: '本期号码单', favorites: '常用号码', edit: '编辑选注', favorite: '收藏号码',
-  editFavorite: '编辑常用号码', check: '模拟核对',
+  editFavorite: '编辑常用号码', check: '模拟核对', export: '图片预览',
 }
 const origins = { manual: '手选', random: '随机', mixed: '混合' }
 const format = (ticket: Ticket) => ticket.reds.map(digits).join(' ') + ' + ' + digits(ticket.blue)
@@ -75,6 +78,8 @@ function BookLinks({ controls, show }: Props) {
     {!!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
       <FlaskConical size={15} />模拟核对
     </button>}
+    <ExportButtons sheet={controls.book} disabled={controls.blocked}
+      preview={sheet => show({ page: 'export', sheet })} />
   </div>
 }
 
@@ -177,6 +182,9 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
   const { controls, show } = props
   const { book, warning } = controls
   const back = () => show({ page: 'tickets' })
+  if (view.page === 'export') return <Dialog className="export-dialog" title={titles.export} close={close}>
+    <SheetPreview sheet={view.sheet} back={back} />
+  </Dialog>
   return <Dialog className="book-dialog" title={titles[view.page]} close={close}>
     {view.page === 'check' ? <TicketCheck sheet={book} back={back} /> :
       <div className="dialog-list" key={view.page}>

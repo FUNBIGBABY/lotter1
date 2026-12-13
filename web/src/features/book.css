@@ -16,7 +16,7 @@
 .book-head h2 span { color: #ba471e; background: #fff1e8; padding: 2px 9px; border-radius: 16px; font-size: 12px; }
 .book-head p { margin: 0; padding: 0; }
 .book-links { margin-left: auto; gap: 18px; }
-.book-links button:first-child, .book-back { color: #685c50; font-size: 13px; font-weight: 550; min-height: 34px; }
+.book-links > button:first-child, .book-back { color: #685c50; font-size: 13px; font-weight: 550; min-height: 34px; }
 .book-links .lucide-star, .row-tools .starred { color: #c27b25; }
 .row-tools .starred { fill: #ffd28a; }
 .shelf-empty, .library-empty { color: #81766d; font-size: 13px; }
@@ -92,7 +92,7 @@
 .edit-form p[role=alert] { color: #bd3427; }
 .form-actions { justify-content: flex-end; gap: 10px; margin: 18px 0 3px; }
 @media (hover:hover) {
-  .book-links button:hover, .row-tools button:enabled:hover, .book-back:hover { color: var(--accent-ink); }
+  .book-links > button:hover, .row-tools button:enabled:hover, .book-back:hover { color: var(--accent-ink); }
   .row-tools button:enabled:hover { background: #fff3ec; }
   .book-warning button:hover, .undo-removal button:hover { text-decoration: underline; }
 }
@@ -108,7 +108,7 @@
   .book-head h2 { font-size: 15px; gap: 6px; }
   .book-head h2 span { padding: 1px 7px; }
   .book-links { gap: 13px; }
-  .book-links button:first-child { font-size: 12px; gap: 5px; }
+  .book-links > button:first-child { font-size: 12px; gap: 5px; }
   .book-status { font-size: 11px; gap: 3px; }
   .shelf-empty { font-size: 12px; line-height: 1.7; }
   .book-row { grid-template-columns: 1fr auto; gap: 7px; padding: 9px 0 14px; }

@@ -1,0 +1,164 @@
+import { readFile } from 'node:fs/promises'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true })
+const preview = (page: Page) => page.getByTestId('export-preview')
+const filename = '拾彩-双色球-2026143.png'
+
+async function downloadPNG(page: Page, action: () => Promise<void>, name = filename) {
+  const [download] = await Promise.all([page.waitForEvent('download'), action()])
+  expect(download.suggestedFilename()).toBe(name)
+  const png = await readFile(await download.path())
+  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+  expect(png.readUInt32BE(16)).toBe(1080)
+  expect(png.readUInt32BE(20)).toBeGreaterThan(0)
+  return png.readUInt32BE(20)
+}
+
+test('空单提示先确认，五注直接下载 PNG，序号和球号保持原顺序且不包含半注草稿', async ({ page }) => {
+  await page.goto('/')
+  const save = button(page, '保存图片')
+  await save.click()
+  await expect(page.getByText(/请先加入至少一注号码/)).toBeVisible()
+  const row = page.getByTestId('pick-row')
+  const saved = page.getByTestId('saved-ticket')
+  for (const [index, blue] of [5, 2, 8, 1, 9].entries()) {
+    await row.locator('[data-ball=blue-' + blue + ']').click()
+    await button(page, '随机补齐').click()
+    await button(page, '加入号码单').click()
+    await expect(saved).toHaveCount(index + 1)
+  }
+  await row.locator('[data-ball=red-33]').click()
+  const expected = await saved.evaluateAll(rows => rows.flatMap((item, index) => [
+    String(index + 1).padStart(2, '0'), ...Array.from(item.querySelectorAll('.ball'), el => el.textContent),
+  ]))
+  // Observe the real canvas text without replacing the PNG encoder or depending on pixel coordinates.
+  const drawn = await page.evaluateHandle(() => {
+    const labels: string[] = []
+    const fill = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (...args) {
+      labels.push(args[0])
+      fill.apply(this, args)
+    }
+    return labels
+  })
+  await downloadPNG(page, () => save.click())
+  const labels = await drawn.jsonValue()
+  expect(labels.filter(label => /^\d{2}$/.test(label))).toEqual(expected)
+  const text = labels.join(' ')
+  for (const value of ['拾彩', '2026143', '2026-12-13', '演示', '个人选号记录，非彩票凭证']) {
+    expect(text).toContain(value)
+  }
+  expect(text).toMatch(/共\s*5\s*注/)
+  await expect(row.locator('[aria-pressed=true] .digit')).toHaveText(['33'])
+})
+
+test('预览生成失败后可重新生成，保留原注', async ({ page }) => {
+  await page.goto('/')
+  await button(page, '随机一注').click()
+  await button(page, '加入号码单').click()
+  const saved = page.getByTestId('saved-ticket')
+  await expect(saved).toHaveCount(1)
+  const balls = await saved.locator('.ball').allTextContents()
+  const encoder = await page.evaluateHandle(() => {
+    const original = HTMLCanvasElement.prototype.toBlob
+    HTMLCanvasElement.prototype.toBlob = callback => callback(null)
+    return original
+  })
+  await button(page, '预览图片').click()
+  const retry = button(page, '重新生成')
+  await expect(retry).toBeVisible()
+  await encoder.evaluate(original => { HTMLCanvasElement.prototype.toBlob = original })
+  await retry.click()
+  await expect(preview(page)).toHaveJSProperty('naturalWidth', 1080)
+  await button(page, '关闭').click()
+  await expect(saved.locator('.ball')).toHaveText(balls)
+})
+
+test('16 注分成两张，跨页序号连续，窄屏和横屏都能下载当前页', async ({ page }) => {
+  test.setTimeout(90_000)
+  await page.goto('/')
+  for (let n = 1; n <= 16; n++) {
+    await page.getByTestId('pick-row').locator('[data-ball=blue-' + n + ']').click()
+    await button(page, '随机补齐').click()
+    await button(page, '加入号码单').click()
+    await expect(page.getByTestId('saved-ticket')).toHaveCount(n)
+  }
+  await button(page, '保存图片').click()
+  const dialog = page.getByRole('dialog')
+  const next = button(dialog, '下一张')
+  const prev = button(dialog, '上一张')
+  const save = button(dialog, '下载当前图片')
+  await expect(prev).toBeDisabled()
+  await expect(preview(page)).toHaveAttribute('alt', /第1注.*第15注/)
+  await expect(preview(page)).not.toHaveAttribute('alt', /第16注/)
+  await page.setViewportSize({ width: 320, height: 700 })
+  await expect(save).toBeInViewport()
+  const tall = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第01页-共02页.png')
+  await next.click()
+  await expect(next).toBeDisabled()
+  await expect(preview(page)).toHaveAttribute('alt', /第16注.*蓝球 16/)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await expect(save).toBeInViewport()
+  const short = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第02页-共02页.png')
+  expect(short).toBeLessThan(tall)
+  await prev.click()
+  await expect(preview(page)).toHaveJSProperty('naturalHeight', tall)
+  await button(dialog, '返回号码单').click()
+  await expect(dialog.getByTestId('ticket-entry')).toHaveCount(16)
+})
+
+test.describe('手机保存图片', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  async function oneTicket(page: Page) {
+    await page.goto('/')
+    await button(page, '随机一注').tap()
+    await button(page, '加入号码单').tap()
+    await expect(page.getByTestId('saved-ticket')).toHaveCount(1)
+  }
+
+  test('系统不支持文件分享时，从号码单弹窗仍可预览及下载', async ({ page }) => {
+    await page.addInitScript(() => Object.assign(navigator, { canShare: () => false, share: async () => {} }))
+    await oneTicket(page)
+    await page.getByRole('navigation').getByRole('button', { name: /号码单/ }).tap()
+    const dialog = page.getByRole('dialog')
+    await button(dialog, '保存图片').tap()
+    await expect(preview(page)).toBeVisible()
+    await expect(preview(page)).toHaveJSProperty('naturalWidth', 1080)
+    await expect(button(dialog, '系统分享')).toBeHidden()
+    await downloadPNG(page, () => button(dialog, '下载图片').tap())
+  })
+
+  test('取消分享或系统拒绝时保留预览，重试发送 PNG，不能将分享等同于保存到相册', async ({ page }) => {
+    await oneTicket(page)
+    const attempts = await page.evaluateHandle(() => {
+      const files: string[] = []
+      Object.assign(navigator, {
+        canShare: (data: ShareData) => data.files?.[0]?.type === 'image/png',
+        share: async (data: ShareData) => {
+          const file = data.files?.[0]
+          if (!(file instanceof File) || !file.size || file.type !== 'image/png') throw new Error('缺少 PNG 文件')
+          files.push(file.name)
+          if (files.length === 1) throw new DOMException('cancel', 'AbortError')
+          if (files.length === 2) throw new DOMException('denied', 'NotAllowedError')
+        },
+      })
+      return files
+    })
+    await button(page, '保存图片').tap()
+    const dialog = page.getByRole('dialog')
+    const share = button(dialog, '系统分享')
+    for (const message of ['已取消分享', '分享失败']) {
+      await share.tap()
+      await expect(dialog).toContainText(message)
+      await expect(dialog).not.toContainText(/已保存[到至]相册|保存成功/)
+      await expect(preview(page)).toBeVisible()
+    }
+    await share.tap()
+    await expect.poll(() => attempts.jsonValue()).toEqual([filename, filename, filename])
+    await expect(dialog).not.toContainText(/已保存[到至]相册|保存成功|分享失败/)
+    await button(dialog, '关闭').tap()
+    await expect(page.getByTestId('saved-ticket')).toHaveCount(1)
+  })
+})
