@@ -1,0 +1,116 @@
+import { hasResult, type Draw } from '../domain/draw'
+import type { components, operations } from './api.generated'
+import type { ReadonlyDataset } from './draws'
+
+type Api = components['schemas']
+type Issue = Api['Issue']
+type Query = operations['getDraws']['parameters']['query']
+
+class Changed extends Error {}
+export class DrawFailure extends Error {}
+
+function check(ok: unknown): asserts ok {
+  if (!ok) throw new DrawFailure('期次或号码未通过校验，请稍后重试。')
+}
+
+function instant(time: string | null) {
+  check(time && /T.*(Z|[+-]\d\d:\d\d)$/.test(time) && Number.isFinite(Date.parse(time)))
+  return Date.parse(time)
+}
+
+function draw(row: Issue): Draw {
+  check(typeof row.code === 'string' && /^[0-9]+$/.test(row.code) &&
+    (row.previous_code === null || (typeof row.previous_code === 'string' &&
+      /^[0-9]+$/.test(row.previous_code) && row.previous_code !== row.code)))
+  check(typeof row.gap_before === 'boolean' && (!row.gap_before || row.previous_code === null))
+  check(/^\d{4}-\d{2}-\d{2}$/.test(row.draw_date) && Number.isFinite(Date.parse(row.draw_date)) &&
+    new Date(row.draw_date).toISOString().slice(0, 10) === row.draw_date)
+  const item: Draw = {
+    code: row.code, date: row.draw_date, previousCode: row.previous_code,
+    gapBefore: row.gap_before, resultState: row.result_state, reds: row.reds, blue: row.blue,
+  }
+  check(Array.isArray(row.reds))
+  if (row.result_state === 'verified') {
+    check(hasResult(item) && row.version !== null && Number.isSafeInteger(row.version) && row.version > 0)
+  } else {
+    check((row.result_state === 'pending' || row.result_state === 'review') &&
+      row.version === null && row.reds.length === 0 && row.blue === null)
+  }
+  return item
+}
+
+async function request<T>(url: string, signal: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal, cache: 'no-store', credentials: 'omit' })
+  if (!res.ok) {
+    const failure: Api['Failure'] | null = await res.json().catch(() => null)
+    if (res.status === 409 && failure?.error?.code === 'STALE_GENERATION') throw new Changed()
+    throw new DrawFailure(res.status === 503 ? '开奖数据暂不可用，请稍后重试。' : '未能读取期次，请重试。')
+  }
+  return res.json()
+}
+
+async function loadWindow(signal: AbortSignal): Promise<ReadonlyDataset> {
+  const state = await request<Api['State']>('/api/v1/state', signal)
+  const { source, generation, server_now: serverNow, history_count: count, current_issue: current } = state
+  const now = instant(serverNow)
+  check((source === 'sample' || source === 'snapshot') && Number.isSafeInteger(generation) && generation > 0)
+  check(Number.isInteger(count) && count >= 0 && count <= 100)
+  const next = current === null ? null : draw(current)
+  if (current) {
+    check(current.schedule_state === 'verified' && current.result_state === 'pending' &&
+      instant(current.selection_from) <= now && now < instant(current.cutoff_at))
+  }
+  const latest = state.latest_draw === null ? null : draw(state.latest_draw)
+  if (latest) check(hasResult(latest))
+  const pending = new Map<string, Draw>()
+  for (const issue of state.pending_issues) {
+    const item = draw(issue)
+    check(!hasResult(item) && !pending.has(item.code) && item.code !== next?.code && item.code !== latest?.code)
+    pending.set(item.code, item)
+  }
+  const history: Draw[] = []
+  if (count > 0) {
+    check(state.history_from && state.history_to)
+    const query: Query = { from: state.history_from, to: state.history_to, generation }
+    const params = new URLSearchParams({ ...query, generation: String(generation) })
+    const result = await request<Api['Draws']>('/api/v1/draws?' + params, signal)
+    if (source !== result.source || generation !== result.generation ||
+        (next?.code ?? null) !== result.current_code) throw new Changed()
+    check(result.draws.length === count && result.draws[0].code === query.from &&
+      result.draws[count - 1].code === query.to)
+    const seen = new Set<string>()
+    for (const row of result.draws) {
+      const item = draw(row)
+      const preceding = history.at(-1)
+      check(item.code !== next?.code && !seen.has(item.code))
+      const waiting = pending.get(item.code)
+      check(waiting ? waiting.resultState === item.resultState && waiting.date === item.date : hasResult(item))
+      if (preceding) check(item.date > preceding.date && (item.gapBefore || item.previousCode === preceding.code))
+      seen.add(item.code)
+      history.push(item)
+    }
+    const last = history[count - 1]
+    for (const item of pending.values()) check(seen.has(item.code) || item.date < history[0].date)
+    if (next) check(next.date > last.date && (next.gapBefore || next.previousCode === last.code))
+    const confirmed = [...history].reverse().find(hasResult)
+    if (confirmed) check(latest && confirmed.code === latest.code && confirmed.blue === latest.blue &&
+      confirmed.reds.join() === latest.reds.join() && confirmed.date === latest.date)
+    else if (latest) check(latest.date < history[0].date)
+  } else {
+    check(state.history_from === null && state.history_to === null && latest === null && !pending.size)
+  }
+  return { history, latest, next, generation, serverNow, source }
+}
+
+// A new generation or a cutoff between the two reads invalidates the entire pair.
+export async function loadDraws(signal: AbortSignal): Promise<ReadonlyDataset> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await loadWindow(signal)
+    } catch (error) {
+      if (error instanceof Changed && !attempt) continue
+      if (error instanceof Changed) throw new DrawFailure('期次正在更新，请稍后重试。')
+      throw error
+    }
+  }
+}

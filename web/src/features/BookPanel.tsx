@@ -3,6 +3,7 @@ import {
   ArrowUpRight, ChevronRight, FlaskConical, PencilLine, Plus, Star, Tickets, Trash2, Undo2,
 } from 'lucide-react'
 import { digits } from '../domain/chart'
+import type { Draw } from '../domain/draw'
 import type { ExportSheet } from '../domain/exportSheet'
 import { maxName, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
 import { parseSample, toTicket, type Ticket } from '../domain/tickets'
@@ -20,6 +21,7 @@ type FormView =
 export type BookView = { page: 'tickets' | 'favorites' | 'check' }
   | { page: 'export'; sheet: ExportSheet } | FormView
 type Props = {
+  next: Draw
   controls: BookControls
   show: (view: BookView) => void
   review: (item: Entry | Favorite) => void
@@ -72,13 +74,13 @@ function TicketRows({ controls, review, show, dialog = false }: Props & { dialog
   </>
 }
 
-function BookLinks({ controls, show }: Props) {
+function BookLinks({ controls, show, next }: Props) {
   return <div className="book-links">
     <button onClick={() => show({ page: 'favorites' })}><Star size={16} />常用号码</button>
     {!!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
       <FlaskConical size={15} />模拟核对
     </button>}
-    <ExportButtons sheet={controls.book} disabled={controls.blocked}
+    <ExportButtons sheet={controls.book} next={next} disabled={controls.blocked}
       preview={sheet => show({ page: 'export', sheet })} />
   </div>
 }
@@ -186,7 +188,7 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
     <SheetPreview sheet={view.sheet} back={back} />
   </Dialog>
   return <Dialog className="book-dialog" title={titles[view.page]} close={close}>
-    {view.page === 'check' ? <TicketCheck sheet={book} back={back} /> :
+    {view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
         {view.page === 'tickets' && <>

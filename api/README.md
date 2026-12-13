@@ -1,0 +1,81 @@
+# 拾彩期次与开奖接口
+
+[开发任务 G01](../docs/DEVELOPMENT_PLAN.md) · [来源核对 S02](../docs/DRAW_SOURCES.md) · [OpenAPI](./openapi.json)
+
+本机只读服务，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
+
+## 在本机试用
+
+仓库根目录，Python 3.12、Node.js 24。以下命令适用于 Windows PowerShell。首次安装依赖后，启动两个只监听回环地址的进程。
+
+```powershell
+python -m venv api/.venv
+api/.venv/Scripts/python.exe -m pip install -r api/requirements.lock
+npm --prefix web ci
+```
+
+在第一个终端以前台方式启动 API，默认使用固定样本。按 Ctrl+C 停止。
+
+```powershell
+Set-Location api
+.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+在第二个终端从仓库根目录启动前端。
+
+```powershell
+npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+打开[本机联调页](http://127.0.0.1:5173/?source=api)。开发服务器将 `/api/v1/state` 和 `/api/v1/draws` 代理到 8010。接口失败会提示重试。只有开发模式识别 `?source=api`，地址参数不控制快照路径或服务端时钟。[普通演示页](http://127.0.0.1:5173/) 和两个离线 HTML 不需要后端。普通演示、手机试用、接口样本和文件快照使用不同的 IndexedDB 名称。
+
+## 切换数据源
+
+停止 API，在 `api/` 下选择一种配置，再运行上面的 Uvicorn 命令。切换配置后刷新联调页。
+
+**查看核对过的历史**　[三个例子](./examples/history.json) 取自 [S02 交叉核对记录](../docs/DRAW_SOURCES.md)。第 2026114 期和第 2026142 期不连续，后者与 2026143 相邻。这个文件只记录三期已公布结果，没有填入未经确认的销售时间或下一期。页面显示只读历史。文件中的时间记录本次本机构建和核对，官方发布时间未知。
+
+```powershell
+Remove-Item Env:SHICAI_SAMPLE_PHASE -ErrorAction SilentlyContinue
+$env:SHICAI_SNAPSHOT = 'examples/history.json'
+```
+
+**测试切期和更正**　使用[固定样本和模拟事件](../fixtures/README.md)，按下表选择一个阶段。每次读取同一模拟时刻。阶段切换通过重启测试服务完成，不改系统时间。默认阶段为 `published`。
+
+```powershell
+Remove-Item Env:SHICAI_SNAPSHOT -ErrorAction SilentlyContinue
+$env:SHICAI_SAMPLE_PHASE = 'waiting'
+```
+
+| 阶段 | 当前试选 | 最近核实 | 可观察结果 |
+| --- | --- | --- | --- |
+| `before` | 2026142 | 2026141 | 距模拟截止 1 毫秒，查不到 142 期结果 |
+| `waiting` | 2026143 | 2026141 | 恰好截止，142 期显示待开奖，不跨该期连线 |
+| `published` | 2026143 | 2026142 | 142 期结果版本 1，蓝球 08 |
+| `corrected` | 2026143 | 2026142 | 模拟更正为版本 2，蓝球 09 |
+
+**注意**　样本中的 17:00 和更正只用于测试。`2026143` 是演示选号期，在三期历史文件中已开奖。两套数据不会合并。文件模式每个请求独立读取一份 JSON 和一次当前时间。两项环境变量不能同时设置。文件缺失、损坏或发布时间在未来时返回 503，不回退到演示数据。
+
+## 接口约定
+
+- `GET /api/v1/state` 不接受参数。`server_now` 含时区，`current_issue` 只在有已核实安排且处于 `[selection_from, cutoff_at)` 时存在。`pending_issues` 包含已截止待开奖及核验中的期次。`latest_draw` 指向最近仍可信的结果。各字段可指向不同期号。`history_from`、`history_to` 和 `history_count` 标明最近最多 100 期的范围，空历史的两个端点为 null。
+- `GET /api/v1/draws?from=2026114&to=2026143&generation=1` 是三期文件的例子。期号保留数字字符串格式，两端都包含，按档案中的顺序查找，可指定更早区间。超出 100 行、端点倒置返回 400，未知或未公开期号返回 404，参数错误返回 422。缺口用 `gap_before=true` 和空前驱标明，不填造期号。待开奖和核验中不返回任何号码或旧版本。
+- 前端先读状态，再用相同 `generation` 请求范围。遇到 409 `STALE_GENERATION`、数据源变化或两次请求之间 `current_code` 变化，丢弃整组并重取一次。仍不一致时提示重试。同一版本也可能跨截止。请求组最长等待 10 秒。
+- 响应禁用缓存。`X-Request-ID` 与正文 `request_id` 相同。错误包含 `error.code`、`error.message`、`error.retryable`，不会把本地路径或上游记录放入错误正文。
+- [文件模型](./app/models.py) 校验期次顺序、前驱、时区、时间窗口和版本记录。红球须为六个严格递增的整数，蓝球为一个范围内整数。`generation` 由供数方在发布内容变化时递增，`version` 是单期结果版本。正式快照应位于 Web 静态目录之外。本轮只实现读取与校验，正式来源适配、摘要、定时补查、互斥、冲突隔离和原子发布留在 G02。
+
+联调页面只反映读取时的状态，普通演示和联调版均未开放正式选号。长时间停留时的自动校时、截止锁定和旧稿处理留在 G06，自动核对与更正留在 G07。真机验证及正式数据使用条件仍待确认。
+
+## 复验与更新契约
+
+从仓库根目录执行。后端测试在进程内访问 API，不需额外启动服务。前端端到端测试使用独立端口和受控响应。
+
+```powershell
+Set-Location api
+.venv/Scripts/python.exe -m pytest -q
+Set-Location ..
+npm --prefix web run api:check
+npm --prefix web run test:e2e -- api.spec.ts --workers=1
+```
+
+修改接口后，在 `api/` 运行 `.venv/Scripts/python.exe -m app.contract`，再在仓库根目录运行 `npm --prefix web run api:types`。将更新后的 `api/openapi.json` 与 `web/src/data/api.generated.ts` 一起提交，再执行上述复验。

@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "api:types": "openapi-typescript ../api/openapi.json -o src/data/api.generated.ts",
+    "api:check": "npm run api:types -- --check",
     "build": "tsc --noEmit && vite build",
     "build:offline": "npm run build && node scripts/standalone.mjs",
     "build:mobile": "npm run build:offline && node scripts/mobile-trial.mjs",
@@ -26,6 +28,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.2",
+    "openapi-typescript": "7.13.0",
     "tailwindcss": "^4.1.18",
     "typescript": "~5.9.3",
     "vite": "^7.3.1",

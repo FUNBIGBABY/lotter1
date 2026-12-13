@@ -1,0 +1,94 @@
+import logging
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.exceptions import HTTPException
+
+from .models import MAX_HISTORY, Code, Draws, Failure, Revision, State
+from .service import ApiError, View
+from .source import Feed, configured_feed
+
+
+def create_app(feed: Feed | None = None) -> FastAPI:
+    source = feed or configured_feed()
+    api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None)
+
+    def problem(request: Request, exc: ApiError) -> JSONResponse:
+        body = Failure(request_id=request.state.request_id, error=exc.problem)
+        return JSONResponse(body.model_dump(mode="json"), status_code=exc.status)
+
+    @api.middleware("http")
+    async def headers(request: Request, call_next):
+        request.state.request_id = uuid4()
+        try:
+            response = await call_next(request)
+        except Exception:
+            logging.getLogger(__name__).exception("Request %s failed", request.state.request_id)
+            response = problem(request, ApiError(500, "INTERNAL_ERROR", "期次服务暂不可用", True))
+        response.headers["X-Request-ID"] = str(request.state.request_id)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @api.exception_handler(ApiError)
+    async def api_error(request: Request, exc: ApiError):
+        return problem(request, exc)
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid(request: Request, _exc):
+        return problem(request, ApiError(422, "INVALID_QUERY", "请提供有效的起止期号和版本号"))
+
+    @api.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        if exc.status_code == 405:
+            return problem(request, ApiError(405, "METHOD_NOT_ALLOWED", "仅支持读取"))
+        return problem(request, ApiError(404, "NOT_FOUND", "未找到该接口"))
+
+    def load() -> View:
+        try:
+            snapshot = source.read()
+        except (OSError, ValidationError) as exc:
+            raise ApiError(503, "SNAPSHOT_UNAVAILABLE", "开奖数据暂不可用，请稍后重试", True) from exc
+        return View(snapshot, source.now())
+
+    errors = {422: {"model": Failure, "description": "参数错误"},
+              500: {"model": Failure, "description": "服务异常"},
+              503: {"model": Failure, "description": "快照不可用"}}
+
+    @api.get("/api/v1/state", responses=errors, operation_id="getState", summary="读取期次与最近历史范围")
+    def state(request: Request) -> State:
+        if request.query_params:
+            raise ApiError(422, "INVALID_QUERY", "状态接口不接受查询参数")
+        view = load()
+        window = view.history[-MAX_HISTORY:]
+        return State(
+            request_id=request.state.request_id, source=source.source, generation=view.generation,
+            server_now=view.now, current_issue=view.current,
+            pending_issues=[d for d in view.history if d.result_state != "verified"],
+            latest_draw=next((d for d in reversed(view.history) if d.result_state == "verified"), None),
+            history_from=window[0].code if window else None,
+            history_to=window[-1].code if window else None, history_count=len(window),
+        )
+
+    @api.get("/api/v1/draws", operation_id="getDraws", summary="读取同版本历史，含起止期和待核验期",
+             responses={**errors, 400: {"model": Failure}, 404: {"model": Failure},
+                        409: {"model": Failure}})
+    def draws(request: Request, start: Annotated[Code, Query(alias="from")],
+              to: Code, generation: Revision) -> Draws:
+        if (len(request.query_params.multi_items()) != 3 or
+                request.query_params.get("generation") != str(generation)):
+            raise ApiError(422, "INVALID_QUERY", "请仅提供一组起止期号和版本号")
+        view = load()
+        return Draws(
+            request_id=request.state.request_id, source=source.source, generation=view.generation,
+            current_code=view.current.code if view.current else None,
+            draws=view.select(start, to, generation),
+        )
+
+    return api
+
+
+app = create_app()

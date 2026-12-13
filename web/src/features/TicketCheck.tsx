@@ -1,20 +1,21 @@
 import { useState } from 'react'
 import { ArrowLeft, FlaskConical } from 'lucide-react'
-import { previewNext } from '../data/preview'
+import type { Draw } from '../domain/draw'
 import { digits } from '../domain/chart'
 import { checkSheet, parseSample, type Sheet, type Ticket } from '../domain/tickets'
 import { Numbers } from './Numbers'
 
-type Props = { sheet: Sheet; back: () => void }
+type Props = { sheet: Sheet; next: Draw; back: () => void }
 
 const example = '02 05 08 12 17 26 + 09'
 
-export function TicketCheck({ sheet, back }: Props) {
+export function TicketCheck({ sheet, next, back }: Props) {
   const [text, setText] = useState('')
   const [error, setError] = useState(false)
   const [sample, setSample] = useState<Ticket | null>(null)
   // This panel never publishes a result or writes to the real ticket list.
-  const matches = sample && checkSheet(sheet, { ...previewNext, ...sample })
+  const { code, date, previousCode } = next
+  const matches = sample && checkSheet(sheet, { code, date, previousCode, ...sample })
 
   function edit(value: string) {
     setText(value)

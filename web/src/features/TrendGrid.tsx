@@ -29,7 +29,10 @@ const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
   const valid = hasResult(draw)
   return (
     <div className="matrix-row history-row" role="row" data-code={draw.code} data-testid="draw-row">
-      <div className="fixed-col" role="rowheader" title={draw.date}>{draw.code}</div>
+      <div className="fixed-col" role="rowheader" title={draw.date}>
+        {draw.code}
+        {!valid && <span className="pending">{draw.resultState === 'review' ? '核验中' : '待开奖'}</span>}
+      </div>
       {columns.map(({ color, n, id, label }) => {
         const hit = valid && (color === 'red' ? draw.reds.includes(n) : draw.blue === n)
         return (
@@ -40,7 +43,6 @@ const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
           </div>
         )
       })}
-      {!valid && <span className="pending">待开奖</span>}
     </div>
   )
 })
@@ -268,7 +270,7 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
             <span className="usage"><MousePointerClick size={15} />
               {editing ? '标记模式 · 点「完成」后继续选号' :
                 picker.mode !== 'pick' ? '规则仅对当前这一注生效' :
-                connected && !adjacent ? '需要包含上期开奖才会显示试选连线' :
+                connected && !adjacent ? '仅连接紧邻且已核实的上期开奖' :
                 <>点击下一期号码试选{connected && <span className="wide-note">，选满六个红球后显示红色虚线</span>}</>}
             </span>
           </>}

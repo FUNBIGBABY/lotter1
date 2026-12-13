@@ -1,0 +1,56 @@
+"""Project a private snapshot onto the public history at a single server instant."""
+
+from datetime import datetime
+
+from .models import MAX_HISTORY, Issue, Problem, Record, Snapshot
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str, retryable: bool = False):
+        self.status = status
+        self.problem = Problem(code=code, message=message, retryable=retryable)
+
+
+def public_issue(record: Record, gap: bool) -> Issue:
+    # A disputed revision remains in the archive, never in the public result.
+    result = record.revisions[-1] if record.result_state == "verified" else None
+    verified = record.schedule_state == "verified"
+    return Issue(
+        code=record.code, draw_date=record.draw_date, previous_code=None if gap else record.previous_code,
+        gap_before=gap, schedule_state=record.schedule_state,
+        selection_from=record.selection_from if verified else None,
+        cutoff_at=record.cutoff_at if verified else None, result_state=record.result_state,
+        version=result.version if result else None, reds=result.reds if result else [],
+        blue=result.blue if result else None,
+    )
+
+
+class View:
+    def __init__(self, snapshot: Snapshot, now: datetime):
+        if snapshot.published_at > now:
+            raise ApiError(503, "SNAPSHOT_UNAVAILABLE", "快照时间晚于服务时间，请稍后重试", True)
+        self.generation = snapshot.generation
+        self.now = now
+        self.current: Issue | None = None
+        self.history: list[Issue] = []
+        for index, record in enumerate(snapshot.issues):
+            verified = record.schedule_state == "verified"
+            closed = record.sealed_at is not None or (verified and now >= record.cutoff_at)
+            gap = index > 0 and (not self.history or record.previous_code != self.history[-1].code)
+            if closed:
+                self.history.append(public_issue(record, gap))
+            elif verified and record.selection_from <= now and record.result_state == "pending":
+                self.current = public_issue(record, gap)
+
+    def select(self, start: str, end: str, generation: int) -> list[Issue]:
+        if generation != self.generation:
+            raise ApiError(409, "STALE_GENERATION", "开奖数据已更新，请重新读取期次", True)
+        positions = {d.code: i for i, d in enumerate(self.history)}
+        if start not in positions or end not in positions:
+            raise ApiError(404, "UNKNOWN_ISSUE", "所选期号不在可查历史范围内")
+        left, right = positions[start], positions[end]
+        if left > right:
+            raise ApiError(400, "INVALID_RANGE", "起始期不能晚于结束期")
+        if right - left >= MAX_HISTORY:
+            raise ApiError(400, "RANGE_TOO_LARGE", "单次最多查询 100 期")
+        return self.history[left:right + 1]

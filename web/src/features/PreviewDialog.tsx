@@ -1,11 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { previewHistory } from '../data/preview'
+import type { DrawDataset } from '../data/draws'
+import { hasResult } from '../domain/draw'
 import { Numbers } from './Numbers'
 
 export type Panel = 'history' | 'guide'
 const names = { history: '开奖历史', guide: '使用指南' }
-const descending = [...previewHistory].reverse()
 
 type DialogProps = { title: string; close: () => void; children: ReactNode; className?: string }
 export function Dialog({ title, close, children, className }: DialogProps) {
@@ -28,7 +28,7 @@ export function Dialog({ title, close, children, className }: DialogProps) {
   )
 }
 
-export function PreviewDialog({ panel, close }: { panel: Panel; close: () => void }) {
+export function PreviewDialog({ panel, data, close }: { panel: Panel; data: DrawDataset; close: () => void }) {
   return (
     <Dialog title={names[panel]} close={close}>
       {panel === 'guide' && <div className="guide-body">
@@ -57,13 +57,16 @@ export function PreviewDialog({ panel, close }: { panel: Panel; close: () => voi
         <h3>查看不同期次</h3>
         <p>可切换近期范围或自选起止期。长表上下滚动查看更多记录，点击「回到选号」回到底部。切换范围保留当前选择。</p>
         <h3>关于预览</h3>
-        <p>当前使用固定样本，包含模拟数据，不代表实时开奖。号码单为个人记录，非彩票凭证。走势图仅供记录和复盘，不能提高中奖概率。</p>
+        <p>{data.source === 'offline' ? '当前使用固定样本，包含模拟数据，不代表实时开奖。' :
+          '页面展示打开时读取的演示数据。刷新页面可重新读取，开奖结果以官方公告为准。'}
+          号码单为个人记录，非彩票凭证。走势图仅供记录和复盘，不能提高中奖概率。</p>
       </div>}
       {panel === 'history' && <div className="dialog-list">
-        <p>共 {descending.length} 期演示数据，按期号从新到旧排列</p>
-        {descending.map(d => <div key={d.code} className="entry">
+        <p>共 {data.history.length} 期演示数据，从新到旧排列</p>
+        {[...data.history].reverse().map(d => <div key={d.code} className="entry">
           <span><strong>{d.code} 期</strong><small>{d.date}</small></span>
-          <Numbers pick={d} />
+          {hasResult(d) ? <Numbers pick={d} /> :
+            <span className="pending">{d.resultState === 'review' ? '核验中' : '等待官方结果'}</span>}
         </div>)}
       </div>}
     </Dialog>

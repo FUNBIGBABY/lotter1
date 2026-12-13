@@ -1,12 +1,48 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { previewHistory, previewNext } from './data/preview'
+import { DrawFailure, loadDraws } from './data/drawApi'
+import { HistoryOnly } from './features/HistoryOnly'
 import './styles.css'
 import './features/marks.css'
 import './features/picker.css'
 import './features/book.css'
 import './features/export.css'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode><App /></StrictMode>,
-)
+const root = createRoot(document.getElementById('root')!)
+
+async function connect() {
+  root.render(<main className="shell overview flex items-center" role="status">正在读取开奖数据…</main>)
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const data = await loadDraws(controller.signal)
+    document.documentElement.dataset.drawSource = data.source
+    root.render(
+      <StrictMode>
+        {data.next && data.history.length
+          ? <App key={data.next.code} data={{ ...data, next: data.next }} />
+          : <HistoryOnly data={data} retry={connect} />}
+      </StrictMode>,
+    )
+  } catch (error) {
+    root.render(<main className="shell surface my-8 p-6">
+      <h1>拾彩 · 开奖数据</h1>
+      <p role="alert" className="my-4">{error instanceof DrawFailure ? error.message :
+        '未能连接开奖服务，请检查本机服务和网络后重试。'}</p>
+      <button className="primary" onClick={connect}>重试</button>
+    </main>)
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+if (import.meta.env.DEV && new URLSearchParams(location.search).get('source') === 'api') {
+  void connect()
+} else {
+  root.render(<StrictMode><App data={{
+    history: previewHistory, next: previewNext, latest: previewHistory.at(-1)!,
+    source: 'offline', generation: 0, serverNow: null,
+  }} /></StrictMode>)
+}

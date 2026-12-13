@@ -3,8 +3,9 @@ import {
   ChartSpline, CircleHelp, Grid3X3, History, Maximize, Minimize,
   ShieldCheck, Tickets, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import { previewHistory, previewNext } from './data/preview'
+import type { DrawDataset } from './data/draws'
 import type { Entry, Favorite } from './domain/book'
+import { hasResult } from './domain/draw'
 import { createHistory } from './domain/picker'
 import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
 import { useBook } from './features/useBook'
@@ -18,16 +19,31 @@ import { MarkButton, MarkTools } from './features/MarkTools'
 import { useAnalysis } from './features/useAnalysis'
 import { TrendGrid } from './features/TrendGrid'
 
-const latest = previewHistory.at(-1)!
+const beijingTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
+})
 
-export function App() {
-  const analysis = useAnalysis(previewHistory, previewNext.code)
+function DrawStatus({ data }: { data: DrawDataset }) {
+  const waiting = data.history.filter(d => d.resultState === 'pending')
+  const review = data.history.filter(d => d.resultState === 'review')
+  return <div className="draw-status">
+    <strong>当前试选 第 {data.next.code} 期</strong>
+    {waiting.length > 0 && <span>第 {waiting.map(d => d.code).join('、')} 期已截止，等待官方结果</span>}
+    {review.length > 0 && <span>第 {review.map(d => d.code).join('、')} 期核验中</span>}
+    <span className="draw-source">{data.source === 'sample' ? '样本联调' : '快照联调'} · 版本 {data.generation}</span>
+    {data.serverNow && <time dateTime={data.serverNow}>读取时的北京时间 {beijingTime.format(new Date(data.serverNow))}</time>}
+  </div>
+}
+
+export function App({ data }: { data: DrawDataset }) {
+  const { history, next, latest } = data
+  const analysis = useAnalysis(history, next.code)
   const { range, connected, changeRange, changeView, editor } = analysis
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
   const [focus, setFocus] = useState(false)
   const [panel, setPanel] = useState<Panel | BookView | null>(null)
-  const controls = useBook(previewNext.code)
+  const controls = useBook(next.code)
   const saved = controls.book.picks
   const [message, setMessage] = useState('')
   const timer = useRef<number | undefined>(undefined)
@@ -66,7 +82,7 @@ export function App() {
     requestAnimationFrame(() => document.querySelector('.picker')?.scrollIntoView({ block: 'center', inline: 'nearest' }))
   }
 
-  const bookProps = { controls, show: setPanel, review }
+  const bookProps = { controls, show: setPanel, review, next }
   const close = () => setPanel(null)
   return (
     <div className={'app' + (focus ? ' focused' : '')}>
@@ -91,10 +107,13 @@ export function App() {
           <h1>双色球走势图</h1>
           <div className="latest flex items-center">
             <span className="latest-label">最新开奖</span>
-            <button onClick={() => setPanel('history')} title="查看开奖历史">第 {latest.code} 期</button>
-            <Numbers pick={latest} />
+            {latest && hasResult(latest) ? <>
+              <button onClick={() => setPanel('history')} title="查看开奖历史">第 {latest.code} 期</button>
+              <Numbers pick={latest} />
+            </> : <span>暂无已核实的开奖结果</span>}
           </div>
         </div>
+        {data.source !== 'offline' && <DrawStatus data={data} />}
 
         <section className="surface chart" aria-label="走势图" data-tool={editor.tool} data-mark-hidden={editor.hidden}>
           <div className="tools flex items-center">
@@ -102,7 +121,7 @@ export function App() {
               <button aria-pressed={connected} onClick={() => changeView(true)}><ChartSpline size={17} />七线走势</button>
               <button aria-pressed={!connected} onClick={() => changeView(false)}><Grid3X3 size={15} />号码分布</button>
             </div>
-            <RangeMenu draws={previewHistory} range={range} onChange={changeRange} />
+            <RangeMenu draws={history} range={range} onChange={changeRange} />
             <div className="options ml-auto flex items-center">
               <HighlightSwitch value={link} onChange={() => setLink(!link)} />
               <span className="divider" />
@@ -118,7 +137,7 @@ export function App() {
             </div>
           </div>
           <MarkTools analysis={analysis} />
-          <TrendGrid analysis={analysis} next={previewNext} picker={picker}
+          <TrendGrid analysis={analysis} next={next} picker={picker}
             connected={connected} link={link} zoom={zoom} onLink={() => setLink(!link)} />
         </section>
 
@@ -127,7 +146,7 @@ export function App() {
       </main>
       <footer><ShieldCheck size={14} />演示数据仅供体验，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
-      {typeof panel === 'string' && <PreviewDialog panel={panel} close={close} />}
+      {typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
       {panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
     </div>
   )

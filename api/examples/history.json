@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "generation": 1,
+  "published_at": "2026-12-14T07:29:03+08:00",
+  "issues": [
+    {
+      "code": "2026114",
+      "sort_key": 1,
+      "draw_date": "2026-10-06",
+      "previous_code": null,
+      "selection_from": null,
+      "cutoff_at": null,
+      "schedule_state": "pending",
+      "sealed_at": "2026-12-14T07:29:03+08:00",
+      "result_state": "verified",
+      "revisions": [
+        {
+          "version": 1,
+          "reds": [
+            7,
+            18,
+            23,
+            24,
+            29,
+            31
+          ],
+          "blue": 10,
+          "checked_at": "2026-12-14T07:29:03+08:00",
+          "source_ref": "https://www.gxcaipiao.com.cn/notice/detail/ssq/2026114.html"
+        }
+      ],
+      "active_version": 1
+    },
+    {
+      "code": "2026142",
+      "sort_key": 2,
+      "draw_date": "2026-12-10",
+      "previous_code": null,
+      "selection_from": null,
+      "cutoff_at": null,
+      "schedule_state": "pending",
+      "sealed_at": "2026-12-14T07:29:03+08:00",
+      "result_state": "verified",
+      "revisions": [
+        {
+          "version": 1,
+          "reds": [
+            1,
+            3,
+            5,
+            15,
+            21,
+            22
+          ],
+          "blue": 8,
+          "checked_at": "2026-12-14T07:29:03+08:00",
+          "source_ref": "https://www.gxcaipiao.com.cn/notice/detail/ssq/2026142.html"
+        }
+      ],
+      "active_version": 1
+    },
+    {
+      "code": "2026143",
+      "sort_key": 3,
+      "draw_date": "2026-12-13",
+      "previous_code": "2026142",
+      "selection_from": null,
+      "cutoff_at": null,
+      "schedule_state": "pending",
+      "sealed_at": "2026-12-14T07:29:03+08:00",
+      "result_state": "verified",
+      "revisions": [
+        {
+          "version": 1,
+          "reds": [
+            7,
+            15,
+            17,
+            21,
+            27,
+            30
+          ],
+          "blue": 14,
+          "checked_at": "2026-12-14T07:29:03+08:00",
+          "source_ref": "https://www.gxcaipiao.com.cn/notice/detail/ssq/2026143.html"
+        }
+      ],
+      "active_version": 1
+    }
+  ]
+}

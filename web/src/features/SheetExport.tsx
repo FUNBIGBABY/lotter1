@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft, ChevronLeft, ChevronRight, Download, Eye, ImageDown, RefreshCw, Share2,
 } from 'lucide-react'
-import { previewNext } from '../data/preview'
+import type { Draw } from '../domain/draw'
 import { digits } from '../domain/chart'
 import { exportPage, exportSheet, pageSize, type ExportPage, type ExportSheet } from '../domain/exportSheet'
 import type { Sheet } from '../domain/tickets'
@@ -28,11 +28,12 @@ function download(blob: Blob, filename: string) {
 
 type ButtonProps = {
   sheet: Sheet
+  next: Draw
   disabled: boolean
   preview: (sheet: ExportSheet) => void
 }
 
-export function ExportButtons({ sheet, disabled, preview }: ButtonProps) {
+export function ExportButtons({ sheet, next, disabled, preview }: ButtonProps) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const multiple = sheet.picks.length > pageSize
@@ -47,7 +48,7 @@ export function ExportButtons({ sheet, disabled, preview }: ButtonProps) {
   async function save(showPreview: boolean) {
     let copy: ExportSheet
     try {
-      copy = exportSheet(sheet, previewNext)
+      copy = exportSheet(sheet, next)
     } catch (error) {
       return setMessage(error instanceof Error ? error.message : renderError)
     }
