@@ -25,6 +25,8 @@ class RevisionEntry(Model):
     blue: Blue
     source_ref: str = Field(min_length=1)
     checked_at: AwareDatetime
+    source_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    reason: str | None = None
 
     @model_validator(mode="after")
     def check_order(self) -> Self:
@@ -50,9 +52,13 @@ class Record(IssueFields):
     sealed_at: AwareDatetime | None = None
     revisions: list[RevisionEntry] = Field(default_factory=list)
     active_version: Revision | None = None
+    result_observed_at: AwareDatetime | None = None
+    review_reason: Literal["invalid", "conflict"] | None = None
 
     @model_validator(mode="after")
     def check_record(self) -> Self:
+        if self.review_reason and self.result_state != "review":
+            raise ValueError("核验原因与状态不符")
         if self.schedule_state == "verified" and not all((
             self.selection_from, self.cutoff_at, self.schedule_source, self.schedule_checked_at,
         )):
@@ -99,7 +105,7 @@ class Snapshot(Model):
                 raise ValueError("排序与开奖日期必须严格递增")
             if issue.previous_code is not None and (not previous or issue.previous_code != previous.code):
                 raise ValueError("前驱必须是紧邻的已知期次，缺口须留空")
-            for stamp in (issue.sealed_at, issue.schedule_checked_at,
+            for stamp in (issue.sealed_at, issue.schedule_checked_at, issue.result_observed_at,
                           issue.revisions[-1].checked_at if issue.revisions else None):
                 if stamp and stamp > self.published_at:
                     raise ValueError("快照包含发布时尚未核验的记录")

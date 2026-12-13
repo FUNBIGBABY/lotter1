@@ -1,4 +1,4 @@
-"""One sample clock or one read-only file per application. No upstream I/O."""
+"""Read one local data source per application. No upstream I/O."""
 
 import json
 import os
@@ -22,6 +22,18 @@ class Feed:
 def snapshot_feed(path: Path) -> Feed:
     return Feed("snapshot", lambda: Snapshot.model_validate_json(path.read_bytes()),
                 lambda: datetime.now(BEIJING))
+
+
+def store_feed(directory: Path) -> Feed:
+    from .publication import read_current
+
+    def read() -> Snapshot:
+        snapshot = read_current(directory)
+        if snapshot is None:
+            raise FileNotFoundError("尚无已发布快照")
+        return snapshot
+
+    return Feed("snapshot", read, lambda: datetime.now(BEIJING))
 
 
 def sample_feed(phase: str = "published") -> Feed:
@@ -70,7 +82,12 @@ def sample_feed(phase: str = "published") -> Feed:
 
 def configured_feed() -> Feed:
     path = os.environ.get("SHICAI_SNAPSHOT")
+    store = os.environ.get("SHICAI_STORE")
     phase = os.environ.get("SHICAI_SAMPLE_PHASE")
+    if store is not None:
+        if not store or path is not None or phase is not None:
+            raise ValueError("请单独指定发布目录")
+        return store_feed(Path(store))
     if path is None:
         return sample_feed(phase or "published")
     if not path or phase is not None:

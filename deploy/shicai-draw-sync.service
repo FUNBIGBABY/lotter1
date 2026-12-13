@@ -1,0 +1,16 @@
+[Unit]
+Description=Validate and publish the local Shicai draw input
+
+[Service]
+Type=oneshot
+TimeoutStartSec=45s
+User=shicai
+Group=shicai
+WorkingDirectory=/opt/shicai/api
+ExecStart=/opt/shicai/api/.venv/bin/python -m app.sync --input /var/lib/shicai/incoming.json --store /var/lib/shicai/draws --scheduled
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0027
+NoNewPrivileges=true
+PrivateNetwork=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/shicai/draws

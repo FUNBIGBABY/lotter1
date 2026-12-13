@@ -5,7 +5,6 @@ from uuid import uuid4
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
 from .models import MAX_HISTORY, Code, Draws, Failure, Revision, State
@@ -50,7 +49,7 @@ def create_app(feed: Feed | None = None) -> FastAPI:
     def load() -> View:
         try:
             snapshot = source.read()
-        except (OSError, ValidationError) as exc:
+        except (OSError, ValueError) as exc:
             raise ApiError(503, "SNAPSHOT_UNAVAILABLE", "开奖数据暂不可用，请稍后重试", True) from exc
         return View(snapshot, source.now())
 

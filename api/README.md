@@ -33,17 +33,19 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 停止 API，在 `api/` 下选择一种配置，再运行上面的 Uvicorn 命令。切换配置后刷新联调页。
 
+**读取同步目录**　按 [G02 同步与复核](./SYNC.md) 生成本地版本后，设置 `SHICAI_STORE` 指向发布目录。API 每次请求只跟随一次当前清单，校验摘要并读取同一份快照。清单不存在或文件损坏时返回 503。发布目录、单文件和样本阶段三种配置互斥。
+
 **查看核对过的历史**　[三个例子](./examples/history.json) 取自 [S02 交叉核对记录](../docs/DRAW_SOURCES.md)。第 2026114 期和第 2026142 期不连续，后者与 2026143 相邻。这个文件只记录三期已公布结果，没有填入未经确认的销售时间或下一期。页面显示只读历史。文件中的时间记录本次本机构建和核对，官方发布时间未知。
 
 ```powershell
-Remove-Item Env:SHICAI_SAMPLE_PHASE -ErrorAction SilentlyContinue
+Remove-Item Env:SHICAI_SAMPLE_PHASE,Env:SHICAI_STORE -ErrorAction SilentlyContinue
 $env:SHICAI_SNAPSHOT = 'examples/history.json'
 ```
 
 **测试切期和更正**　使用[固定样本和模拟事件](../fixtures/README.md)，按下表选择一个阶段。每次读取同一模拟时刻。阶段切换通过重启测试服务完成，不改系统时间。默认阶段为 `published`。
 
 ```powershell
-Remove-Item Env:SHICAI_SNAPSHOT -ErrorAction SilentlyContinue
+Remove-Item Env:SHICAI_SNAPSHOT,Env:SHICAI_STORE -ErrorAction SilentlyContinue
 $env:SHICAI_SAMPLE_PHASE = 'waiting'
 ```
 
@@ -62,7 +64,7 @@ $env:SHICAI_SAMPLE_PHASE = 'waiting'
 - `GET /api/v1/draws?from=2026114&to=2026143&generation=1` 是三期文件的例子。期号保留数字字符串格式，两端都包含，按档案中的顺序查找，可指定更早区间。超出 100 行、端点倒置返回 400，未知或未公开期号返回 404，参数错误返回 422。缺口用 `gap_before=true` 和空前驱标明，不填造期号。待开奖和核验中不返回任何号码或旧版本。
 - 前端先读状态，再用相同 `generation` 请求范围。遇到 409 `STALE_GENERATION`、数据源变化或两次请求之间 `current_code` 变化，丢弃整组并重取一次。仍不一致时提示重试。同一版本也可能跨截止。请求组最长等待 10 秒。
 - 响应禁用缓存。`X-Request-ID` 与正文 `request_id` 相同。错误包含 `error.code`、`error.message`、`error.retryable`，不会把本地路径或上游记录放入错误正文。
-- [文件模型](./app/models.py) 校验期次顺序、前驱、时区、时间窗口和版本记录。红球须为六个严格递增的整数，蓝球为一个范围内整数。`generation` 由供数方在发布内容变化时递增，`version` 是单期结果版本。正式快照应位于 Web 静态目录之外。本轮只实现读取与校验，正式来源适配、摘要、定时补查、互斥、冲突隔离和原子发布留在 G02。
+- [文件模型](./app/models.py) 校验期次顺序、前驱、时区、时间窗口和版本记录。红球须为六个严格递增的整数，蓝球为一个范围内整数。`generation` 在发布内容变化时递增，`version` 是单期结果版本。正式快照应位于 Web 静态目录之外。同步命令读取本地文件，正式来源仍待接入。
 
 联调页面只反映读取时的状态，普通演示和联调版均未开放正式选号。长时间停留时的自动校时、截止锁定和旧稿处理留在 G06，自动核对与更正留在 G07。真机验证及正式数据使用条件仍待确认。
 
