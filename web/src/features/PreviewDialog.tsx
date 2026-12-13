@@ -1,0 +1,68 @@
+import { useEffect, useRef } from 'react'
+import { ArrowUpRight, Trash2, X } from 'lucide-react'
+import { previewHistory, previewNext } from '../data/preview'
+import type { Selection } from '../domain/chart'
+import { Numbers } from './Numbers'
+
+export type Panel = 'history' | 'tickets' | 'guide'
+const names = { history: '开奖历史', tickets: '本期号码单', guide: '使用指南' }
+const descending = [...previewHistory].reverse()
+
+type Props = {
+  panel: Panel
+  saved: Selection[]
+  close: () => void
+  remove: (index: number) => void
+  review: (pick: Selection) => void
+}
+
+export function PreviewDialog({ panel, saved, close, remove, review }: Props) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = ref.current!
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  return (
+    <dialog ref={ref} aria-labelledby="dialog-title" onCancel={close}
+      onClick={e => { if (e.target === ref.current) close() }}>
+      <div className="dialog-header">
+        <h2 id="dialog-title">{names[panel]}</h2>
+        <button type="button" onClick={close} aria-label="关闭" className="icon-button"><X size={19} /></button>
+      </div>
+      {panel === 'guide' && <div className="guide-body">
+        <h3>读懂走势图</h3>
+        <p>每行代表一期，实心圆是该期开出的号码。由上向下看，红球按从小到大的位置连成六条线，蓝球单独连线。切换到「号码分布」可隐藏连线。</p>
+        <h3>在图上试选</h3>
+        <p>点「下一期」一行的空心圆选号，再点一次取消。选满六个红球和一个蓝球组成一注。红蓝可以同号。开启同号高亮后，你选择的号码会在上方对应列突出显示。</p>
+        <p>紧邻上期有结果时，蓝球选中即显示虚线，红球选满六个后显示虚线。横向滑动或使用分段按钮，可以快速定位其他号码。</p>
+        <h3>查看不同期次</h3>
+        <p>可切换近期范围或自选起止期。长表上下滚动查看更多记录，点击「回到选号」回到底部。切换范围保留当前选择。</p>
+        <h3>关于预览</h3>
+        <p>当前使用固定样本，包含模拟数据，不代表实时开奖。号码单仅在本页面临时保留，刷新后清空。走势图仅供记录和复盘，不能提高中奖概率。</p>
+      </div>}
+      {panel === 'history' && <div className="dialog-list">
+        <p>共 {descending.length} 期演示数据，按期号从新到旧排列</p>
+        {descending.map(d => <div key={d.code} className="entry">
+          <span><strong>{d.code} 期</strong><small>{d.date}</small></span>
+          <Numbers pick={d} />
+        </div>)}
+      </div>}
+      {panel === 'tickets' && <div className="dialog-list">
+        <p>第 {previewNext.code} 期 · 共 {saved.length} 注 · 刷新页面后清空</p>
+        {saved.length === 0 && <div className="empty-list">
+          <strong>还没有加入号码</strong>
+          <button type="button" className="primary" onClick={close}>去选号</button>
+        </div>}
+        {saved.map((pick, i) => <div key={i} className="entry">
+          <Numbers pick={pick} />
+          <div className="flex gap-1">
+            <button type="button" onClick={() => review(pick)} title="放到图上" aria-label={'试选第' + (i+1) + '注'} className="icon-button"><ArrowUpRight size={18} /></button>
+            <button type="button" onClick={() => remove(i)} title="移除" aria-label={'移除第' + (i+1) + '注'} className="icon-button"><Trash2 size={16} /></button>
+          </div>
+        </div>)}
+      </div>}
+    </dialog>
+  )
+}
