@@ -1,4 +1,5 @@
 import { isMark, type Mark } from '../domain/marks'
+import { transact } from './database'
 
 export type Analysis = {
   target: string
@@ -51,69 +52,26 @@ export function decodeAnalysis(target: string, header: Header | undefined, rows:
   return data
 }
 
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (!globalThis.indexedDB) throw new Error('当前浏览器不支持本机存储')
-    const request = indexedDB.open('shicai-demo', schemaVersion)
-    let blocked = false
-    request.onblocked = () => {
-      blocked = true
-      reject(new Error('请先关闭其他预览页，再重试'))
-    }
-    request.onupgradeneeded = () => {
-      if (blocked) return request.transaction!.abort()
-      request.result.createObjectStore('analyses', { keyPath: 'target' })
-      const marks = request.result.createObjectStore('marks', { keyPath: ['target', 'mark.id'] })
-      marks.createIndex('target', 'target')
-    }
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const db = request.result
-      db.onversionchange = () => db.close()
-      if (blocked) db.close()
-      else resolve(db)
-    }
+async function withAnalysis<T>(target: string, mode: IDBTransactionMode,
+  run: (current: Analysis | null, analyses: IDBObjectStore, marks: IDBObjectStore) => T): Promise<T> {
+  if (!issue(target)) throw new Error('分析期号无效')
+  return transact(['analyses', 'marks'], mode, tx => {
+    const analyses = tx.objectStore('analyses')
+    const marks = tx.objectStore('marks')
+    const header = analyses.get(target)
+    const rows = marks.index('target').getAll(target)
+    return { last: rows, apply: () => run(decodeAnalysis(target, header.result, rows.result), analyses, marks) }
   })
 }
 
-// Read, check the previous version and replace only this target in one transaction.
-// Queue writes inside the request callback so the transaction cannot auto-commit early.
-async function transact<T>(target: string, mode: IDBTransactionMode,
-  run: (current: Analysis | null, analyses: IDBObjectStore, marks: IDBObjectStore) => T): Promise<T> {
-  if (!issue(target)) throw new Error('分析期号无效')
-  const db = await openDatabase()
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(['analyses', 'marks'], mode)
-      let result: T
-      tx.oncomplete = () => resolve(result)
-      tx.onabort = () => reject(tx.error ?? new Error('本机存储操作中断'))
-      const analyses = tx.objectStore('analyses')
-      const marks = tx.objectStore('marks')
-      const header = analyses.get(target)
-      const rows = marks.index('target').getAll(target)
-      rows.onsuccess = () => {
-        try {
-          result = run(decodeAnalysis(target, header.result, rows.result), analyses, marks)
-        } catch (error) {
-          tx.abort()
-          reject(error)
-        }
-      }
-    })
-  } finally {
-    db.close()
-  }
-}
-
 export function readAnalysis(target: string): Promise<Analysis | null> {
-  return transact(target, 'readonly', current => current)
+  return withAnalysis(target, 'readonly', current => current)
 }
 
 export async function writeAnalysis(data: Analysis, expectedVersion: number): Promise<number> {
   validate(data)
   const { target, startCode, endCode, connected, marks } = data
-  return transact(target, 'readwrite', (current, analyses, store) => {
+  return withAnalysis(target, 'readwrite', (current, analyses, store) => {
     if ((current?.version ?? 0) !== expectedVersion) throw new AnalysisConflictError()
     const version = expectedVersion + 1
     const stamp = { schemaVersion, version, target, updatedAt: Date.now() }

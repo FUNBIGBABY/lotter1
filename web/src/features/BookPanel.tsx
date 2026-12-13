@@ -1,0 +1,203 @@
+import { useState } from 'react'
+import {
+  ArrowUpRight, ChevronRight, FlaskConical, PencilLine, Plus, Star, Tickets, Trash2, Undo2,
+} from 'lucide-react'
+import { digits } from '../domain/chart'
+import { maxName, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
+import { parseSample, toTicket, type Ticket } from '../domain/tickets'
+import type { BookControls } from './useBook'
+import { BookStatus } from './BookStatus'
+import { Dialog } from './PreviewDialog'
+import { Numbers } from './Numbers'
+import { TicketCheck } from './TicketCheck'
+
+type FormView =
+  | { page: 'edit'; entry: Entry }
+  | { page: 'favorite'; entry?: Ticket; from: 'tickets' | 'favorites' }
+  | { page: 'editFavorite'; entry: Favorite }
+export type BookView = { page: 'tickets' | 'favorites' | 'check' } | FormView
+type Props = {
+  controls: BookControls
+  show: (view: BookView) => void
+  review: (item: Entry | Favorite) => void
+}
+const titles = {
+  tickets: '本期号码单', favorites: '常用号码', edit: '编辑选注', favorite: '收藏号码',
+  editFavorite: '编辑常用号码', check: '模拟核对',
+}
+const origins = { manual: '手选', random: '随机', mixed: '混合' }
+const format = (ticket: Ticket) => ticket.reds.map(digits).join(' ') + ' + ' + digits(ticket.blue)
+
+function UndoRemoval({ controls, favorites = false }: { controls: BookControls; favorites?: boolean }) {
+  if (controls.removal?.scope !== (favorites ? 'favorites' : 'sheet')) return null
+  return <div className="undo-removal">
+    {favorites ? '已删除一组常用号码' : '已移除一注号码'}
+    <button disabled={controls.blocked || controls.warning} onClick={controls.undoRemoval}>
+      <Undo2 size={15} />撤销删除
+    </button>
+  </div>
+}
+
+function TicketRows({ controls, review, show, dialog = false }: Props & { dialog?: boolean }) {
+  const { book, blocked, warning, remove } = controls
+  const favorites = new Set(book.favorites.map(format))
+  return <>
+    <UndoRemoval controls={controls} />
+    {book.picks.map((entry, i) => {
+      const label = '第' + (i + 1) + '注'
+      const starred = favorites.has(format(entry))
+      return <div key={entry.id} className="book-row" data-testid={dialog ? 'ticket-entry' : 'saved-ticket'}>
+        <div className="book-meta">
+          <strong>第 {digits(i + 1)} 注</strong><span>{origins[entry.origin]}</span>
+        </div>
+        <Numbers pick={entry} />
+        <div className="row-tools">
+          <button title="放到图上试选" aria-label={'试选' + label} disabled={blocked} onClick={() => review(entry)}>
+            <ArrowUpRight /><span>试选</span>
+          </button>
+          <button title="修改这注号码" aria-label={'编辑' + label} disabled={blocked || warning}
+            onClick={() => show({ page: 'edit', entry })}><PencilLine /><span>编辑</span></button>
+          <button title={starred ? '已收藏，可另存一份' : '收藏为常用号码'} aria-label={'收藏' + label}
+            disabled={blocked || warning} onClick={() => show({ page: 'favorite', entry, from: 'tickets' })}>
+            <Star className={starred ? 'starred' : undefined} /><span>{starred ? '已收藏' : '收藏'}</span>
+          </button>
+          <button title="从本期号码单移除" aria-label={'移除' + label} disabled={blocked || warning}
+            onClick={() => remove(entry.id, 'sheet')}><Trash2 /><span>移除</span></button>
+        </div>
+      </div>
+    })}
+  </>
+}
+
+function BookLinks({ controls, show }: Props) {
+  return <div className="book-links">
+    <button onClick={() => show({ page: 'favorites' })}><Star size={16} />常用号码</button>
+    {!!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
+      <FlaskConical size={15} />模拟核对
+    </button>}
+  </div>
+}
+
+export function BookShelf(props: Props) {
+  const { controls } = props
+  const { book, warning } = controls
+  return <section className="surface book-shelf" aria-label="已确认号码">
+    {warning && <BookStatus controls={controls} />}
+    <div className="book-head">
+      <h2><Tickets size={19} />本期号码单<span>{book.picks.length} 注</span></h2>
+      {!warning && <BookStatus controls={controls} />}
+      <BookLinks {...props} />
+    </div>
+    <TicketRows {...props} />
+    {!book.picks.length && controls.removal?.scope !== 'sheet' && <p className="shelf-empty">选满 6 个红球和 1 个蓝球，点击「加入号码单」即可保存到这里。</p>}
+  </section>
+}
+
+function Favorites({ controls, show, review }: Props) {
+  const { book, blocked, warning, remove, history } = controls
+  const current = toTicket(history.present.pick)
+  return <>
+    <div className="book-head">
+      <p>共 {book.favorites.length} 组 · 使用后填入草稿</p>
+      <button className="check-open" disabled={blocked || warning}
+        onClick={() => show({ page: 'favorite', from: 'favorites', entry: current ?? undefined })}>
+        <Plus size={15} />{current ? '收藏当前选号' : '新增常用号码'}
+      </button>
+    </div>
+    <UndoRemoval controls={controls} favorites />
+    {book.favorites.map((favorite, i) => {
+      const label = '收藏第' + (i + 1) + '组'
+      return <div className="book-row favorite-row" key={favorite.id} data-testid="favorite-entry">
+        <strong>{favorite.name}</strong>
+        <Numbers pick={favorite} />
+        <div className="row-tools">
+          <button className="use-favorite" aria-label={'使用' + label} disabled={blocked}
+            onClick={() => review(favorite)}>使用<ChevronRight size={15} /></button>
+          <button title="编辑收藏" aria-label={'编辑' + label} disabled={blocked || warning}
+            onClick={() => show({ page: 'editFavorite', entry: favorite })}><PencilLine /></button>
+          <button title="删除收藏" aria-label={'删除' + label} disabled={blocked || warning}
+            onClick={() => remove(favorite.id, 'favorites')}><Trash2 /></button>
+        </div>
+      </div>
+    })}
+    {!book.favorites.length && <p className="library-empty">还没有常用号码。可以直接新增，或点号码旁的星标收藏。</p>}
+  </>
+}
+
+function EditForm({ controls, form, show }: Pick<Props, 'controls' | 'show'> & { form: FormView }) {
+  const { book, blocked, commit, warning } = controls
+  const [value, setValue] = useState(() => form.entry ? format(form.entry) : '')
+  const [name, setName] = useState(() => form.page === 'editFavorite' ? form.entry.name : '')
+  const [error, setError] = useState('')
+  const ticket = parseSample(value)
+  const editingTicket = form.page === 'edit'
+  const isNew = form.page === 'favorite'
+  const back = () => show({ page: isNew ? form.from : editingTicket ? 'tickets' : 'favorites' })
+
+  async function submit() {
+    if (!ticket) return setError('请输入 6 个不同的红球（01–33）和 1 个蓝球（01–16）')
+    if (editingTicket) {
+      const origin = format(ticket) === format(form.entry) ? form.entry.origin
+        : form.entry.origin === 'manual' ? 'manual' : 'mixed'
+      const message = await commit(saveEntry(book, { pick: ticket, origin }, form.entry.id), 'sheet')
+      if (message) return setError(message)
+      show({ page: 'tickets' })
+    } else {
+      const next = saveFavorite(book, name, ticket, form.page === 'editFavorite' ? form.entry.id : undefined)
+      const message = await commit(next, 'favorites')
+      if (message) return setError(message)
+      show({ page: 'favorites' })
+    }
+  }
+
+  return <form className="edit-form" onSubmit={e => { e.preventDefault(); void submit() }}>
+    {!editingTicket && <label>收藏名称
+      <input value={name} placeholder="例如 周末常用" autoComplete="off" maxLength={maxName}
+        onChange={e => { setName(e.target.value); setError('') }} />
+    </label>}
+    {(!isNew || !form.entry) && <>
+      <label>组合号码
+        <input type="text" value={value} autoComplete="off" maxLength={60}
+          placeholder="01 05 08 15 23 30 + 08"
+          onChange={e => { setValue(e.target.value); setError('') }} />
+      </label>
+      <p>前六个为红球，最后一个为蓝球，用空格分隔。</p>
+    </>}
+    {ticket && <div className="edit-preview"><Numbers pick={ticket} /></div>}
+    <p>{editingTicket ? '仅修改这一注，当前草稿和常用号码保持不变。' : '常用号码单独保存，修改收藏不会改变已确认的号码。'}</p>
+    {error && <p role="alert">{error}</p>}
+    <div className="form-actions">
+      <button type="button" className="secondary" disabled={blocked} onClick={back}>取消</button>
+      <button type="submit" className="primary" disabled={blocked || warning}>{isNew ? '保存收藏' : '保存修改'}</button>
+    </div>
+  </form>
+}
+
+export function BookDialog({ view, close, ...props }: Props & { view: BookView; close: () => void }) {
+  const { controls, show } = props
+  const { book, warning } = controls
+  const back = () => show({ page: 'tickets' })
+  return <Dialog className="book-dialog" title={titles[view.page]} close={close}>
+    {view.page === 'check' ? <TicketCheck sheet={book} back={back} /> :
+      <div className="dialog-list" key={view.page}>
+        {warning && <BookStatus controls={controls} inDialog />}
+        {view.page === 'tickets' && <>
+          <div className="book-head">
+            <p>第 {book.code} 期 · 共 {book.picks.length} 注</p>
+            <BookLinks {...props} />
+          </div>
+          <TicketRows {...props} dialog />
+          {!book.picks.length && <div className="empty-list">
+            <strong>还没有加入号码</strong>
+            <button type="button" className="primary" onClick={close}>去选号</button>
+          </div>}
+        </>}
+        {view.page === 'favorites' && <>
+          <button className="book-back" onClick={back}>返回号码单</button>
+          <Favorites {...props} />
+        </>}
+        {(view.page === 'favorite' || view.page === 'edit' || view.page === 'editFavorite') &&
+          <EditForm controls={controls} show={show} form={view} />}
+      </div>}
+  </Dialog>
+}

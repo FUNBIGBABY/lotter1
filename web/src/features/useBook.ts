@@ -1,0 +1,185 @@
+import { useEffect, useRef, useState } from 'react'
+import { BookConflictError, readBook, writeBook } from '../data/bookStore'
+import { emptyBook, hasDraft, newId, saveEntry, type Book } from '../domain/book'
+import { createHistory, type History } from '../domain/picker'
+
+type Scope = 'sheet' | 'favorites'
+type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'failed' | 'conflict'
+type Removal = { scope: 'sheet'; picks: Book['picks'] } | { scope: 'favorites'; favorites: Book['favorites'] }
+
+function restoreHistory(book: Book): History {
+  const history = createHistory()
+  if (book.draft) history.present = book.draft
+  return history
+}
+
+export function useBook(code: string) {
+  const [book, setBook] = useState(() => emptyBook(code))
+  const [history, setHistory] = useState(() => createHistory())
+  const [status, setStatus] = useState<Status>('loading')
+  const [busy, setBusy] = useState(false)
+  const [removal, setRemoval] = useState<Removal | null>(null)
+  const [other, setOther] = useState<Book | null>(null)
+  const committed = useRef<Book | null>(null)
+  const queue = useRef(Promise.resolve(true))
+  const [dirty, setDirty] = useState(false)
+  const blocked = busy || status === 'loading'
+  const warning = status === 'conflict' || status === 'failed'
+
+  function load(data: Book) {
+    committed.current = data
+    setDirty(false)
+    queue.current = Promise.resolve(true)
+    setBook(data)
+    setHistory(restoreHistory(data))
+    setRemoval(null)
+    setOther(null)
+    setStatus(data.version || data.favoritesVersion ? 'saved' : 'ready')
+  }
+
+  useEffect(() => {
+    let ignore = false
+    readBook(code).then(data => {
+      if (!ignore) load(data)
+    }).catch(() => {
+      if (!ignore) setStatus('failed')
+    })
+    return () => { ignore = true }
+  }, [code])
+
+  // Each task takes its version from the preceding commit, never from a render.
+  // A failed task blocks the whole chain until the user chooses how to recover.
+  function enqueue(next: Book, scope: Scope | 'draft') {
+    setStatus('saving')
+    const task: Promise<boolean> = queue.current.then(async ok => {
+      if (!ok || !committed.current) return false
+      const { version, favoritesVersion } = committed.current
+      const data = { ...next, version, favoritesVersion }
+      try {
+        const saved = await writeBook(data, scope)
+        if (scope === 'favorites') data.favoritesVersion = saved
+        else data.version = saved
+        committed.current = data
+        if (queue.current === task) {
+          setDirty(false)
+          setBook(data)
+          setStatus('saved')
+        }
+        return true
+      } catch (error) {
+        if (error instanceof BookConflictError) {
+          const latest = await readBook(code).catch(() => null)
+          setOther(latest)
+          setStatus(latest ? 'conflict' : 'failed')
+        } else {
+          setStatus('failed')
+        }
+        return false
+      }
+    })
+    queue.current = task
+    return task
+  }
+
+  function change(next: History) {
+    if (blocked) return
+    const draft = hasDraft(next.present) ? { ...next.present, id: book.draft?.id ?? newId() } : null
+    const updated = { ...book, draft }
+    setHistory(next)
+    setBook(updated)
+    setDirty(true)
+    if (!warning) void enqueue(updated, 'draft')
+  }
+
+  // Only the scratch row is optimistic. Never erase it or publish a sheet edit
+  // while a previous draft save or the confirming transaction can still abort.
+  async function commit(next: Book | string, scope: Scope, deleted?: Removal) {
+    if (typeof next === 'string') return next
+    if (warning) return '本页有未保存的更改，请先处理保存提示'
+    if (blocked) return '正在保存，请稍候'
+    setBusy(true)
+    const success = await enqueue(next, scope)
+    if (success) setRemoval(old => deleted ?? (old?.scope === scope ? null : old))
+    setBusy(false)
+    return success ? '' : '操作未完成，原记录已保留'
+  }
+
+  async function confirm() {
+    const error = await commit(saveEntry(book, history.present), 'sheet')
+    if (!error) setHistory(createHistory())
+    return error
+  }
+
+  function remove(id: string, scope: Scope) {
+    const { picks, favorites } = book
+    return scope === 'sheet'
+      ? commit({ ...book, picks: picks.filter(p => p.id !== id) }, scope, { scope, picks })
+      : commit({ ...book, favorites: favorites.filter(f => f.id !== id) }, scope, { scope, favorites })
+  }
+
+  function undoRemoval() {
+    if (!removal) return
+    return removal.scope === 'sheet'
+      ? commit({ ...book, picks: removal.picks }, 'sheet')
+      : commit({ ...book, favorites: removal.favorites }, 'favorites')
+  }
+
+  async function retry() {
+    if (blocked) return
+    setBusy(true)
+    try {
+      const latest = await readBook(code)
+      const previous = committed.current
+      if (latest.version !== (previous?.version ?? 0) || latest.favoritesVersion !== (previous?.favoritesVersion ?? 0)) {
+        setOther(latest)
+        setStatus('conflict')
+      } else if (dirty) {
+        committed.current = latest
+        queue.current = Promise.resolve(true)
+        await enqueue({ ...latest, draft: book.draft }, 'draft')
+      } else {
+        // A failed add, edit or delete is never replayed by retry.
+        committed.current = latest
+        queue.current = Promise.resolve(true)
+        setBook(latest)
+        setStatus('saved')
+      }
+    } catch {
+      setStatus('failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resolve(keepDraft: boolean) {
+    if (!other || blocked) return
+    setBusy(true)
+    if (!keepDraft) {
+      try {
+        // Another tab may have changed the sheet again during comparison.
+        load(await readBook(code))
+      } catch {
+        setOther(null)
+        setStatus('failed')
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+    // Explicitly adopt the newer sheet and favorites. Compare versions again
+    // when saving this page's draft in case another tab has since edited it.
+    const merged = { ...other, draft: book.draft }
+    committed.current = other
+    setOther(null)
+    setRemoval(null)
+    setBook(merged)
+    queue.current = Promise.resolve(true)
+    await enqueue(merged, 'draft')
+    setBusy(false)
+  }
+
+  return { book, history, status, blocked, warning, change, commit, confirm, remove, undoRemoval,
+    removal, other, retry, resolve, dirty }
+}
+
+export type BookControls = ReturnType<typeof useBook>

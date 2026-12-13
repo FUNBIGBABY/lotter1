@@ -67,7 +67,7 @@
   border-top: 1px solid #f2eeea;
 }
 .rule-hint { color: #83786e; }
-.rule-items, .rule-group, .rule-group > span, .rule-groups, .sheet-heading, .check-summary,
+.rule-items, .rule-group, .rule-group > span, .rule-groups, .check-summary,
 .check-summary > span, .check-label, .check-result, .check-caption, .check-input {
   display: flex;
   align-items: center;
@@ -102,9 +102,7 @@
 }
 
 /* The number check is a simulation isolated from the draw feed. */
-.sheet-heading, .check-summary, .check-label, .check-result { justify-content: space-between; gap: 6px; }
-.sheet-heading { flex-wrap: wrap; padding-block: 10px; }
-.sheet-heading p { margin: 0; padding: 0; }
+.check-summary, .check-label, .check-result { justify-content: space-between; gap: 6px; }
 .check-open { background: #fff2eb; color: #c7461c; font-size: 13px; padding: 8px 11px; border-radius: 8px; }
 .check-back { font-size: 13px; color: #716861; margin-block: 14px; }
 .check-summary { font-size: 14px; font-weight: 600; margin-bottom: 14px; }

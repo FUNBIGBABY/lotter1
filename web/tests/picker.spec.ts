@@ -95,7 +95,7 @@ test('A12 模拟核对仅处理已确认号码，更正蓝球不影响红球和�
   await button(page, '加入号码单').click()
   await ball(page, 'red-16').click()
   await page.getByRole('button', { name: /本期号码单/ }).click()
-  await button(page, '模拟核对').click()
+  await page.getByRole('dialog').getByRole('button', { name: '模拟核对' }).click()
   const input = page.getByLabel('模拟开奖号码')
   const rows = page.getByTestId('check-entry')
   await input.fill('01 01 05 15 21 22 + 08')

@@ -87,6 +87,7 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
   const [overflow, setOverflow] = useState(false)
   const [away, setAway] = useState(false)
   const [jump, setJump] = useState(0)
+  const pendingJump = useRef(0)
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const lines = useMemo(() => connected ? buildLines(history, next, draft) : [], [connected, history, next, draft])
   const chosen = useMemo(() => columns.filter(({ color, n }) =>
@@ -111,7 +112,11 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
     observer.observe(content)
     view.addEventListener('scroll', measure, { passive: true })
     measure()
-    return () => { observer.disconnect(); view.removeEventListener('scroll', measure) }
+    return () => {
+      observer.disconnect()
+      view.removeEventListener('scroll', measure)
+      cancelAnimationFrame(pendingJump.current)
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -122,7 +127,14 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
   function jumpTo(col: number) {
     const el = outer.current!
     const size = inner.current!.querySelector('.cell')!.getBoundingClientRect().width
-    el.scrollLeft = size * col
+    const left = size * col
+    cancelAnimationFrame(pendingJump.current)
+    el.scrollLeft = left
+    // A final momentum delta can arrive after a tap interrupts a horizontal swipe.
+    // Re-align once after the compositor catches up, unless a new gesture started.
+    pendingJump.current = requestAnimationFrame(() => {
+      pendingJump.current = requestAnimationFrame(() => { el.scrollLeft = left })
+    })
   }
 
   function activateCell(event: MouseEvent<HTMLDivElement>) {
@@ -162,7 +174,10 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
       </div>}
       <div className="grid-scroll" ref={outer} data-testid="grid-scroll" tabIndex={0}
         role="region" aria-label="双色球历史走势及下一期选号"
-        onPointerDown={e => { drag.current = { x: e.clientX, y: e.clientY, moved: false } }}
+        onPointerDown={e => {
+          cancelAnimationFrame(pendingJump.current)
+          drag.current = { x: e.clientX, y: e.clientY, moved: false }
+        }}
         onPointerMove={e => {
           const start = drag.current
           if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 7) start.moved = true
@@ -199,6 +214,7 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
                 const suffix = locked ? ' 已锁定' : excluded ? ' 已排除' : ''
                 return (
                   <button key={c.id} type="button" className={'cell ' + c.color} data-ball={c.id}
+                    disabled={!editing && picker.blocked}
                     data-locked={locked} data-excluded={excluded}
                     aria-label={(c.color === 'red' ? '红球 ' : '蓝球 ') + c.label + suffix}
                     aria-pressed={checked}><span className="digit">{c.label}{locked && <LockBadge />}</span></button>

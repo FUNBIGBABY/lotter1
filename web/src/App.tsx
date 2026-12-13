@@ -4,7 +4,10 @@ import {
   ShieldCheck, Tickets, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { previewHistory, previewNext } from './data/preview'
-import { containsTicket, toTicket, type Sheet } from './domain/tickets'
+import type { Entry, Favorite } from './domain/book'
+import { createHistory } from './domain/picker'
+import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
+import { useBook } from './features/useBook'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
 import { Numbers } from './features/Numbers'
@@ -23,12 +26,12 @@ export function App() {
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
   const [focus, setFocus] = useState(false)
-  const [panel, setPanel] = useState<Panel | null>(null)
-  const [sheet, setSheet] = useState<Sheet>({ code: previewNext.code, picks: [] })
-  const saved = sheet.picks
+  const [panel, setPanel] = useState<Panel | BookView | null>(null)
+  const controls = useBook(previewNext.code)
+  const saved = controls.book.picks
   const [message, setMessage] = useState('')
   const timer = useRef<number | undefined>(undefined)
-  const picker = usePicker(!!panel || !!editor.tool, notify)
+  const picker = usePicker(controls.history, controls.change, controls.blocked, !!panel || !!editor.tool, notify)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => {
@@ -45,21 +48,26 @@ export function App() {
     if (text) timer.current = window.setTimeout(() => setMessage(''), 2600)
   }
 
-  function addTicket() {
-    const draft = picker.draft.pick
-    const ticket = toTicket(draft)
-    if (!ticket) {
-      const missing = [draft.reds.length < 6 && (6 - draft.reds.length) + ' 个红球', !draft.blue && '1 个蓝球']
-      return notify('还需选择 ' + missing.filter(Boolean).join('和 '))
-    }
-    if (containsTicket(sheet, previewNext.code, ticket)) {
-      return notify('这组号码已在本期号码单中')
-    }
-    setSheet({ ...sheet, picks: [...saved, ticket] })
-    picker.begin()
-    notify('已加入本期号码单，刷新页面后清空')
+  async function addTicket() {
+    const error = await controls.confirm()
+    if (error) return notify(error)
+    picker.changeMode('pick')
+    notify('已加入本期号码单')
   }
 
+  function review(item: Entry | Favorite) {
+    setPanel(null)
+    if (picker.started || picker.hasRules) {
+      return notify('已有试选或规则，请先清空或加入号码单')
+    }
+    if (editor.tool) analysis.dispatch({ type: 'tool', tool: null })
+    picker.changeMode('pick')
+    controls.change(createHistory(item, 'origin' in item ? item.origin : 'manual'))
+    requestAnimationFrame(() => document.querySelector('.picker')?.scrollIntoView({ block: 'center', inline: 'nearest' }))
+  }
+
+  const bookProps = { controls, show: setPanel, review }
+  const close = () => setPanel(null)
   return (
     <div className={'app' + (focus ? ' focused' : '')}>
       <header className="site-head">
@@ -68,7 +76,7 @@ export function App() {
           <nav className="flex items-stretch" aria-label="主导航">
             <a href="#chart" aria-current="page"><ChartSpline />走势选号</a>
             <button onClick={() => setPanel('history')}><History />开奖历史</button>
-            <button onClick={() => setPanel('tickets')}><Tickets /><span><span className="nav-prefix">本期</span>号码单</span>
+            <button onClick={() => setPanel({ page: 'tickets' })}><Tickets /><span><span className="nav-prefix">本期</span>号码单</span>
               {saved.length > 0 && <span className="count">{saved.length}</span>}</button>
           </nav>
           <div className="utility ml-auto flex items-center">
@@ -114,19 +122,13 @@ export function App() {
             connected={connected} link={link} zoom={zoom} onLink={() => setLink(!link)} />
         </section>
 
-        <SelectionBar picker={picker} paused={!!editor.tool} code={sheet.code} addTicket={addTicket} />
+        <SelectionBar picker={picker} paused={!!editor.tool || controls.blocked} code={controls.book.code} addTicket={addTicket} />
+        <BookShelf {...bookProps} />
       </main>
       <footer><ShieldCheck size={14} />演示数据仅供体验，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
-      {panel && <PreviewDialog panel={panel} sheet={sheet} close={() => setPanel(null)}
-        remove={i => setSheet({ ...sheet, picks: saved.filter((_, index) => index !== i) })}
-        review={item => {
-          if (picker.started || picker.hasRules) {
-            setPanel(null); notify('已有试选或规则，请先清空或加入号码单'); return
-          }
-          if (editor.tool) analysis.dispatch({ type: 'tool', tool: null })
-          picker.begin(item); setPanel(null)
-        }} />}
+      {typeof panel === 'string' && <PreviewDialog panel={panel} close={close} />}
+      {panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
     </div>
   )
 }

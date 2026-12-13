@@ -141,7 +141,7 @@ test('切换视图、缩放和范围均保留选择，截断时不跨期画虚�
   await expect(pick(page, 'blue-8')).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('随机补齐、暂存一注、回到图上和重复提醒', async ({ page }) => {
+test('随机补齐、保存一注、回到图上和重复提醒', async ({ page }) => {
   await page.goto('/')
   await pick(page, 'red-8').click()
   await page.getByRole('button', { name: '随机补齐' }).click()
@@ -150,7 +150,7 @@ test('随机补齐、暂存一注、回到图上和重复提醒', async ({ page 
   await page.getByRole('button', { name: '加入号码单' }).click()
   await expect(page.getByTestId('forecast-line')).toHaveCount(0)
   await page.getByRole('button', { name: /本期号码单/ }).click()
-  await page.getByRole('button', { name: '试选第1注' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '试选第1注' }).click()
   await checkLines(page, true)
   await page.getByRole('button', { name: '加入号码单' }).click()
   await expect(page.getByRole('status')).toContainText('已在本期号码单')

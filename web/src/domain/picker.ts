@@ -1,7 +1,9 @@
 import { complete, digits, empty, type Color, type Selection } from './chart'
 
 export type Mode = 'pick' | 'lock' | 'exclude'
+export type Origin = 'manual' | 'random' | 'mixed'
 export type Draft = {
+  origin: Origin
   pick: Selection
   locked: Selection
   excluded: { reds: readonly number[]; blues: readonly number[] }
@@ -14,13 +16,13 @@ const ascending = (a: number, b: number) => a - b
 const reds = Array.from({ length: 33 }, (_, i) => i + 1)
 const blues = Array.from({ length: 16 }, (_, i) => i + 1)
 
-function unrestrained(pick: Selection): Draft {
-  return { pick, locked: empty, excluded: { reds: [], blues: [] } }
+function unrestrained(pick: Selection, origin: Origin = 'manual'): Draft {
+  return { pick, origin, locked: empty, excluded: { reds: [], blues: [] } }
 }
 
-export function createHistory(pick: Selection = empty): History {
+export function createHistory(pick: Selection = empty, origin: Origin = 'manual'): History {
   const initial = { reds: [...pick.reds].sort(ascending), blue: pick.blue }
-  return { present: unrestrained(initial), past: [], future: [] }
+  return { present: unrestrained(initial, origin), past: [], future: [] }
 }
 
 function toggle(values: readonly number[], n: number) {
@@ -59,9 +61,11 @@ function editBall(draft: Draft, { mode, color, n }: BallAction): Draft | string 
   const updated = red
     ? { ...pick, reds: toggle(pick.reds, n) }
     : { ...pick, blue: selected ? null : n }
-  if (mode === 'pick') return { ...draft, pick: updated }
+  const origin = draft.origin === 'manual' || (!updated.reds.length && !updated.blue) ? 'manual' : 'mixed'
+  if (mode === 'pick') return { ...draft, pick: updated, origin }
   return {
     ...draft,
+    origin: selected ? draft.origin : origin,
     pick: selected ? pick : updated,
     locked: red ? { ...locked, reds: toggle(locked.reds, n) } : { ...locked, blue: fixed ? null : n },
   }
@@ -107,6 +111,7 @@ function randomPick(draft: Draft, rng: () => number): Draft | string {
   const chosen = chooseReds(redPool, needed, Math.floor(index / bluePool.length))
   return {
     ...draft,
+    origin: keep.reds.length || keep.blue || excluded.reds.length || excluded.blues.length ? 'mixed' : 'random',
     pick: { reds: [...keep.reds, ...chosen].sort(ascending), blue: bluePool[index % bluePool.length] },
   }
 }
@@ -132,7 +137,7 @@ export function apply(history: History, action: Action, rng = Math.random): { hi
       const { pick, locked, excluded } = present
       const hasRules = locked.reds.length || locked.blue !== null || excluded.reds.length || excluded.blues.length
       if (!hasRules && (action.type === 'resetRules' || (!pick.reds.length && pick.blue === null))) return { history }
-      next = unrestrained(action.type === 'clear' ? empty : pick)
+      next = action.type === 'clear' ? unrestrained(empty) : unrestrained(pick, present.origin)
       break
     }
   }

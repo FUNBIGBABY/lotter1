@@ -1,26 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, FlaskConical, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { X } from 'lucide-react'
 import { previewHistory } from '../data/preview'
-import type { Selection } from '../domain/chart'
-import type { Sheet } from '../domain/tickets'
-import { TicketCheck } from './TicketCheck'
 import { Numbers } from './Numbers'
 
-export type Panel = 'history' | 'tickets' | 'guide'
-const names = { history: '开奖历史', tickets: '本期号码单', guide: '使用指南' }
+export type Panel = 'history' | 'guide'
+const names = { history: '开奖历史', guide: '使用指南' }
 const descending = [...previewHistory].reverse()
 
-type Props = {
-  panel: Panel
-  sheet: Sheet
-  close: () => void
-  remove: (index: number) => void
-  review: (pick: Selection) => void
-}
-
-export function PreviewDialog({ panel, sheet, close, remove, review }: Props) {
-  const saved = sheet.picks
-  const [checking, setChecking] = useState(false)
+type DialogProps = { title: string; close: () => void; children: ReactNode; className?: string }
+export function Dialog({ title, close, children, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const element = ref.current!
@@ -29,12 +17,20 @@ export function PreviewDialog({ panel, sheet, close, remove, review }: Props) {
   }, [])
 
   return (
-    <dialog ref={ref} aria-labelledby="dialog-title" onCancel={close}
+    <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={close}
       onClick={e => { if (e.target === ref.current) close() }}>
       <div className="dialog-header">
-        <h2 id="dialog-title">{checking ? '模拟核对' : names[panel]}</h2>
+        <h2 id="dialog-title">{title}</h2>
         <button type="button" onClick={close} aria-label="关闭" className="icon-button"><X size={19} /></button>
       </div>
+      {children}
+    </dialog>
+  )
+}
+
+export function PreviewDialog({ panel, close }: { panel: Panel; close: () => void }) {
+  return (
+    <Dialog title={names[panel]} close={close}>
       {panel === 'guide' && <div className="guide-body">
         <h3>读懂走势图</h3>
         <p>每行代表一期，实心圆是该期开出的号码。由上向下看，红球按从小到大的位置连成六条线，蓝球单独连线。切换到「号码分布」可隐藏连线。</p>
@@ -45,6 +41,10 @@ export function PreviewDialog({ panel, sheet, close, remove, review }: Props) {
         <p>点「锁定」再点下一期号码，可直接选入并锁定。再点一次解锁，保留号码。点「排除」再点未选号码，随机选号时就会跳过它。要恢复手动选号，请点「手选」。</p>
         <p>「随机补齐」保留全部已选号码。「换一注」只保留锁定球，其余球重新组合。点击规则中的号码可以逐个解除。「重置规则」保留选号，「清空」同时清除选号和规则。</p>
         <p>使用弯箭头撤销和恢复当前草稿，快捷键为 Ctrl / ⌘ + Z 和 Ctrl / ⌘ + Shift + Z。进入标记模式后，快捷键只作用于标记。号码加入本期号码单后，下一注重新设置规则。</p>
+        <h3>保存和调用号码</h3>
+        <p>草稿会自动保存在本机，包含已选号码、锁定和排除。点「加入号码单」确认一注后，可在下方查看、编辑、收藏或删除。删除后可撤销最近一次删除。退出页面会清空撤销记录。</p>
+        <p>「常用号码」里可以命名、修改和使用收藏。试选或使用收藏只会复制到空白草稿，不会改动原记录。请先确认或清空已有草稿。</p>
+        <p>记录只保存在当前浏览器和访问地址下，清除网站数据会删除记录。看到「已保存」后再离开。遇到其他页面同时编辑，请比较两边的草稿再决定使用哪一份。</p>
         <h3>模拟核对</h3>
         <p>打开「号码单」并点「模拟核对」，输入一组模拟开奖号码。系统分别核对每注的红球和蓝球。实心球表示命中，未确认的草稿不参与。</p>
         <h3>在走势图上做标记</h3>
@@ -54,7 +54,7 @@ export function PreviewDialog({ panel, sheet, close, remove, review }: Props) {
         <h3>查看不同期次</h3>
         <p>可切换近期范围或自选起止期。长表上下滚动查看更多记录，点击「回到选号」回到底部。切换范围保留当前选择。</p>
         <h3>关于预览</h3>
-        <p>当前使用固定样本，包含模拟数据，不代表实时开奖。号码单仅在本页面临时保留，刷新后清空。走势图仅供记录和复盘，不能提高中奖概率。</p>
+        <p>当前使用固定样本，包含模拟数据，不代表实时开奖。号码单为个人记录，非彩票凭证。走势图仅供记录和复盘，不能提高中奖概率。</p>
       </div>}
       {panel === 'history' && <div className="dialog-list">
         <p>共 {descending.length} 期演示数据，按期号从新到旧排列</p>
@@ -63,26 +63,6 @@ export function PreviewDialog({ panel, sheet, close, remove, review }: Props) {
           <Numbers pick={d} />
         </div>)}
       </div>}
-      {checking && <TicketCheck sheet={sheet} back={() => setChecking(false)} />}
-      {panel === 'tickets' && !checking && <div className="dialog-list">
-        <div className="sheet-heading">
-          <p>第 {sheet.code} 期 · 共 {saved.length} 注 · 刷新后清空</p>
-          {saved.length > 0 && <button type="button" className="check-open" onClick={() => setChecking(true)}>
-            <FlaskConical size={14} />模拟核对
-          </button>}
-        </div>
-        {saved.length === 0 && <div className="empty-list">
-          <strong>还没有加入号码</strong>
-          <button type="button" className="primary" onClick={close}>去选号</button>
-        </div>}
-        {saved.map((pick, i) => <div key={i} className="entry">
-          <Numbers pick={pick} />
-          <div className="flex gap-1">
-            <button type="button" onClick={() => review(pick)} title="放到图上" aria-label={'试选第' + (i+1) + '注'} className="icon-button"><ArrowUpRight size={18} /></button>
-            <button type="button" onClick={() => remove(i)} title="移除" aria-label={'移除第' + (i+1) + '注'} className="icon-button"><Trash2 size={16} /></button>
-          </div>
-        </div>)}
-      </div>}
-    </dialog>
+    </Dialog>
   )
 }
