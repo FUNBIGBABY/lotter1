@@ -1,11 +1,14 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import { ArrowDownToLine, MousePointerClick, PenLine } from 'lucide-react'
 import { buildLines, columns, pickerHeight, type Color, type Selection } from '../domain/chart'
 import { hasResult, type Draw } from '../domain/draw'
 import { HighlightSwitch } from './HighlightSwitch'
+import { eraseTarget, type Point } from '../domain/marks'
+import type { AnalysisControls } from './useAnalysis'
+import { MarkLayer } from './MarkLayer'
 
 type GridProps = {
-  history: readonly Draw[]
+  analysis: AnalysisControls
   next: Draw
   draft: Selection
   connected: boolean
@@ -21,20 +24,24 @@ const jumps = [
   { col: 33, label: '蓝 01' }, { col: 41, label: '蓝 09' },
 ]
 
-const DrawRow = memo(function DrawRow({ draw, highlight }: { draw: Draw; highlight: Set<string> }) {
+const DrawRow = memo(function DrawRow({ draw, highlight, editing }: {
+  draw: Draw; highlight: Set<string>; editing: boolean
+}) {
   const valid = hasResult(draw)
+  const Cell = editing ? 'button' : 'div'
   return (
-    <div className="matrix-row history-row" data-testid="draw-row">
+    <div className="matrix-row history-row" data-code={draw.code} data-testid="draw-row">
       <div className="fixed-col" title={draw.date}>{draw.code}</div>
       {columns.map(({ color, n, id, label }) => {
         const hit = valid && (color === 'red' ? draw.reds.includes(n) : draw.blue === n)
         const linked = highlight.has(id)
         return (
-          <div key={id} data-ball={id} className={'cell ' + color}
-            data-hit={hit} data-linked={linked} role="img"
-            aria-label={(color === 'red' ? '红球' : '蓝球') + label + (hit ? ' 已开出' : '')}>
+          <Cell key={id} data-ball={id} className={'cell ' + color}
+            data-hit={hit} data-linked={linked} role={editing ? undefined : 'img'}
+            tabIndex={editing ? -1 : undefined}
+            aria-label={draw.code + ' 期' + (color === 'red' ? '红球' : '蓝球') + label + (hit ? ' 已开出' : '')}>
             <span className="digit">{label}</span>
-          </div>
+          </Cell>
         )
       })}
       {!valid && <span className="pending">待开奖</span>}
@@ -42,7 +49,37 @@ const DrawRow = memo(function DrawRow({ draw, highlight }: { draw: Draw; highlig
   )
 })
 
-export function TrendGrid({ history, next, draft, connected, link, zoom, onPick, onLink }: GridProps) {
+function locateCell(target: EventTarget): Point | null {
+  if (!(target instanceof Element)) return null
+  const cell = target.closest<HTMLElement>('[data-ball]')
+  const code = cell?.closest<HTMLElement>('[data-code]')?.dataset.code
+  if (!cell || !code) return null
+  const column = columns.find(c => c.id === cell.dataset.ball)
+  return column ? { code, color: column.color, n: column.n } : null
+}
+
+function stepGrid(event: KeyboardEvent<HTMLDivElement>) {
+  const cell = event.target as HTMLElement
+  if (!cell.dataset.ball || !cell.parentElement) return
+  const row = cell.parentElement
+  const index = Array.prototype.indexOf.call(row.children, cell)
+  const directions: Record<string, Element | null | undefined> = {
+    ArrowUp: row.previousElementSibling?.children[index],
+    ArrowDown: row.nextElementSibling?.children[index],
+    ArrowLeft: cell.previousElementSibling,
+    ArrowRight: cell.nextElementSibling,
+  }
+  const nextCell = directions[event.key]
+  if (nextCell instanceof HTMLButtonElement) {
+    event.preventDefault()
+    nextCell.focus()
+  }
+}
+
+export function TrendGrid({ analysis, next, draft, connected, link, zoom, onPick, onLink }: GridProps) {
+  const { history, editor, dispatch, visible } = analysis
+  const editing = editor.tool !== null
+  const [hover, setHover] = useState<Point | null>(null)
   const outer = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
@@ -86,6 +123,29 @@ export function TrendGrid({ history, next, draft, connected, link, zoom, onPick,
     el.scrollLeft = size * col
   }
 
+  function activateCell(event: MouseEvent<HTMLDivElement>) {
+    if (event.detail && drag.current?.moved) return
+    const point = locateCell(event.target)
+    if (!point) return
+    if (!editing) {
+      if (point.code === next.code) onPick(point.color, point.n)
+      return
+    }
+    if (editor.hidden) return
+    if (editor.tool === 'erase') {
+      const rect = event.currentTarget.querySelector('.mark-layer')?.getBoundingClientRect()
+      const id = eraseTarget(visible, point, rect && event.detail ? {
+        x: event.clientX - rect.left, y: event.clientY - rect.top,
+        columnWidth: rect.width / 49, rowHeight: rect.height / (history.length + pickerHeight),
+      } : undefined)
+      if (id) dispatch({ type: 'erase', id })
+      return
+    }
+    setHover(null)
+    const id = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-')
+    dispatch({ type: 'draw', point, id })
+  }
+
   return (
     <>
       {overflow && <div className="jumpbar" aria-label="号码快速定位">
@@ -112,7 +172,11 @@ export function TrendGrid({ history, next, draft, connected, link, zoom, onPick,
             <div className="fixed-col">期号</div>
             {columns.map(c => <div className={'cell ' + c.color} key={c.id}>{c.label}</div>)}
           </div>
-          <div className="plot">
+          <div className="plot" onClick={activateCell} onKeyDown={editing ? stepGrid : undefined}
+            onPointerOver={editor.start ? e => {
+              if (e.pointerType === 'mouse') setHover(locateCell(e.target))
+            } : undefined}
+            onPointerLeave={() => setHover(null)}>
             {connected && <svg className="connections" aria-hidden="true" preserveAspectRatio="none"
               viewBox={'0 0 49 ' + (history.length + pickerHeight)}>
               {lines.map(({ color, x1, y1, x2, y2, forecast }, i) => (
@@ -121,18 +185,16 @@ export function TrendGrid({ history, next, draft, connected, link, zoom, onPick,
                   className={color + (forecast ? ' forecast' : '')} vectorEffect="non-scaling-stroke" />
               ))}
             </svg>}
-            {history.map(draw => <DrawRow key={draw.code} draw={draw} highlight={highlight} />)}
-            <div className="matrix-row picker" data-testid="pick-row">
+            <MarkLayer analysis={analysis} hover={hover} />
+            {history.map(draw => <DrawRow key={draw.code} draw={draw} highlight={highlight} editing={editing} />)}
+            <div className="matrix-row picker" data-code={next.code} data-testid="pick-row">
               <div className="fixed-col"><PenLine size={14} />下一期</div>
               {columns.map(c => {
                 const checked = chosen.includes(c)
                 return (
                   <button key={c.id} type="button" className={'cell ' + c.color} data-ball={c.id}
                     aria-label={(c.color === 'red' ? '红球 ' : '蓝球 ') + c.label}
-                    aria-pressed={checked} onClick={e => {
-                      if (e.detail && drag.current?.moved) return
-                      onPick(c.color, c.n)
-                    }}><span className="digit">{c.label}</span></button>
+                    aria-pressed={checked}><span className="digit">{c.label}</span></button>
                 )
               })}
             </div>
@@ -149,7 +211,8 @@ export function TrendGrid({ history, next, draft, connected, link, zoom, onPick,
           <>
             <HighlightSwitch value={link} onChange={onLink} />
             <span className="usage"><MousePointerClick size={15} />
-              {connected && !adjacent ? '需要包含上期开奖才会显示试选连线' :
+              {editing ? '标记模式 · 点「完成」后继续选号' :
+                connected && !adjacent ? '需要包含上期开奖才会显示试选连线' :
                 <>点击下一期号码试选{connected && <span className="wide-note">，选满六个红球后显示红色虚线</span>}</>}
             </span>
           </>}

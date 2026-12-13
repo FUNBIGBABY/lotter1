@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ChartSpline, Check, CircleHelp, Dices, Grid3X3, History, Maximize, Minimize,
   Plus, ShieldCheck, Tickets, Trash2, X, ZoomIn, ZoomOut,
@@ -8,15 +8,16 @@ import { complete, digits, empty, randomFill, toggleBall, type Color, type Selec
 import { Numbers } from './features/Numbers'
 import { HighlightSwitch } from './features/HighlightSwitch'
 import { PreviewDialog, type Panel } from './features/PreviewDialog'
-import { RangeMenu, recent } from './features/RangeMenu'
+import { RangeMenu } from './features/RangeMenu'
+import { MarkButton, MarkTools } from './features/MarkTools'
+import { useAnalysis } from './features/useAnalysis'
 import { TrendGrid } from './features/TrendGrid'
 
 const latest = previewHistory.at(-1)!
 
 export function App() {
-  const [range, setRange] = useState(() => recent(previewHistory.length, 10))
-  const history = useMemo(() => previewHistory.slice(range.start, range.end + 1), [range])
-  const [connected, setConnected] = useState(true)
+  const analysis = useAnalysis(previewHistory, previewNext.code)
+  const { range, connected, changeRange, changeView, editor } = analysis
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
   const [focus, setFocus] = useState(false)
@@ -31,10 +32,12 @@ export function App() {
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => {
-    const leave = (e: KeyboardEvent) => { if (e.key === 'Escape' && !panel) setFocus(false) }
+    const leave = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !panel && !editor.tool) setFocus(false)
+    }
     window.addEventListener('keydown', leave)
     return () => window.removeEventListener('keydown', leave)
-  }, [panel])
+  }, [panel, editor.tool])
 
   function notify(text: string) {
     window.clearTimeout(timer.current)
@@ -88,16 +91,17 @@ export function App() {
           </div>
         </div>
 
-        <section className="surface chart" aria-label="走势图">
+        <section className="surface chart" aria-label="走势图" data-tool={editor.tool} data-mark-hidden={editor.hidden}>
           <div className="tools flex items-center">
             <div className="seg flex">
-              <button aria-pressed={connected} onClick={() => setConnected(true)}><ChartSpline size={17} />七线走势</button>
-              <button aria-pressed={!connected} onClick={() => setConnected(false)}><Grid3X3 size={15} />号码分布</button>
+              <button aria-pressed={connected} onClick={() => changeView(true)}><ChartSpline size={17} />七线走势</button>
+              <button aria-pressed={!connected} onClick={() => changeView(false)}><Grid3X3 size={15} />号码分布</button>
             </div>
-            <RangeMenu draws={previewHistory} range={range} onChange={setRange} />
+            <RangeMenu draws={previewHistory} range={range} onChange={changeRange} />
             <div className="options ml-auto flex items-center">
               <HighlightSwitch value={link} onChange={() => setLink(!link)} />
               <span className="divider" />
+              <MarkButton analysis={analysis} />
               <button className="zoom-toggle" onClick={() => setZoom(!zoom)}
                 title={zoom ? '还原号码' : '放大号码'} aria-label={zoom ? '还原号码' : '放大号码'}>
                 {zoom ? <ZoomOut size={17} /> : <ZoomIn size={17} />}<span>{zoom ? '还原号码' : '放大号码'}</span>
@@ -108,11 +112,12 @@ export function App() {
               </button>
             </div>
           </div>
-          <TrendGrid history={history} next={previewNext} draft={draft}
+          <MarkTools analysis={analysis} />
+          <TrendGrid analysis={analysis} next={previewNext} draft={draft}
             connected={connected} link={link} zoom={zoom} onPick={pick} onLink={() => setLink(!link)} />
         </section>
 
-        <section className="surface selection" aria-label="当前选号">
+        <section className="surface selection" aria-label="当前选号" inert={!!editor.tool}>
           <div className="selection-label">
             <h2>本期选号</h2>
             <span>第 {previewNext.code} 期</span>

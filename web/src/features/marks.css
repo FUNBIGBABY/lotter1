@@ -1,0 +1,170 @@
+/* Personal marks use teal to distinguish them from the official red and blue lines. */
+.chart {
+  --ink: #007c72;
+  --ink-bg: #eaf8f4;
+  --ink-ring: #009583;
+}
+.mark-button {
+  position: relative;
+  color: #544f4a;
+}
+.mark-button small {
+  background: var(--ink-bg);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 18px;
+  min-width: 18px;
+  padding-inline: 3px;
+  border-radius: 12px;
+}
+.mark-button[aria-expanded=true], .mark-button:hover { color: var(--ink); }
+.mark-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 20px;
+  background: #f4faf8;
+  box-shadow: inset 0 1px #dfede9;
+  color: #345f58;
+  font-size: 13px;
+}
+.mark-tools:has(+ .jumpbar) { margin-bottom: 9px; }
+.mark-actions { display: flex; align-items: center; gap: 3px; }
+.mark-actions .divider { margin: 0 6px; background-color: #d2e4df; }
+.mark-actions button, .finish-marks {
+  height: 32px;
+  border-radius: 7px;
+  min-width: 33px;
+}
+.draw-tool { padding: 0 11px; font-weight: 550; gap: 6px; }
+.mark-actions button:hover:enabled { background-color: #d9efe8; }
+.mark-actions button[aria-pressed=true], .mark-actions button[aria-pressed=true]:hover {
+  color: white;
+  background: var(--ink);
+}
+.mark-actions button:disabled { opacity: .35; }
+.mark-hint { font-size: 12px; }
+.mark-hint button { color: var(--ink); font-weight: 600; }
+.mark-save { margin-left: auto; font-size: 12px; color: #5f766f; }
+.mark-save.warning, .mark-warning { color: #a94a1a; }
+.mark-warning { font-size: 12px; background: #fff5ef; padding: 6px 18px; }
+.finish-marks {
+  border: 1px solid #b4d9d0;
+  color: var(--ink);
+  background: white;
+  padding-inline: 12px;
+  font-weight: 600;
+}
+.finish-marks:hover { background: var(--ink-bg); }
+.chart[data-tool] .plot button { cursor: crosshair; scroll-margin: var(--head-h) 0 0 var(--issue); }
+.chart[data-tool=erase] .plot button { cursor: pointer; }
+.chart[data-tool][data-mark-hidden=true] .plot button { cursor: not-allowed; }
+.chart[data-tool] .connections { opacity: .56; }
+.chart[data-tool] .picker .fixed-col { color: var(--ink); background: var(--ink-bg); }
+.chart[data-tool] ~ .selection .actions { opacity: .48; }
+.chart[data-tool] .plot button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+@media (hover: hover) {
+  .chart[data-tool][data-mark-hidden=false] .plot button:hover { background-color: #def5ef; }
+  .chart[data-tool][data-mark-hidden=false] .plot button:hover .digit { box-shadow: 0 0 0 1px var(--ink); }
+}
+
+/* A single plot coordinate system for both layers. Rings remain circular at any aspect ratio. */
+.mark-layer {
+  position: absolute;
+  inset: 0 0 0 var(--issue);
+  pointer-events: none;
+  overflow: clip;
+}
+.mark-lines {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  stroke: var(--ink-ring);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+}
+.mark-lines .sketch { stroke-dasharray: 5 4; opacity: .8; }
+.mark-ring, .mark-end {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  width: min(calc(100% / 49), calc(var(--rh) - 1px), calc(var(--chip, clamp(20px, 1.62vw, 26px)) + 6px));
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.mark-ring { border: 2px solid var(--ink-ring); box-shadow: 0 0 0 1px #ffffffbc; }
+.mark-end::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -30%);
+  background: var(--ink);
+  border-radius: 50%;
+  border: 1px solid white;
+}
+.start-ring { border-style: dashed; background: #20bc971a; box-shadow: 0 0 0 3px #1ebb981f; }
+@media (max-width: 1040px) {
+  .mark-tools { padding-inline: 12px; gap: 9px; flex-wrap: wrap; }
+  .mark-actions .draw-tool { padding-inline: 7px; }
+}
+@media (max-width: 900px) {
+  .options { gap: 11px; }
+  .mark-tools {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 3px 6px;
+    padding: 6px 12px;
+  }
+  .mark-actions { grid-area: 1 / 1 / 2 / 3; }
+  .finish-marks { grid-area: 1 / 3; }
+  .mark-hint { grid-area: 2 / 1 / 3 / 3; }
+  .mark-save { grid-area: 2 / 3; white-space: nowrap; }
+  .mark-save.warning { grid-area: 3 / 1 / 4 / -1; }
+}
+@media (max-width: 710px) {
+  .mark-button { gap: 3px; font-size: 12px; }
+  .mark-button small {
+    position: absolute;
+    top: -2px;
+    right: -6px;
+    font-size: 10px;
+    min-width: 14px;
+    line-height: 14px;
+  }
+  .mark-button:has(small) span { padding-right: 4px; }
+  .mark-tools { padding: 6px 8px; grid-template-columns: minmax(0, 1fr) auto; }
+  .mark-actions { grid-area: 1 / 1; justify-content: space-between; gap: 1px; }
+  .mark-actions .divider { margin: 0 3px; }
+  .mark-actions button { font-size: 12px; height: 34px; min-width: 30px; }
+  .mark-actions .draw-tool { padding-inline: 5px; gap: 3px; }
+  .finish-marks { grid-area: 1 / 2; padding-inline: 9px; font-size: 12px; gap: 4px; }
+  .mark-hint { grid-area: 2 / 1 / 3 / -1; justify-self: start; }
+  .mark-save { grid-area: 2 / 1 / 3 / -1; }
+  .mark-save, .mark-hint { font-size: 11px; }
+  .mark-save:has(span), .mark-save.warning { grid-area: 3 / 1 / 4 / -1; }
+}
+@media (max-width: 410px) {
+  .tools { gap: 6px; padding-inline: 8px; }
+  .options { gap: 7px; }
+  .options .icon-button { margin: 0; width: 24px; }
+  .finish-marks svg { display: none; }
+  .seg button { padding-inline: 7px; }
+}
+@media (max-width: 365px) {
+  .tools { gap: 4px; padding-inline: 5px; }
+  .options { gap: 4px; }
+  .mark-button span { display: none; }
+  .mark-button { width: 25px; }
+  .seg button { padding-inline: 5px; }
+  .range-button { padding-inline: 4px; }
+  .mark-actions .draw-tool { padding-inline: 3px; }
+  .mark-actions .divider { margin: 0; }
+  .mark-tools { padding-inline: 5px; }
+  .mark-save { grid-area: 3 / 1 / 4 / -1; }
+  .mark-actions button { min-width: 26px; }
+  .mark-actions .draw-tool svg { width: 14px; }
+}
