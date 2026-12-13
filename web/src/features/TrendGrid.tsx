@@ -1,6 +1,8 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import { ArrowDownToLine, MousePointerClick, PenLine } from 'lucide-react'
-import { buildLines, columns, pickerHeight, type Color, type Selection } from '../domain/chart'
+import { buildLines, columns, pickerHeight } from '../domain/chart'
+import { excludedBall, lockedBall, type Picker } from './usePicker'
+import { LockBadge, PickerTools, PickRules } from './PickerTools'
 import { hasResult, type Draw } from '../domain/draw'
 import { HighlightSwitch } from './HighlightSwitch'
 import { eraseTarget, type Point } from '../domain/marks'
@@ -10,12 +12,11 @@ import { MarkLayer } from './MarkLayer'
 type GridProps = {
   analysis: AnalysisControls
   next: Draw
-  draft: Selection
+  picker: Picker
   connected: boolean
   link: boolean
   onLink: () => void
   zoom: boolean
-  onPick: (color: Color, number: number) => void
 }
 
 const jumps = [
@@ -76,8 +77,9 @@ function stepGrid(event: KeyboardEvent<HTMLDivElement>) {
   }
 }
 
-export function TrendGrid({ analysis, next, draft, connected, link, zoom, onPick, onLink }: GridProps) {
+export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLink }: GridProps) {
   const { history, editor, dispatch, visible } = analysis
+  const draft = picker.draft.pick
   const editing = editor.tool !== null
   const [hover, setHover] = useState<Point | null>(null)
   const outer = useRef<HTMLDivElement>(null)
@@ -128,7 +130,7 @@ export function TrendGrid({ analysis, next, draft, connected, link, zoom, onPick
     const point = locateCell(event.target)
     if (!point) return
     if (!editing) {
-      if (point.code === next.code) onPick(point.color, point.n)
+      if (point.code === next.code) picker.choose(point.color, point.n)
       return
     }
     if (editor.hidden) return
@@ -187,14 +189,19 @@ export function TrendGrid({ analysis, next, draft, connected, link, zoom, onPick
             </svg>}
             <MarkLayer analysis={analysis} hover={hover} />
             {history.map(draw => <DrawRow key={draw.code} draw={draw} highlight={highlight} editing={editing} />)}
-            <div className="matrix-row picker" data-code={next.code} data-testid="pick-row">
+            <div className="matrix-row picker" data-code={next.code} data-testid="pick-row"
+              data-mode={editing ? 'mark' : picker.mode}>
               <div className="fixed-col"><PenLine size={14} />下一期</div>
               {columns.map(c => {
                 const checked = chosen.includes(c)
+                const locked = lockedBall(picker.draft, c.color, c.n)
+                const excluded = excludedBall(picker.draft, c.color, c.n)
+                const suffix = locked ? ' 已锁定' : excluded ? ' 已排除' : ''
                 return (
                   <button key={c.id} type="button" className={'cell ' + c.color} data-ball={c.id}
-                    aria-label={(c.color === 'red' ? '红球 ' : '蓝球 ') + c.label}
-                    aria-pressed={checked}><span className="digit">{c.label}</span></button>
+                    data-locked={locked} data-excluded={excluded}
+                    aria-label={(c.color === 'red' ? '红球 ' : '蓝球 ') + c.label + suffix}
+                    aria-pressed={checked}><span className="digit">{c.label}{locked && <LockBadge />}</span></button>
                 )
               })}
             </div>
@@ -202,6 +209,7 @@ export function TrendGrid({ analysis, next, draft, connected, link, zoom, onPick
         </div>
       </div>
       <div className="grid-notes">
+        {!editing && !away && <PickerTools picker={picker} />}
         <div className="legend">
           <span><i className="red" />红球</span><span><i className="blue" />蓝球</span>
           {connected && <span><i className="dashed" />{adjacent ? '试选连线' : '试选连线暂停'}</span>}
@@ -212,11 +220,13 @@ export function TrendGrid({ analysis, next, draft, connected, link, zoom, onPick
             <HighlightSwitch value={link} onChange={onLink} />
             <span className="usage"><MousePointerClick size={15} />
               {editing ? '标记模式 · 点「完成」后继续选号' :
+                picker.mode !== 'pick' ? '规则仅对当前这一注生效' :
                 connected && !adjacent ? '需要包含上期开奖才会显示试选连线' :
                 <>点击下一期号码试选{connected && <span className="wide-note">，选满六个红球后显示红色虚线</span>}</>}
             </span>
           </>}
       </div>
+      {!editing && !away && <PickRules picker={picker} />}
     </>
   )
 }

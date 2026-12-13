@@ -1,7 +1,9 @@
-import { useEffect, useRef } from 'react'
-import { ArrowUpRight, Trash2, X } from 'lucide-react'
-import { previewHistory, previewNext } from '../data/preview'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUpRight, FlaskConical, Trash2, X } from 'lucide-react'
+import { previewHistory } from '../data/preview'
 import type { Selection } from '../domain/chart'
+import type { Sheet } from '../domain/tickets'
+import { TicketCheck } from './TicketCheck'
 import { Numbers } from './Numbers'
 
 export type Panel = 'history' | 'tickets' | 'guide'
@@ -10,13 +12,15 @@ const descending = [...previewHistory].reverse()
 
 type Props = {
   panel: Panel
-  saved: Selection[]
+  sheet: Sheet
   close: () => void
   remove: (index: number) => void
   review: (pick: Selection) => void
 }
 
-export function PreviewDialog({ panel, saved, close, remove, review }: Props) {
+export function PreviewDialog({ panel, sheet, close, remove, review }: Props) {
+  const saved = sheet.picks
+  const [checking, setChecking] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const element = ref.current!
@@ -28,7 +32,7 @@ export function PreviewDialog({ panel, saved, close, remove, review }: Props) {
     <dialog ref={ref} aria-labelledby="dialog-title" onCancel={close}
       onClick={e => { if (e.target === ref.current) close() }}>
       <div className="dialog-header">
-        <h2 id="dialog-title">{names[panel]}</h2>
+        <h2 id="dialog-title">{checking ? '模拟核对' : names[panel]}</h2>
         <button type="button" onClick={close} aria-label="关闭" className="icon-button"><X size={19} /></button>
       </div>
       {panel === 'guide' && <div className="guide-body">
@@ -37,6 +41,12 @@ export function PreviewDialog({ panel, saved, close, remove, review }: Props) {
         <h3>在图上试选</h3>
         <p>点「下一期」一行的空心圆选号，再点一次取消。选满六个红球和一个蓝球组成一注。红蓝可以同号。开启同号高亮后，你选择的号码会在上方对应列突出显示。</p>
         <p>紧邻上期有结果时，蓝球选中即显示虚线，红球选满六个后显示虚线。横向滑动或使用分段按钮，可以快速定位其他号码。</p>
+        <h3>锁定与排除</h3>
+        <p>点「锁定」再点下一期号码，可直接选入并锁定。再点一次解锁，保留号码。点「排除」再点未选号码，随机选号时就会跳过它。要恢复手动选号，请点「手选」。</p>
+        <p>「随机补齐」保留全部已选号码。「换一注」只保留锁定球，其余球重新组合。点击规则中的号码可以逐个解除。「重置规则」保留选号，「清空」同时清除选号和规则。</p>
+        <p>使用弯箭头撤销和恢复当前草稿，快捷键为 Ctrl / ⌘ + Z 和 Ctrl / ⌘ + Shift + Z。进入标记模式后，快捷键只作用于标记。号码加入本期号码单后，下一注重新设置规则。</p>
+        <h3>模拟核对</h3>
+        <p>打开「号码单」并点「模拟核对」，输入一组模拟开奖号码。系统分别核对每注的红球和蓝球。实心球表示命中，未确认的草稿不参与。</p>
         <h3>在走势图上做标记</h3>
         <p>点工具栏的「标记」或笔形图标。用「圈号」点任意号码，再点同一格取消。用「画线」先点起点，再点终点，可连到下一期。再点起点可取消未完成的线。</p>
         <p>用「擦除」点圈、端点或线段。多条线共用端点时，优先移除最后画的标记。左右箭头可撤销和恢复，眼睛按钮可隐藏或显示。点「完成」返回选号。</p>
@@ -53,8 +63,14 @@ export function PreviewDialog({ panel, saved, close, remove, review }: Props) {
           <Numbers pick={d} />
         </div>)}
       </div>}
-      {panel === 'tickets' && <div className="dialog-list">
-        <p>第 {previewNext.code} 期 · 共 {saved.length} 注 · 刷新页面后清空</p>
+      {checking && <TicketCheck sheet={sheet} back={() => setChecking(false)} />}
+      {panel === 'tickets' && !checking && <div className="dialog-list">
+        <div className="sheet-heading">
+          <p>第 {sheet.code} 期 · 共 {saved.length} 注 · 刷新后清空</p>
+          {saved.length > 0 && <button type="button" className="check-open" onClick={() => setChecking(true)}>
+            <FlaskConical size={14} />模拟核对
+          </button>}
+        </div>
         {saved.length === 0 && <div className="empty-list">
           <strong>还没有加入号码</strong>
           <button type="button" className="primary" onClick={close}>去选号</button>

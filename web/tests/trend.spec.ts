@@ -158,10 +158,10 @@ test('随机补齐、暂存一注、回到图上和重复提醒', async ({ page 
 
 test('窄屏只有走势图内部横滑，顶部和选号操作不越界', async ({ page }) => {
   await page.goto('/')
-  for (const width of [320, 375, 390, 430, 768, 1024]) {
+  for (const width of [320, 351, 375, 376, 390, 430, 711, 768, 1024]) {
     await page.setViewportSize({ width, height: 840 })
     await expect.poll(() => page.evaluate(() => {
-      const elements = [document.documentElement, ...document.querySelectorAll('.tools, .selection, .site-head')]
+      const elements = [document.documentElement, ...document.querySelectorAll('.tools, .grid-notes, .selection, .site-head')]
       return elements.every(el => el.scrollWidth <= el.clientWidth)
     })).toBe(true)
   }

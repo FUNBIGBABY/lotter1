@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLines, columns, complete, empty, randomFill, toggleBall } from './chart'
+import { buildLines, columns, empty } from './chart'
 import type { Draw } from './draw'
 
 const a: Draw = { code: '2026150', date: '2026-12-31', previousCode: null, reds: [1, 4, 10, 17, 21, 33], blue: 16 }
@@ -29,27 +29,5 @@ describe('49 列走势', () => {
     expect(blue).toMatchObject([{ color: 'blue', forecast: true, x2: 40.5 }])
     expect(buildLines([b], next, { ...a, blue: null })).toHaveLength(6)
     expect(buildLines([b], next, a).filter(l => l.forecast)).toHaveLength(7)
-  })
-})
-
-describe('同列选号', () => {
-  it('红蓝独立，红球排序且最多六个，蓝球替换或取消', () => {
-    const s = toggleBall(toggleBall(empty, 'blue', 8), 'red', 8)
-    expect(toggleBall(s, 'red', 2).reds).toEqual([2, 8])
-    expect(toggleBall(s, 'red', 8)).toEqual({ reds: [], blue: 8 })
-    expect(toggleBall(s, 'blue', 8)).toEqual({ reds: [8], blue: null })
-    expect(toggleBall(s, 'blue', 9).blue).toBe(9)
-    expect(toggleBall(b, 'red', 9)).toBe(b)
-    expect(toggleBall(empty, 'red', 34)).toBe(empty)
-    expect(toggleBall(empty, 'blue', 0)).toBe(empty)
-  })
-  it('补齐保留原球且始终产生合法组合', () => {
-    for (let i = 0; i < 50; i++) {
-      const pick = randomFill({ reds: [5, 33], blue: 7 })
-      expect(complete(pick)).toBe(true)
-      expect(pick.blue).toBe(7)
-      expect(pick.reds).toEqual(expect.arrayContaining([5, 33]))
-      expect(pick.reds.every((n,j) => n > (pick.reds[j-1] ?? 0) && n <= 33)).toBe(true)
-    }
   })
 })
