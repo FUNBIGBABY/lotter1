@@ -1,6 +1,6 @@
 # 拾彩 · 双色球走势图
 
-本地预览已覆盖 [P01–P08](./docs/DEVELOPMENT_PLAN.md)。站点使用本地[演示样本](./fixtures/README.md)，不连接线上开奖、登录或 AI 服务。100 期中前 93 期号码为合成数据。草稿、选号规则、号码单、常用号码和自定义标记保存在当前浏览器。方案图片在浏览器内生成，无需上传号码。
+本地预览已覆盖 [P01–P08](./docs/DEVELOPMENT_PLAN.md)，[P09 手机试用](./docs/MOBILE_TRIAL.md) 已完成本机验证，待真机复测。站点使用本地[演示样本](./fixtures/README.md)，不连接线上开奖、登录或 AI 服务。100 期中前 93 期号码为合成数据。草稿、选号规则、号码单、常用号码和自定义标记保存在当前浏览器。方案图片在浏览器内生成，无需上传号码。
 
 ## 本地运行
 
@@ -12,6 +12,12 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 打开[本机预览](http://127.0.0.1:5173/)。也可以执行 `npm --prefix web run build:offline` 生成 `web/dist/shicai.html`，用浏览器单独打开该文件。离线文件与开发页面均为演示版。
+
+### 手机试用版
+
+运行 `npm --prefix web run build:mobile` 同时生成普通版和 `web/dist/shicai-mobile.html`。试用时只需后一个文件，无需开放局域网。生成文件位于构建目录，重新运行普通构建会清理它。
+
+用支持本地 HTML 的浏览器打开，点顶部「手机试用」查看五项任务。页末可分项填写结果、下载或复制报告。试用版单独保存选号和标记，清空反馈会保留这两项。若手机只能预览文件或禁用脚本、存储、下载，请记录限制，详见[本机验收报告与真机步骤](./docs/MOBILE_TRIAL.md)。
 
 ## 建议试用路径
 
@@ -68,6 +74,8 @@ npm --prefix web run build
 ```
 
 单元测试使用 Vitest。端到端测试使用 Playwright，在独立的 `127.0.0.1:5184` 端口启动并关闭测试页面。在 Windows 优先使用已安装的标准路径 Chrome，也可配置 `SHICAI_BROWSER_CHANNEL` 或从 `web/` 运行 `npx playwright install chromium` 安装测试浏览器。移动视口和触摸模拟不替代 iOS Safari 与 Android Chrome 真机验证。
+
+单独运行移动端用例可用 `npm --prefix web run test:mobile`。生成离线版后，运行 `npm --prefix web run measure:mobile` 可对比 10、30、100 期的滚动、点选和标记耗时。WebKit 的复测命令见[手机试用报告](./docs/MOBILE_TRIAL.md)。
 
 ## 项目资料
 

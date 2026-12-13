@@ -124,7 +124,7 @@ function ImagePanel({ page }: { page: ExportPage }) {
     if (!image) return
     try {
       download(image.blob, page.filename)
-      setNotice('已请求下载，请在浏览器下载列表中查看。')
+      setNotice('已请求下载，请在浏览器下载列表中查找「' + page.filename + '」。')
     } catch {
       setNotice('无法下载，请尝试长按或右键保存图片。')
     }

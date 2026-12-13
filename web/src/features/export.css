@@ -75,7 +75,7 @@
   -webkit-touch-callout: default;
 }
 .export-footer { padding: 11px 20px 18px; }
-.export-footer p { margin: 0 0 10px; text-align: center; font-size: 13px; line-height: 1.6; }
+.export-footer p { margin: 0 0 10px; text-align: center; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .export-footer > div { gap: 10px; }
 .export-footer button { flex: 1; min-height: 42px; padding: 0 9px; }
 .touch-guide { display: none; }

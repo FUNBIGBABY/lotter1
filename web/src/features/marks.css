@@ -56,16 +56,17 @@
   font-weight: 600;
 }
 .finish-marks:hover { background: var(--ink-bg); }
-.chart[data-tool] .plot button { cursor: crosshair; scroll-margin: var(--head-h) 0 0 var(--issue); }
-.chart[data-tool=erase] .plot button { cursor: pointer; }
-.chart[data-tool][data-mark-hidden=true] .plot button { cursor: not-allowed; }
+.history-row [data-ball] { scroll-margin: var(--head-h) 0 0 var(--issue); touch-action: manipulation; }
 .chart[data-tool] .connections { opacity: .56; }
 .chart[data-tool] .picker .fixed-col { color: var(--ink); background: var(--ink-bg); }
 .chart[data-tool] ~ .selection .actions { opacity: .48; }
-.chart[data-tool] .plot button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.chart[data-tool] .plot [data-ball]:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 @media (hover: hover) {
-  .chart[data-tool][data-mark-hidden=false] .plot button:hover { background-color: #def5ef; }
-  .chart[data-tool][data-mark-hidden=false] .plot button:hover .digit { box-shadow: 0 0 0 1px var(--ink); }
+  .chart[data-tool] :is(.history-grid, .picker button) { cursor: crosshair; }
+  .chart[data-tool=erase] :is(.history-grid, .picker button) { cursor: pointer; }
+  .chart[data-tool][data-mark-hidden=true] :is(.history-grid, .picker button) { cursor: not-allowed; }
+  .chart[data-tool][data-mark-hidden=false] .plot [data-ball]:hover { background-color: #def5ef; }
+  .chart[data-tool][data-mark-hidden=false] .plot [data-ball]:hover .digit { box-shadow: 0 0 0 1px var(--ink); }
 }
 
 /* A single plot coordinate system for both layers. Rings remain circular at any aspect ratio. */

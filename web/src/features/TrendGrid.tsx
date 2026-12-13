@@ -25,24 +25,19 @@ const jumps = [
   { col: 33, label: '蓝 01' }, { col: 41, label: '蓝 09' },
 ]
 
-const DrawRow = memo(function DrawRow({ draw, highlight, editing }: {
-  draw: Draw; highlight: Set<string>; editing: boolean
-}) {
+const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
   const valid = hasResult(draw)
-  const Cell = editing ? 'button' : 'div'
   return (
-    <div className="matrix-row history-row" data-code={draw.code} data-testid="draw-row">
-      <div className="fixed-col" title={draw.date}>{draw.code}</div>
+    <div className="matrix-row history-row" role="row" data-code={draw.code} data-testid="draw-row">
+      <div className="fixed-col" role="rowheader" title={draw.date}>{draw.code}</div>
       {columns.map(({ color, n, id, label }) => {
         const hit = valid && (color === 'red' ? draw.reds.includes(n) : draw.blue === n)
-        const linked = highlight.has(id)
         return (
-          <Cell key={id} data-ball={id} className={'cell ' + color}
-            data-hit={hit} data-linked={linked} role={editing ? undefined : 'img'}
-            tabIndex={editing ? -1 : undefined}
+          <div key={id} data-ball={id} className={'cell ' + color}
+            data-hit={hit} role="gridcell" tabIndex={-1}
             aria-label={draw.code + ' 期' + (color === 'red' ? '红球' : '蓝球') + label + (hit ? ' 已开出' : '')}>
             <span className="digit">{label}</span>
-          </Cell>
+          </div>
         )
       })}
       {!valid && <span className="pending">待开奖</span>}
@@ -62,16 +57,23 @@ function locateCell(target: EventTarget): Point | null {
 function stepGrid(event: KeyboardEvent<HTMLDivElement>) {
   const cell = event.target as HTMLElement
   if (!cell.dataset.ball || !cell.parentElement) return
+  if (!(cell instanceof HTMLButtonElement) && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault()
+    if (!event.repeat) cell.click()
+    return
+  }
   const row = cell.parentElement
   const index = Array.prototype.indexOf.call(row.children, cell)
+  const above = row.previousElementSibling
+  const below = row.nextElementSibling ?? row.parentElement?.nextElementSibling
   const directions: Record<string, Element | null | undefined> = {
-    ArrowUp: row.previousElementSibling?.children[index],
-    ArrowDown: row.nextElementSibling?.children[index],
+    ArrowUp: (row.classList.contains('picker') ? above?.lastElementChild : above)?.children[index],
+    ArrowDown: below?.children[index],
     ArrowLeft: cell.previousElementSibling,
     ArrowRight: cell.nextElementSibling,
   }
   const nextCell = directions[event.key]
-  if (nextCell instanceof HTMLButtonElement) {
+  if (nextCell instanceof HTMLElement && nextCell.dataset.ball) {
     event.preventDefault()
     nextCell.focus()
   }
@@ -92,20 +94,52 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
   const lines = useMemo(() => connected ? buildLines(history, next, draft) : [], [connected, history, next, draft])
   const chosen = useMemo(() => columns.filter(({ color, n }) =>
     color === 'red' ? draft.reds.includes(n) : draft.blue === n), [draft])
-  const highlight = useMemo(() => new Set(link ? chosen.map(c => c.id) : []), [chosen, link])
+  // Update just the linked columns. A single pick shouldn't reconcile all 4,900 cells.
+  useLayoutEffect(() => {
+    if (!link || !chosen.length) return
+    const selector = chosen.map(c => '.history-row [data-ball="' + c.id + '"]').join(',')
+    const cells = inner.current!.querySelectorAll<HTMLElement>(selector)
+    cells.forEach(cell => { cell.dataset.linked = 'true' })
+    return () => cells.forEach(cell => { delete cell.dataset.linked })
+  }, [chosen, link, history])
   const last = history.at(-1)
   const adjacent = last && last.code === next.previousCode && hasResult(last)
 
   useLayoutEffect(() => {
     const view = outer.current!
     const content = inner.current!
+    const column = content.querySelector('.cell')!
+    const row = content.querySelector('.history-row')!
+    const pickerRow = content.querySelector('.picker')!
+    let lastSize = ''
+    let anchor = { column: 0, row: 0, atRight: false, atBottom: true }
+    let width = 0, height = 0, pickHeight = 0
+    view.scrollTop = view.scrollHeight
     function measure() {
-      setOverflow(view.scrollWidth - view.clientWidth > 1)
-      setAway(view.scrollHeight - view.scrollTop - view.clientHeight > 3)
-      const size = content.querySelector('.cell')!.getBoundingClientRect().width
-      const offset = view.scrollLeft / size
-      const right = view.scrollLeft + view.clientWidth >= view.scrollWidth - 2
-      setJump(right && offset > 33 ? 41 : jumps.filter(j => j.col <= offset + 0.3).at(-1)?.col ?? 0)
+      const maxX = view.scrollWidth - view.clientWidth
+      const maxY = view.scrollHeight - view.clientHeight
+      const size = [maxX, maxY, view.clientWidth, view.clientHeight].join('/')
+      if (size !== lastSize) {
+        width = column.getBoundingClientRect().width
+        height = row.getBoundingClientRect().height
+        pickHeight = pickerRow.getBoundingClientRect().height
+        if (!width || !height) return
+        if (lastSize) {
+          // Rotation and zoom change cell dimensions and clamp pixel offsets.
+          // Preserve the visible row/column, or follow the end of the grid.
+          cancelAnimationFrame(pendingJump.current)
+          view.scrollLeft = anchor.atRight ? maxX : anchor.column * width
+          view.scrollTop = anchor.atBottom ? maxY : anchor.row * height
+        }
+        lastSize = size
+        setOverflow(maxX > 1)
+      }
+      const offset = view.scrollLeft / width
+      const atRight = maxX > 1 && maxX - view.scrollLeft <= 2
+      const bottom = maxY - view.scrollTop
+      anchor = { column: offset, row: view.scrollTop / height, atRight, atBottom: bottom <= 3 }
+      setAway(bottom >= pickHeight)
+      setJump(atRight && offset > 33 ? 41 : jumps.filter(j => j.col <= offset + 0.3).at(-1)?.col ?? 0)
     }
     const observer = new ResizeObserver(measure)
     observer.observe(view)
@@ -117,11 +151,6 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
       view.removeEventListener('scroll', measure)
       cancelAnimationFrame(pendingJump.current)
     }
-  }, [])
-
-  useLayoutEffect(() => {
-    const el = outer.current!
-    el.scrollTop = el.scrollHeight
   }, [history])
 
   function jumpTo(col: number) {
@@ -203,7 +232,9 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
               ))}
             </svg>}
             <MarkLayer analysis={analysis} hover={hover} />
-            {history.map(draw => <DrawRow key={draw.code} draw={draw} highlight={highlight} editing={editing} />)}
+            <div className="history-grid" role="grid" aria-label="各期开奖" aria-readonly={!editing}>
+              {history.map(draw => <DrawRow key={draw.code} draw={draw} />)}
+            </div>
             <div className="matrix-row picker" data-code={next.code} data-testid="pick-row"
               data-mode={editing ? 'mark' : picker.mode}>
               <div className="fixed-col"><PenLine size={14} />下一期</div>

@@ -1,7 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
 
 // Package the local preview, which has one JS entry, one stylesheet and one logo.
-const output = new URL('../dist/', import.meta.url)
+const output = process.argv[2] ? pathToFileURL(process.argv[2] + '/') : new URL('../dist/', import.meta.url)
 const html = await readFile(new URL('index.html', output), 'utf8')
 const script = html.match(/<script [^>]*src="\/(assets\/[^"]+\.js)"[^>]*><\/script>/)
 const style = html.match(/<link [^>]*href="\/(assets\/[^"]+\.css)"[^>]*>/)

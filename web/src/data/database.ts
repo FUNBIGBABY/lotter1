@@ -2,11 +2,13 @@ import { newId } from '../domain/book'
 
 // Upgrading the stores does not change the serialized format of existing marks.
 const databaseVersion = 2
+const databaseName = globalThis.document?.documentElement.hasAttribute('data-mobile-trial')
+  ? 'shicai-mobile-trial' : 'shicai-demo'
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) throw new Error('当前浏览器不支持本机存储')
-    const request = indexedDB.open('shicai-demo', databaseVersion)
+    const request = indexedDB.open(databaseName, databaseVersion)
     let blocked = false
     request.onblocked = () => {
       blocked = true

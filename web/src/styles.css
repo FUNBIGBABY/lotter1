@@ -161,6 +161,7 @@ h1 { font-size: 25px; font-weight: 700; letter-spacing: .015em; line-height: 1.3
   overflow: auto;
   max-height: calc(var(--head-h) + var(--rh) * 11.4);
   overscroll-behavior-x: contain;
+  overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: #d9d1cb transparent;
   touch-action: pan-x pan-y pinch-zoom;
@@ -188,6 +189,8 @@ h1 { font-size: 25px; font-weight: 700; letter-spacing: .015em; line-height: 1.3
 }
 .plot { position: relative; isolation: isolate; }
 .history-row { height: var(--rh); }
+/* Grid tracks already determine both dimensions. A highlight need not remeasure the table. */
+.history-row .cell { contain: size; }
 .history-row .blue { background: #f9fbff; }
 .history-row .cell[data-linked=true] { background: var(--selected); }
 .digit {

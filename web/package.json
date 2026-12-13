@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:offline": "npm run build && node scripts/standalone.mjs",
+    "build:mobile": "npm run build:offline && node scripts/mobile-trial.mjs",
+    "measure:mobile": "node scripts/measure-mobile.mjs",
+    "test:mobile": "playwright test mobile.spec.ts --workers=1",
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test"
