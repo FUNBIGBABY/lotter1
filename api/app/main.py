@@ -100,15 +100,16 @@ def create_app(feed: Feed | None = None) -> FastAPI:
         )
 
     @api.post("/api/v1/replay/{target}/reveal", operation_id="revealReplay",
-              summary="揭晓同一版本的回放目标结果",
+              summary="揭晓同一版本的目标结果，附可连续回放的下一期标识",
               responses={**errors, 404: {"model": Failure}, 409: {"model": Failure}})
     def replay_reveal(request: Request, target: Code, generation: Revision) -> ReplayReveal:
         if request.query_params.multi_items() != [("generation", str(generation))]:
             raise ApiError(422, "INVALID_QUERY", "请仅提供回放历史的版本号")
         view = load()
+        draw, next_target = view.reveal(target, generation)
         return ReplayReveal(
             request_id=request.state.request_id, source=source.source, generation=view.generation,
-            server_now=view.now, draw=view.reveal(target, generation),
+            server_now=view.now, draw=draw, next_target=next_target,
         )
 
     return api

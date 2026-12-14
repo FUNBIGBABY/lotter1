@@ -97,7 +97,7 @@ export function MarkTools({ analysis }: { analysis: AnalysisControls }) {
       </div>
       <div className={'mark-save' + (warning ? ' warning' : '')} aria-live="polite">
         {!warning && !hidden && marks.length > visible.length && <span>{marks.length - visible.length} 个在范围外 · </span>}
-        {statusLabel[status]}
+        {analysis.replay ? '标记仅用于本期回放' : statusLabel[status]}
       </div>
       <button type="button" aria-label="完成标记" className="finish-marks"
         onClick={() => dispatch({ type: 'tool', tool: null })}><Check size={16} />完成</button>

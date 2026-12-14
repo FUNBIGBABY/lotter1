@@ -26,6 +26,11 @@ def public_issue(record: Record, gap: bool) -> Issue:
     )
 
 
+def replay_target(issue: Issue) -> ReplayTarget:
+    return ReplayTarget(code=issue.code, draw_date=issue.draw_date,
+                        previous_code=issue.previous_code, gap_before=issue.gap_before)
+
+
 class View:
     def __init__(self, snapshot: Snapshot, now: datetime):
         if snapshot.published_at > now:
@@ -69,11 +74,15 @@ class View:
 
     def replay_history(self, target: str) -> tuple[ReplayTarget, list[Issue]]:
         stop = self._replay_index(target)
-        issue = self.history[stop]
-        label = ReplayTarget(code=issue.code, draw_date=issue.draw_date,
-                             previous_code=issue.previous_code, gap_before=issue.gap_before)
-        return label, self.history[max(0, stop - MAX_HISTORY):stop]
+        return replay_target(self.history[stop]), self.history[max(0, stop - MAX_HISTORY):stop]
 
-    def reveal(self, target: str, generation: int) -> Issue:
+    def reveal(self, target: str, generation: int) -> tuple[Issue, ReplayTarget | None]:
         self._require_generation(generation)
-        return self.history[self._replay_index(target)]
+        index = self._replay_index(target)
+        draw = self.history[index]
+        # Do not jump past a missing or disputed result to a later verified draw.
+        if index + 1 < len(self.history):
+            following = self.history[index + 1]
+            if following.previous_code == target and following.result_state == "verified":
+                return draw, replay_target(following)
+        return draw, None

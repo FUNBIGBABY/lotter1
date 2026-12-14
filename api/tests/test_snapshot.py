@@ -100,7 +100,26 @@ def test_replay_uses_archive_order_and_bounds_the_window_before_the_target():
     assert len(history) == 100
     assert history[0].code == "992" and history[-1].code == "2026141"
     assert view.replay_history("991")[1] == []
-    assert view.reveal("01", snap.generation).code == "01"
+    draw, following = view.reveal("2026141", snap.generation)
+    assert draw.code == "2026141" and following == target
+    assert view.reveal("01", snap.generation)[1] is None
+
+
+@pytest.mark.parametrize("reason", ["gap", "review", "pending", "hidden"])
+def test_replay_never_skips_an_unavailable_successor(reason):
+    data = archive()
+    previous, middle, later = data["issues"]
+    if reason != "gap":
+        middle["previous_code"] = previous["code"]
+        middle["result_state"] = "review" if reason == "review" else "pending"
+        if reason in ("pending", "hidden"):
+            middle.update(revisions=[], active_version=None)
+        if reason == "hidden":
+            middle.update(schedule_state="suspended", sealed_at=None)
+    snap = parse(data)
+    view = View(snap, snap.published_at)
+    assert view.reveal(previous["code"], snap.generation)[1] is None
+    assert view.reveal(later["code"], snap.generation)[1] is None
 
 
 def test_replay_preserves_gaps_and_hides_disputed_or_pending_numbers():
@@ -136,8 +155,11 @@ def test_year_boundary_uses_explicit_predecessor_not_arithmetic():
         record["revisions"][0].update(checked_at=data["published_at"], source_ref="test",
                                       reds=expected["reds"], blue=expected["blue"])
     snap = parse(data)
-    old, new = View(snap, snap.published_at).select("2026150", "2027001", 1)
+    view = View(snap, snap.published_at)
+    old, new = view.select("2026150", "2027001", 1)
     assert new.previous_code == old.code and not new.gap_before
+    draw, following = view.reveal(old.code, 1)
+    assert draw == old and following == view.replay_history(new.code)[0]
 
 
 def test_frozen_clock_cannot_read_a_future_snapshot():

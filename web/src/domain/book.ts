@@ -74,13 +74,12 @@ function validSelection({ reds, blue }: Selection) {
   return sorted(reds, 33, 6) && (blue === null || (Number.isInteger(blue) && blue > 0 && blue <= 16))
 }
 
-function validDraft(d: Draft) {
+export function validDraft(d: Draft) {
   const { pick, locked, excluded } = d
   return validOrigin(d.origin) && validSelection(pick) && validSelection(locked)
     && sorted(excluded.reds, 33, 27) && sorted(excluded.blues, 16, 15)
     && locked.reds.every(n => pick.reds.includes(n)) && (locked.blue === null || locked.blue === pick.blue)
     && !pick.reds.some(n => excluded.reds.includes(n)) && !excluded.blues.some(n => n === pick.blue)
-    && hasDraft(d)
 }
 
 function validId(ids: Set<string>, id: string) {
@@ -111,7 +110,7 @@ export function validateBook(book: Book) {
   }
   if (typeof code !== 'string' || !/^\d+$/.test(code)
     || !Number.isSafeInteger(version) || version < 0
-    || !(draft === null || (validId(ids, draft.id) && validDraft(draft)))
+    || !(draft === null || (validId(ids, draft.id) && validDraft(draft) && hasDraft(draft)))
     || !Array.isArray(picks)
     || !picks.every(p => validRow(p) && validOrigin(p.origin))) throw new Error('本机选号记录无效')
   validateLibrary(book, ids)

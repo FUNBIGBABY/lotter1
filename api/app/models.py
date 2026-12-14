@@ -167,6 +167,7 @@ class ReplayHistory(ResponseBase):
 class ReplayReveal(ResponseBase):
     server_now: AwareDatetime
     draw: Issue
+    next_target: ReplayTarget | None = None
 
 
 class Problem(Model):

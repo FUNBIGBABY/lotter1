@@ -6,14 +6,18 @@ import { recent, type Range } from './RangeMenu'
 
 type SaveStatus = 'temporary' | 'loading' | 'ready' | 'saving' | 'saved' | 'unavailable' | 'conflict'
 
-export function useAnalysis(draws: readonly Draw[], scope: string | null | { replay: string }) {
+export type ChartView = { startCode: string | null; endCode: string | null; connected: boolean }
+
+export function useAnalysis(draws: readonly Draw[], scope: string | null | { replay: string },
+  initial?: ChartView & { marks?: readonly Mark[] }) {
   // A replay has a real target code for drawing but never opens the live mark store.
   const replay = scope !== null && typeof scope === 'object'
   const issue = replay ? null : scope
   const target = replay ? scope.replay : scope ?? trialTarget
   // A clock update may replace the history window without changing the target.
   // Keep the selected endpoints by issue, and never rehydrate over an active editor.
-  const [bounds, setBounds] = useState<{ startCode: string; endCode: string } | null>(null)
+  const [bounds, setBounds] = useState(() => initial?.startCode && initial.endCode
+    ? { startCode: initial.startCode, endCode: initial.endCode } : null)
   const range = useMemo(() => {
     if (bounds) {
       const start = draws.findIndex(d => d.code === bounds.startCode)
@@ -22,11 +26,12 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
     }
     return recent(draws.length, 10)
   }, [bounds, draws])
-  const [connected, setConnected] = useState(true)
+  const [connected, setConnected] = useState(initial?.connected ?? true)
   const history = useMemo(() => draws.slice(range.start, range.end + 1), [draws, range])
-  const [editor, dispatch] = useReducer(markReducer, undefined, () => newEditor())
+  const [editor, dispatch] = useReducer(markReducer, undefined, () => newEditor(issue ? [] : initial?.marks))
   const [status, setStatus] = useState<SaveStatus>(issue ? 'loading' : 'temporary')
-  const viewChanged = useRef(false)
+  // A live bookmark takes priority over the older range attached to saved marks.
+  const viewChanged = useRef(!!initial)
   const lastSnapshot = useRef(editor.marks)
   const queue = useRef(Promise.resolve<number | null>(0))
 

@@ -33,7 +33,7 @@ export function TrendChart({ history, next, analysis, picker, focus, toggleFocus
         <div className="options ml-auto flex items-center">
           <HighlightSwitch value={link} onChange={() => setLink(!link)} />
           <span className="divider" />
-          <MarkButton analysis={analysis} />
+          {!(analysis.replay && picker.blocked) && <MarkButton analysis={analysis} />}
           <button className="zoom-toggle" onClick={() => setZoom(!zoom)}
             title={zoom ? '还原号码' : '放大号码'} aria-label={zoom ? '还原号码' : '放大号码'}>
             {zoom ? <ZoomOut size={17} /> : <ZoomIn size={17} />}<span>{zoom ? '还原号码' : '放大号码'}</span>

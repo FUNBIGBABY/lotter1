@@ -305,6 +305,16 @@
             "title": "Generation",
             "type": "integer"
           },
+          "next_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -748,7 +758,7 @@
             "description": "快照不可用"
           }
         },
-        "summary": "揭晓同一版本的回放目标结果"
+        "summary": "揭晓同一版本的目标结果，附可连续回放的下一期标识"
       }
     },
     "/api/v1/state": {

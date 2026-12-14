@@ -38,6 +38,13 @@ function only(row: object, fields: string[]) {
   check(Object.keys(row).every(key => fields.includes(key)))
 }
 
+function blankTarget(row: Api['ReplayTarget'], now: number): Draw {
+  only(row, identity)
+  const target = drawIdentity(row)
+  check(Date.parse(target.date + 'T00:00:00+08:00') <= now)
+  return { ...target, resultState: 'pending', reds: [], blue: null }
+}
+
 function replayDraw(row: Api['Issue'], now: number) {
   only(row, issueFields)
   if (row.schedule_state === 'verified') {
@@ -91,9 +98,8 @@ export function loadReplay(code: string, signal: AbortSignal): Promise<ReplayWin
   return request(code, signal, null, (body, now) => {
     only(body, [...envelope, 'target', 'draws'])
     check('target' in body && Array.isArray(body.draws) && body.draws.length <= 100)
-    only(body.target, identity)
-    const target: Draw = { ...drawIdentity(body.target), resultState: 'pending', reds: [], blue: null }
-    check(target.code === code && Date.parse(target.date + 'T00:00:00+08:00') <= now)
+    const target = blankTarget(body.target, now)
+    check(target.code === code)
     const history = body.draws.map(row => replayDraw(row, now))
     // The archive uses its own order. Issue numbers are opaque strings.
     const rows = [...history, target]
@@ -108,15 +114,20 @@ export function loadReplay(code: string, signal: AbortSignal): Promise<ReplayWin
   })
 }
 
-export function revealReplay(data: ReplayWindow, signal: AbortSignal): Promise<Draw> {
+export function revealReplay(data: ReplayWindow, signal: AbortSignal): Promise<{ draw: Draw; next: Draw | null }> {
   const { target, generation, source, serverNow } = data
   return request(target.code, signal, generation, (body, now) => {
-    only(body, [...envelope, 'draw'])
+    only(body, [...envelope, 'draw', 'next_target'])
     check('draw' in body)
     if (body.generation !== generation || body.source !== source || now < instant(serverNow)) throw stale()
     const result = replayDraw(body.draw, now)
     check(hasResult(result) && result.code === target.code && result.date === target.date &&
       result.previousCode === target.previousCode && result.gapBefore === target.gapBefore)
-    return result
+    const next = body.next_target == null ? null : blankTarget(body.next_target, now)
+    if (next) {
+      check(next.previousCode === target.code && !next.gapBefore && next.date > target.date &&
+        next.code !== data.history[0]?.previousCode && !data.history.some(row => row.code === next.code))
+    }
+    return { draw: result, next }
   })
 }

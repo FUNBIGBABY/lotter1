@@ -47,7 +47,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 揭晓同一版本的回放目标结果 */
+        /** 揭晓同一版本的目标结果，附可连续回放的下一期标识 */
         post: operations["revealReplay"];
         delete?: never;
         options?: never;
@@ -180,6 +180,7 @@ export interface components {
             draw: components["schemas"]["Issue"];
             /** Generation */
             generation: number;
+            next_target?: components["schemas"]["ReplayTarget"] | null;
             /**
              * Request Id
              * Format: uuid

@@ -4,7 +4,15 @@ import type { ReadonlyDataset } from '../data/draws'
 import { initialClock, watchIssues } from '../data/issueClock'
 import { IssueWriteError } from '../data/drawApi'
 import { HistoryOnly } from './HistoryOnly'
+import type { ChartView } from './useAnalysis'
+import type { Mark } from '../domain/marks'
+import type { History } from '../domain/picker'
 
+export type LiveReturn = ChartView & {
+  source: ReadonlyDataset['source']
+  temporary?: { lastCode: string; draft: History; marks: readonly Mark[] }
+}
+type StartReplay = (code: string, bookmark: LiveReturn) => void
 type Hold = 'saving' | 'unsaved' | null
 export type IssueSession = {
   readonly: boolean
@@ -15,7 +23,8 @@ export type IssueSession = {
   report: (hold: Hold) => void
   proceed?: () => void
   checking: boolean
-  replay?: (code: string) => void
+  replay?: StartReplay
+  bookmark?: LiveReturn
   trial?: ReturnType<typeof import('../data/rolloverTrial').stage> & { advance: () => void }
 }
 
@@ -23,10 +32,11 @@ type Props = {
   initial: ReadonlyDataset
   retry: () => void
   trial?: typeof import('../data/rolloverTrial')
-  replay?: (code: string) => void
+  replay?: StartReplay
+  bookmark?: LiveReturn
 }
 
-export function LiveDraws({ initial, retry, trial, replay }: Props) {
+export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const [clock, setClock] = useState(() => initialClock(initial))
   const [data, setData] = useState(initial)
   const [hold, setHold] = useState<Hold>(null)
@@ -68,12 +78,16 @@ export function LiveDraws({ initial, retry, trial, replay }: Props) {
     if (trial.advance()) refresh()
   } }
 
-  if (replay && !switching) session.replay = code => {
+  if (bookmark?.source === data.source && initial.next?.code === data.next?.code) {
+    session.bookmark = bookmark
+  }
+  if (replay && !switching) session.replay = (code, current) => {
     if (hold === 'saving') return
-    if (hold === 'unsaved' && !window.confirm('进入回放会清除本页未保存的试选和标记。继续吗？')) return
+    if (hold === 'unsaved' && !current.temporary &&
+      !window.confirm('本期还有未保存的更改，继续会丢失这些更改。仍要进入回放吗？')) return
     // Cancel even a stalled heartbeat before giving control to the replay reader.
     watcher.current?.stop()
-    replay(code)
+    replay(code, current)
   }
 
   if (switching && hold === 'unsaved') {

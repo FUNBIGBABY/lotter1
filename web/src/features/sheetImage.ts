@@ -7,7 +7,7 @@ const rowHeight = 144
 const firstRow = 314
 const font = 'Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
 
-function text(ctx: Context, value: string, x: number, y: number, size: number, weight: number,
+export function text(ctx: Context, value: string, x: number, y: number, size: number, weight: number,
   color: string, align: CanvasTextAlign = 'left', maxWidth?: number) {
   ctx.font = weight + ' ' + size + 'px ' + font
   ctx.fillStyle = color
@@ -30,7 +30,7 @@ function circle(ctx: Context, x: number, y: number, radius: number, color: strin
   ctx.fill()
 }
 
-function rounded(ctx: Context, x: number, y: number, w: number, h: number, r: number, color: string) {
+export function rounded(ctx: Context, x: number, y: number, w: number, h: number, r: number, color: string) {
   ctx.fillStyle = color
   ctx.beginPath()
   if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r)
@@ -39,7 +39,7 @@ function rounded(ctx: Context, x: number, y: number, w: number, h: number, r: nu
 }
 
 // Keep the illustration in the header, clear of all seven columns.
-function landscape(ctx: Context) {
+export function landscape(ctx: Context) {
   const sky = ctx.createLinearGradient(420, 0, width, 210)
   sky.addColorStop(0, '#fff5e8')
   sky.addColorStop(1, '#ffddbc')
@@ -92,7 +92,7 @@ function header(ctx: Context, sheet: ExportPage, logo: HTMLImageElement | null) 
   text(ctx, '共 ' + sheet.total + ' 注', 435, 243, 32, 600, '#a84221', 'left', 166)
 }
 
-function ball(ctx: Context, x: number, y: number, n: number, blue = false) {
+export function ball(ctx: Context, x: number, y: number, n: number, blue = false) {
   const fill = blue ? gradient(ctx, y - 49, y + 49, '#478ff7', '#276ae0')
     : gradient(ctx, y - 49, y + 49, '#ff6351', '#eb372f')
   circle(ctx, x, y, 49, fill)
@@ -137,15 +137,15 @@ function loadedLogo() {
 
 // Fixed physical pixels keep the saved file independent of zoom and screen size.
 // Render one page at a time, releasing the backing store even if encoding fails.
-export async function renderSheet(page: ExportPage): Promise<Blob> {
+export async function renderPng(height: number, paint: (ctx: Context, logo: HTMLImageElement | null) => void): Promise<Blob> {
   const logo = loadedLogo()
   const canvas = document.createElement('canvas')
   canvas.width = width
-  canvas.height = firstRow + page.picks.length * rowHeight + 124
+  canvas.height = height
   try {
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('无法创建画布')
-    draw(ctx, page, logo)
+    paint(ctx, logo)
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(blob => {
         if (blob?.size && blob.type === 'image/png') resolve(blob)
@@ -155,4 +155,8 @@ export async function renderSheet(page: ExportPage): Promise<Blob> {
   } finally {
     canvas.width = canvas.height = 0
   }
+}
+
+export function renderSheet(page: ExportPage) {
+  return renderPng(firstRow + page.picks.length * rowHeight + 124, (ctx, logo) => draw(ctx, page, logo))
 }

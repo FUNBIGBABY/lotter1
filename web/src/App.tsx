@@ -68,11 +68,15 @@ function IssueWorkspace({ data, session }: { data: DrawDataset; session?: IssueS
 
 function Workspace({ data, controls, retry, session }: AppProps & { controls?: BookControls }) {
   const { history, next, latest } = data
-  const analysis = useAnalysis(history, next?.code ?? null)
+  const bookmark = session?.bookmark
+  const temporary = !next && bookmark?.temporary?.lastCode === history.at(-1)?.code
+    ? bookmark?.temporary : undefined
+  const analysis = useAnalysis(history, next?.code ?? null,
+    bookmark && { ...bookmark, marks: temporary?.marks })
   const { editor } = analysis
   const [focus, setFocus] = useState(false)
   const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | 'replay' | null>(null)
-  const [trial, setTrial] = useState(() => createHistory())
+  const [trial, setTrial] = useState(() => temporary?.draft ?? createHistory())
   const [pastOpen, setPastOpen] = useState(false)
   const saved = controls?.book.picks ?? []
   const [message, setMessage] = useState('')
@@ -203,9 +207,16 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           <form className="guide-body flex flex-col gap-4" onSubmit={e => {
             e.preventDefault()
             const code = new FormData(e.currentTarget).get('target')
-            if (!saving && history.some(d => d.code === code && hasResult(d))) session?.replay?.(String(code))
+            if (saving || typeof code !== 'string' || !history.some(d => d.code === code && hasResult(d))) return
+            session?.replay?.(code, {
+              source: data.source, connected: analysis.connected,
+              startCode: analysis.history[0].code, endCode: analysis.history.at(-1)!.code,
+              temporary: !next && unsaved
+                ? { lastCode: history.at(-1)!.code, draft: trial, marks: editor.marks } : undefined,
+            })
           }}>
             <p>选择想回到的那一期。你可以先看往期走势、试选一注，再揭晓当期号码。</p>
+            {!next && unsaved && <p>当前临时试选和标记只保留在本页。刷新页面或期次变化后无法恢复。</p>}
             <label className="flex items-center gap-4">目标期
               <select className="min-w-0 flex-1 rounded-lg border border-stone-200 p-3" name="target" required>
                 {history.filter(hasResult).reverse().map(d =>

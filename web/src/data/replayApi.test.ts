@@ -19,6 +19,10 @@ const prior: Api['Issue'] = {
 }
 const windowBody: Api['ReplayHistory'] = { ...version, target, draws: [prior] }
 const result: Api['ReplayReveal'] = { ...version, draw: answer }
+const following = { code: '01', draw_date: '2026-12-13', previous_code: target.code, gap_before: false }
+const continued: Api['ReplayReveal'] = {
+  ...result, server_now: '2026-12-13T22:20:00+08:00', next_target: following,
+}
 const signal = new AbortController().signal
 const base = '/api/v1/replay/2026142/'
 const init = { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' }
@@ -44,12 +48,40 @@ it('只请求截断历史，主动揭晓才按相同批次发起 POST，目标�
     resultState: 'pending', reds: [], blue: null,
   })
   await expect(revealReplay(data, signal)).resolves.toMatchObject({
-    code: target.code, reds: answer.reds, blue: answer.blue, resultVersion: 2,
+    draw: { code: target.code, reds: answer.reds, blue: answer.blue, resultVersion: 2 }, next: null,
   })
   expect(api).toHaveBeenNthCalledWith(2, base + 'reveal?generation=5', { ...init, method: 'POST' })
   expect(data.target.reds).toEqual([])
   expect(await loadReplay(target.code, signal)).toEqual(data)
   expect(api).toHaveBeenCalledTimes(3)
+})
+
+it('揭晓仅解析紧邻的下一期空白标识，不按期号推算或预取', async () => {
+  const api = serve(windowBody, continued, { ...result, next_target: null })
+  const data = await loadReplay(target.code, signal)
+  const revealed = await revealReplay(data, signal)
+  expect(revealed.draw.code).toBe(target.code)
+  expect(revealed.next).toEqual({
+    code: following.code, date: following.draw_date, previousCode: target.code,
+    gapBefore: false, resultState: 'pending', reds: [], blue: null,
+  })
+  expect(api).toHaveBeenCalledTimes(2)
+  expect((await revealReplay(data, signal)).next).toBeNull()
+})
+
+it('拒绝下一期携带号码、重复期号、断档或日期异常', async () => {
+  serve(windowBody)
+  const data = await loadReplay(target.code, signal)
+  for (const patch of [
+    { reds: answer.reds }, { blue: null }, { result_state: 'verified' }, { version: 1 },
+    { code: prior.code }, { code: target.code }, { code: 'oops' },
+    { previous_code: prior.code }, { previous_code: null, gap_before: true },
+    { draw_date: target.draw_date }, { draw_date: '2026-12-14' },
+  ]) {
+    const api = serve({ ...continued, next_target: { ...following, ...patch } })
+    await expect(revealReplay(data, signal)).rejects.toBeInstanceOf(ReplayFailure)
+    expect(api).toHaveBeenCalledTimes(1)
+  }
 })
 
 it('允许空历史、非数字顺序的期号、缺口及核验中的空号码', async () => {
@@ -82,7 +114,7 @@ it('保留第 100 行之前的前驱引用，历史超过 100 期时拒收', asy
 
 it('混入当期、目标期、额外字段或后续号码时整组拒收', async () => {
   for (const fields of [
-    { latest_draw: answer }, { target: answer }, { target: { ...target, blue: 9 } },
+    { latest_draw: answer }, { next_target: following }, { target: answer }, { target: { ...target, blue: 9 } },
     { draws: [{ ...prior, next: answer }] }, { draws: [{ ...prior, code: target.code }] },
     { draws: [{ ...prior, draw_date: '2026-12-11', result_checked_at: null }] },
     { draws: [{ ...prior, result_state: 'review' }] }, { draws: [{ ...prior, previous_code: target.code }] },

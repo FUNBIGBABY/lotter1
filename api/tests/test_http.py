@@ -147,7 +147,8 @@ async def test_replay_keeps_answers_out_of_history_even_after_live_view_and_reve
         assert history["draws"] == past["draws"] and len(history["draws"]) == 99
 
         reveal = body(await http.post(path + "/reveal?generation=3"))
-        assert set(reveal) == {"request_id", "source", "generation", "server_now", "draw"}
+        assert set(reveal) == {"request_id", "source", "generation", "server_now", "draw", "next_target"}
+        assert reveal["next_target"] is None
         assert reveal["draw"] == live["latest_draw"]
         assert reveal["draw"]["version"] == 2
         assert len({history["request_id"], reveal["request_id"], live["request_id"]}) == 3
@@ -157,8 +158,20 @@ async def test_replay_keeps_answers_out_of_history_even_after_live_view_and_reve
         # A valid target can be followed by another verified draw.
         older = body(await http.get("/api/v1/replay/2026141/history"))
         assert len(older["draws"]) == 98 and older["draws"][-1]["code"] == "2026140"
+        assert "next_target" not in older
+        earlier = body(await http.post("/api/v1/replay/2026141/reveal?generation=3"))
+        assert earlier["draw"] == history["draws"][-1]
+        assert earlier["next_target"] == history["target"]
         first = body(await http.get("/api/v1/replay/2026043/history"))
         assert first["draws"] == [] and first["target"]["previous_code"] is None
+
+
+@pytest.mark.parametrize("phase", ["before", "waiting"])
+async def test_replay_stops_before_an_open_or_pending_draw(phase):
+    async with client(sample_feed(phase)) as http:
+        revealed = body(await http.post("/api/v1/replay/2026141/reveal?generation=1"))
+        assert revealed["next_target"] is None
+        assert revealed["draw"]["code"] == "2026141"
 
 
 async def test_replay_rechecks_the_generation_before_disclosing_a_correction():

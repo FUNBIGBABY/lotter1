@@ -34,7 +34,7 @@ export function usePicker(history: History, change: (history: History) => void, 
   useEffect(() => {
     if (paused) return
     function shortcut(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.altKey || !(e.ctrlKey || e.metaKey)
+      if (e.defaultPrevented || e.altKey || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')
         || !['y', 'z'].includes(e.key.toLowerCase())
         || (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]'))) return
       e.preventDefault()

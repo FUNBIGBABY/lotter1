@@ -9,11 +9,11 @@ import type { Sheet } from '../domain/tickets'
 import { renderSheet } from './sheetImage'
 import { packSheets } from './sheetArchive'
 
-const previewMedia = '(pointer: coarse), (max-width: 710px)'
+export const previewMedia = '(pointer: coarse), (max-width: 710px)'
 const renderError = '图片生成失败，请重试。号码单已保留。'
 
 // Keep the download URL alive briefly even if the preview is closed right away.
-function download(blob: Blob, filename: string) {
+export function download(blob: Blob, filename: string) {
   const link = document.createElement('a')
   if (!('download' in link)) throw new Error('浏览器不支持直接下载')
   const url = URL.createObjectURL(blob)
@@ -106,7 +106,20 @@ function description(page: ExportPage) {
 
 type ImageData = { blob: Blob; url: string; files: File[] | null }
 
-function ImagePanel({ page, enlarged }: { page: ExportPage; enlarged: boolean }) {
+type PanelProps<T> = {
+  page: T
+  render: (page: T) => Promise<Blob>
+  enlarged: boolean
+  label: string
+  alt: string
+  guide: string
+  error: string
+  multiple?: boolean
+}
+
+export function ImagePanel<T extends { filename: string }>({
+  page, render, enlarged, label, alt, guide, error, multiple,
+}: PanelProps<T>) {
   const [image, setImage] = useState<ImageData | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -126,7 +139,7 @@ function ImagePanel({ page, enlarged }: { page: ExportPage; enlarged: boolean })
     let url = ''
     async function generate() {
       try {
-        const blob = await renderSheet(page)
+        const blob = await render(page)
         if (!active) return
         url = URL.createObjectURL(blob)
         setImage({ blob, url, files: shareable(blob, page.filename) })
@@ -141,7 +154,7 @@ function ImagePanel({ page, enlarged }: { page: ExportPage; enlarged: boolean })
       cancelAnimationFrame(frame)
       if (url) URL.revokeObjectURL(url)
     }
-  }, [page, attempt])
+  }, [page, render, attempt])
 
   function save() {
     if (!image) return
@@ -169,7 +182,7 @@ function ImagePanel({ page, enlarged }: { page: ExportPage; enlarged: boolean })
   }
 
   if (failed) return <div className="export-placeholder">
-    <p role="alert">{renderError}</p>
+    <p role="alert">{error}</p>
     <button className="secondary" onClick={() => { setImage(null); setFailed(false); setAttempt(attempt + 1) }}>
       <RefreshCw size={16} />重新生成
     </button>
@@ -177,26 +190,26 @@ function ImagePanel({ page, enlarged }: { page: ExportPage; enlarged: boolean })
   if (!image) return <div role="status" className="export-placeholder">正在生成图片…</div>
 
   return <>
-    <div className="export-viewport" tabIndex={0} role="region" aria-label="号码单图片" data-enlarged={enlarged}
+    <div className="export-viewport" tabIndex={0} role="region" aria-label={label} data-enlarged={enlarged}
       ref={viewport} onScroll={({ currentTarget: box }) => {
         const distance = box.scrollHeight - box.clientHeight
         position.current = distance > 0 ? box.scrollTop / distance : 0
       }}>
-      <img data-testid="export-preview" src={image.url} alt={description(page)} onError={() => setFailed(true)} />
+      <img data-testid="export-preview" src={image.url} alt={alt} onError={() => setFailed(true)} />
     </div>
     <div className="export-footer">
       <p aria-live="polite">
         {notice || (enlarged ? '已放大，可滑动查看完整图片。' : <>
           <span className="touch-guide">{image.files ? '可长按图片，或在系统分享中选择保存位置。' : '可尝试长按图片保存，或下载到文件。'}</span>
-          <span className="desktop-guide">高清 PNG · 仅包含已确认的号码</span>
+          <span className="desktop-guide">{guide}</span>
         </>)}
       </p>
       <div>
         {image.files && <button type="button" className="secondary" disabled={sharing} onClick={share}>
-          <Share2 size={17} />{page.pages > 1 ? '分享当前图片' : '系统分享'}
+          <Share2 size={17} />{multiple ? '分享当前图片' : '系统分享'}
         </button>}
         <button type="button" className="primary" onClick={save}>
-          <Download size={17} />{page.pages === 1 ? '下载图片' : '下载当前图片'}
+          <Download size={17} />{multiple ? '下载当前图片' : '下载图片'}
         </button>
       </div>
     </div>
@@ -273,7 +286,9 @@ export function SheetPreview({ sheet, back, backLabel = '返回号码单' }: {
         {enlarged ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
       </button>
     </div>
-    <ImagePanel key={number} page={page} enlarged={enlarged} />
+    <ImagePanel key={number} page={page} render={renderSheet} enlarged={enlarged}
+      label="号码单图片" alt={description(page)} guide="高清 PNG · 仅包含已确认的号码"
+      error={renderError} multiple={page.pages > 1} />
     {page.pages > 1 && <AllPages sheet={sheet} page={page} />}
   </>
 }
