@@ -25,6 +25,7 @@ export type IssueSession = {
   report: (hold: Hold) => void
   proceed?: () => void
   checking: boolean
+  assistantChanged?: boolean
   accountAnchor?: (element: HTMLSpanElement | null) => void
   identity?: AccountIdentity | null
   replay?: StartReplay
@@ -71,6 +72,8 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const locked = clock.expired || switching
   const session: IssueSession = {
     locked, readonly: locked || !!clock.error, refresh, report: setHold,
+    assistantChanged: import.meta.env.MODE === 'assistant' &&
+      (initial.next?.code !== data.next?.code || initial.generation !== data.generation),
     accountAnchor: AccountAccess ? setAnchor : undefined,
     identity,
     checking: clock.checking,

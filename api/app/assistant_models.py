@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from math import comb
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -35,6 +36,7 @@ class SuggestionInput(Model):
     action: Action
     draft: SuggestionDraft | None
     message: str = Field(default="", max_length=256, repr=False)
+    variant: int = Field(default=0, ge=0, le=99)
 
     @field_validator("message")
     @classmethod
@@ -83,6 +85,7 @@ class SuggestionContext:
 
     action: Action
     message: str
+    variant: int
     required_reds: tuple[int, ...]
     required_blue: int | None
     excluded_reds: tuple[int, ...]
@@ -123,7 +126,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
     if draft:
         required = draft.pick if data.action == "complete" else draft.locked
     return SuggestionContext(
-        action=data.action, message=data.message,
+        action=data.action, message=data.message, variant=data.variant,
         required_reds=tuple(required.reds) if required else (),
         required_blue=required.blue if required else None,
         excluded_reds=tuple(draft.excluded.reds) if draft else (),
@@ -173,6 +176,21 @@ def explain(context: SuggestionContext) -> str:
     return detail + "开奖具有随机性，历史次数不代表未来概率。"
 
 
+def _red_combination(pool: list[int], needed: int, rank: int) -> list[int]:
+    """Skip whole blocks of combinations sharing a prefix, visiting at most 33 balls."""
+    chosen = []
+    for i, n in enumerate(pool):
+        if not needed:
+            break
+        block = comb(len(pool) - i - 1, needed - 1)
+        if rank >= block:
+            rank -= block
+        else:
+            chosen.append(n)
+            needed -= 1
+    return chosen
+
+
 class MockAdapter:
     """A deterministic fixture, never an external service or prediction."""
 
@@ -192,18 +210,22 @@ class MockAdapter:
         counts = context.frequencies().model_dump()
         candidate = None
         if context.action != "analyze":
-            reds = set(context.required_reds)
-            # Spread the example across the chart, then fill any remaining
-            # slots in numeric order. Never rank balls by historical results.
-            for n in (*range(3, 34, 5), *range(1, 34)):
-                if len(reds) == 6:
-                    break
-                if n not in context.excluded_reds:
-                    reds.add(n)
-            blue = context.required_blue or next(
-                n for n in (8, *range(1, 17)) if n not in context.excluded_blues
-            )
-            candidate = {"reds": sorted(reds), "blue": blue}
+            # Keep the original fixture order for variant 0.
+            red_pool = [n for n in dict.fromkeys((*range(3, 34, 5), *range(1, 34)))
+                        if n not in context.required_reds and n not in context.excluded_reds]
+            blues = [context.required_blue] if context.required_blue else [
+                n for n in dict.fromkeys((8, *range(1, 17))) if n not in context.excluded_blues
+            ]
+            needed = 6 - len(context.required_reds)
+            total = comb(len(red_pool), needed)
+            cycle, index = divmod(context.variant, total)
+            # Spread successive samples across the legal combinations. A
+            # power of 37 is coprime to every C(n,k) here because n <= 33.
+            extra = _red_combination(red_pool, needed, (index * 37**4) % total)
+            # Change both colours where possible, then use the next blue
+            # on each pass through the reds before repeating a full ticket.
+            candidate = {"reds": sorted((*context.required_reds, *extra)),
+                         "blue": blues[(index + cycle) % len(blues)]}
         if self.scenario == "invalid":
             candidate = {"reds": [1, 1, 3, 4, 5, 6], "blue": 17}
         if self.scenario == "miscount":

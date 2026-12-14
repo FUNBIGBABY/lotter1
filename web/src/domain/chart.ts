@@ -35,7 +35,7 @@ export function canForecast(from: Draw | undefined, next: Draw | null) {
     next.code !== from.code && hasResult(from)
 }
 
-export function buildLines(history: readonly Draw[], next: Draw | null, selection: Selection): Segment[] {
+export function buildLines(history: readonly Draw[], next: Draw | null, selection: Selection, activeRow = 0): Segment[] {
   const lines: Segment[] = []
   history.forEach((from, i) => {
     const following = history[i + 1]
@@ -43,7 +43,8 @@ export function buildLines(history: readonly Draw[], next: Draw | null, selectio
     const to = following ?? selection
     if (forecast ? !canForecast(from, next) : !canConnect(from, following)) return
     const y1 = i + 0.5
-    const y2 = i + 1 + (forecast ? pickerHeight / 2 : 0.5)
+    // Row zero is the main draft. Only the dashed lines follow the focused row.
+    const y2 = i + 1 + (forecast ? pickerHeight * (activeRow + 0.5) : 0.5)
     if (to.reds.length === 6) {
       from.reds.forEach((red, rank) => {
         lines.push({ color: 'red', x1: red - 0.5, x2: to.reds[rank] - 0.5, y1, y2, forecast })

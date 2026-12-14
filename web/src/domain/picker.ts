@@ -1,7 +1,8 @@
 import { complete, digits, empty, type Color, type Selection } from './chart'
 
 export type Mode = 'pick' | 'lock' | 'exclude'
-export type Origin = 'manual' | 'random' | 'mixed'
+export const originLabels = { manual: '手选', random: '随机', mixed: '混合', ai: 'AI 辅助' } as const
+export type Origin = keyof typeof originLabels
 export type Draft = {
   origin: Origin
   pick: Selection

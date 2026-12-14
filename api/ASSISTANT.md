@@ -1,8 +1,8 @@
 # 拾彩本机模拟助手
 
-2026-12-14 · I01–I02 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-14 · I01–I03 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
-用固定样本演练建议、号码约束、历史次数、试用额度和故障处理。默认停用，不接外部模型，不读取账号，不保存聊天，不产生真实费用。模拟器按固定顺序填球，不解析自然语言，也不预测开奖。只有本机助手试用版显示「模拟补齐」，普通游客、回放及账号试用服务均未挂载助手接口。
+用固定样本演练建议、号码约束、历史次数、试用额度和故障处理。默认停用，不接外部模型，不读取账号，不保存聊天，不产生真实费用。模拟器按固定顺序填球，不解析自然语言，也不预测开奖。只有本机助手试用版显示「模拟补齐」和「选号助手」，普通游客、回放及账号试用服务均未挂载助手接口。
 
 ## 本机运行
 
@@ -11,10 +11,10 @@
 ```powershell
 npm --prefix web run build:assistant
 Set-Location api
-.venv/Scripts/python.exe -m app.assistant_trial --enable --web --guest-limit 1
+.venv/Scripts/python.exe -m app.assistant_trial --enable --web
 ```
 
-打开[本机助手试用版](http://127.0.0.1:8011/)。在走势下方手选一颗球，查看「助手试用」的今日余量。点「模拟补齐」后核对原草稿和上次模拟组合。次数用尽或试用预算不足时不能再次发送，仍可手选、随机补齐、加入号码单和保存图片。试选过程中生成的只读结果仅留在本页，刷新会清除结果。刷新后已确认的本机号码单仍在。
+打开[本机助手试用版](http://127.0.0.1:8011/)。在走势下方手选一颗球，查看「助手试用」的今日余量。点「模拟补齐」后核对原草稿和上次模拟组合。次数用尽或试用预算不足时不能再次发送，仍可手选、随机补齐、加入号码单和保存图片。对话与独立候选行仅留在本页，刷新会清除。刷新后已确认的本机号码单仍在。
 
 只测 API 可省略构建和 `--web`。在仓库根目录另开 PowerShell 终端发送[样例](./examples/assistant.json)。此终端与浏览器各有自己的游客身份，共用总预算。
 
@@ -48,6 +48,21 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | `--reserve-units`、`--charge-units` | 单次预占上限默认 2，收到完整模拟响应后按默认 1 单位结算。预占须为正，实际费用须在 0 到预占上限之间 |
 | `--postgres` | 选用已迁移的本机独立试用库，需指定连接和稳定的独立密钥 |
 
+<a id="chat"></a>
+
+## 聊天与候选行
+
+按默认额度启动，或加 `--guest-limit 20` 多次试选。点击「选号助手」，电脑端从右侧打开，手机端从底部打开。关闭后仍可继续本页对话。
+
+1. 在主行选三个红球，切至近 20 期，点「分析当前走势」。展开查看 33 个红球和 16 个蓝球的次数，待开奖和待复核行不计入统计。
+2. 点「保留已选并补齐」，也可点「另选一组」只保留锁定球。两者均避开排除球。点「再生成」按原条件再次请求，每次成功计 1 次。条件已变化时请从当前行重新发起。
+3. 卡片不会自动落到走势图。点「放到图上」，主行有号码时新增独立候选，主行为空时填入带 AI 标识的本机草稿。点行首切换，虚线只跟随当前行。每行可单独修改、撤销。点「加入号码单」只确认当前一注，重复保存会提示。独立候选可移除。
+4. 「比较已存方案」统计本期号码覆盖情况，卡片上的「对比已存」查找最相近的一注。两者均在本机进行，不上传号码单，不占额度。
+
+输入框只识别[有限中文指令](../web/src/domain/assistantCommands.ts)，例如「分析最近这一段」「保留红球 08、16，排除蓝球 05」。输入「生日 8月16日」时仅在浏览器提取月、日，改写成号码指令，须核对后再次发送。页面只提交结构化动作及必要的号码和范围，不上传原文。未识别或有冲突时先提示，不消耗次数。
+
+改稿、切换焦点或范围时丢弃在途旧结果。切期或开奖版本变更后清空本页对话和独立候选。已主动填入主行的草稿与确认过的选注仍按原期管理，不会自动带到下一期。
+
 <a id="quota"></a>
 
 ## 游客次数与总预算
@@ -77,11 +92,12 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | `draft_version` | 当前页面草稿版本，取非负安全整数。原样返回供前端比对，不代表服务器已保存 |
 | `action` | `complete` 保留全部已选并补齐。`suggest` 可更换未锁定号码。两种动作均遵守排除条件。`analyze` 只返回统计摘要 |
 | `draft` | 无草稿传 `null`。有草稿仅传 `pick`、`locked`、`excluded`，锁定球必须已选，同色已选球不能排除。所有数组严格升序且无重复 |
+| `variant` | 模拟序号，整数 0–99，默认 0。用于在约束内轮换组合，只有一种可行组合时可能重复 |
 | `message` | 可省略，最多 256 个字符。仅在本次模拟调用中传递，建议使用虚构内容。模拟器以结构化动作及号码规则为准 |
 
 [适配器](./app/assistant_runtime.py)只接收本次指令、必要约束和聚合统计。分析动作不向适配器传递草稿号码。输入不接受客户端统计、额外身份、偏好授权、回放标识或写入动作。读取快照后释放连接，再等待模型。返回前复核当前期和发布版本，跨截止时即使版本未变也会丢弃旧结果。
 
-[校验层](./app/assistant_models.py)拒绝多余字段、自由文本和非法组合。所有历史次数逐个与服务端计算值核对。仅使用服务端生成的说明。响应带 `simulated: true`、来源、原期号、版本、动作、范围、草稿版本和请求标识。`statistics.sample_size` 为实际样本数，`red_counts` 和 `blue_counts` 按号码从 01 开始排列。`candidate` 仅包含严格升序的六个红球和一个蓝球，分析时为 `null`。后续前端采纳前还需比对原上下文，并由用户确认后再写入正式区。
+[校验层](./app/assistant_models.py)拒绝多余字段、自由文本和非法组合。所有历史次数逐个与服务端计算值核对。仅使用服务端生成的说明。响应带 `simulated: true`、来源、原期号、版本、动作、范围、草稿版本和请求标识。`statistics.sample_size` 为实际样本数，`red_counts` 和 `blue_counts` 按号码从 01 开始排列。`candidate` 仅包含严格升序的六个红球和一个蓝球，分析时为 `null`。前端展示前再次核对上下文与各球次数，并由用户确认后再写入正式区。
 
 ## 失败与恢复
 
@@ -117,8 +133,12 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 # 先构建助手试用版，并按本机 Playwright 安装位置设置浏览器路径
 .venv/Scripts/python.exe -m tests.check_assistant --pg-bin $pgBin --browser chrome
 .venv/Scripts/python.exe -m tests.check_assistant --pg-bin $pgBin --browser webkit
+.venv/Scripts/python.exe -m tests.check_assistant --chat --pg-bin $pgBin --browser chrome
+.venv/Scripts/python.exe -m tests.check_assistant --chat --pg-bin $pgBin --browser webkit
 ```
 
 [A15 浏览器联调](../web/scripts/check-assistant.mjs)使用独立的临时数据库和回环端口。每款浏览器分别验证桌面与触控视口各用完 1 次，重复请求被拒绝、上次结果与手选草稿互相独立、仍可保存 1080 像素宽 PNG。第三位游客有个人次数，但共享预算不足以预占。核对仅 2 次成功、模拟成本 2 单位、无聊天入库。
 
-I03 接入聊天面板、快捷指令和候选行，I04–I06 接入普通会话、长期记忆和临时授权。I07 再按授权、预算与数据边界决定真实调用范围。
+[A08、A11 联调](../web/scripts/check-chat.mjs)加 `--chat`，验证两种视口下的范围分析、生日确认、主行与多条候选、虚线对齐、重复号码、迟到回复和跨期核对。检查浏览器只向本机请求，数据库没有新增聊天消息。
+
+I04–I06 接入普通会话、长期记忆和临时授权。I07 再按授权、预算与数据边界决定真实调用范围。

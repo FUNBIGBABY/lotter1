@@ -9,7 +9,7 @@ import { ImportReceipt } from './ImportReceipt'
 import { readGuestRecords, type GuestRecords } from '../data/guestRecords'
 import { getSheet } from '../data/sheetApi'
 import { slot, type SyncReplica } from '../data/syncReplica'
-import { createHistory, type Draft } from '../domain/picker'
+import { createHistory, originLabels, type Draft } from '../domain/picker'
 import { Dialog } from './PreviewDialog'
 import { describe } from './SyncNotice'
 import './guestImport.css'
@@ -21,12 +21,11 @@ type Props = {
   close: () => void
 }
 type Preview = { local: GuestRecords; plan: Comparison; issue?: string; cursor: number }
-const origins = { manual: '手选', mixed: '混合', random: '随机' }
 const emptyChoices = { selection: false, favorites: false, analyses: false }
 const changed = '本机记录、账号或期次已有变化。请重新预览后选择。'
 
 function DraftText({ value }: { value: Draft }) {
-  return <span>{origins[value.origin]} · {describe(value, '')}</span>
+  return <span>{originLabels[value.origin]} · {describe(value, '')}</span>
 }
 
 export function ImportedDrafts({ sync, issue, guard, close }: Props) {

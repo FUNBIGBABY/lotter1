@@ -1,0 +1,41 @@
+/* The row label stays inside the chart's sticky issue column. */
+.picker[data-active] { scroll-margin-top: var(--head-h); }
+.picker[data-active] button.fixed-col {
+  scroll-margin-left: 0;
+  line-height: 1.2;
+  outline-offset: -3px;
+}
+.picker[data-active] button.fixed-col small {
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 4px;
+  padding: 2px 4px;
+  background: #fff8f3;
+  color: #ad3616;
+}
+.picker[data-active=false] .fixed-col {
+  background-color: #fff9f3;
+  color: #796256;
+  font-weight: 500;
+  box-shadow: inset 0 -1px #efe6dc;
+}
+.picker[data-active=false] .cell { background-color: #fffefd; box-shadow: inset 0 -1px #efe6dc; }
+.picker[data-active=false] .cell.blue { background-color: #fafcff; }
+.picker[data-active=true] .fixed-col {
+  background: #ffe2d0;
+  color: #9b3013;
+  box-shadow: inset 3px 0 var(--accent), inset 0 -1px #fac4a6;
+}
+.chart[data-tool] .picker[data-candidate-id] { opacity: .62; }
+.chart[data-tool] .picker[data-active] .fixed-col { opacity: 1; }
+.chart[data-tool] .picker[data-active][data-code] .fixed-col {
+  background: var(--ink-bg);
+  color: var(--ink);
+  box-shadow: inset 3px 0 var(--ink);
+}
+@media (hover: hover) {
+  .picker[data-active=false] button.fixed-col:enabled:hover { background: #ffefe4; color: #a03b16; }
+}
+@media (max-width: 1250px) {
+  .picker[data-active] .fixed-col:has(small) svg { display: none; }
+}

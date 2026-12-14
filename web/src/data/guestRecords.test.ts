@@ -57,6 +57,15 @@ function setup() {
 afterEach(() => { vi.resetAllMocks() })
 
 describe('本机导入预览', () => {
+  it('主行中采用的 AI 草稿与已确认 AI 选注保留来源，不导入聊天字段', async () => {
+    const { rows } = setup()
+    Object.assign(rows.picks[1].data, { origin: 'ai', message: '本次指令' })
+    Object.assign(rows.drafts[0].data, { origin: 'ai', pick: ticket, message: '本次指令' })
+    const result = await readGuestRecords()
+    expect(result.picks[0]).toEqual({ ...first, issue: code, origin: 'ai' })
+    expect(result.drafts[0].value).toEqual({ ...value, origin: 'ai', pick: ticket })
+  })
+
   it('无库不新建，浏览器不支持列出数据库时也能识别空记录', async () => {
     const empty = { sourceId: null, picks: [], drafts: [], favorites: [], analyses: [] }
     vi.mocked(hasDatabase).mockResolvedValueOnce(false)
@@ -105,6 +114,7 @@ describe('本机导入预览', () => {
   it.each([
     ['来源标识', () => { setup().visitor.sourceId = '' }],
     ['孤立选注', () => { setup().rows.picks[0].code = '2027001' }],
+    ['未知来源', () => { setup().rows.drafts[0].data.origin = 'toString' }],
     ['缺失草稿', () => { setup().rows.drafts = [] }],
     ['收藏版本', () => { setup().rows.favorites[0].version++ }],
     ['标记标识', () => { setup().rows.marks[1].mark.id = '4294967296-1-2-0' }],

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BookConflictError, copyPastDraft as transferDraft, readBook, writeBook } from '../data/bookStore'
 import { checkSheetWindow, IssueWriteError } from '../data/drawApi'
 import type { DrawDataset } from '../data/draws'
-import { emptyBook, hasDraft, newId, saveEntry, saveFavorite, type Book, type Entry } from '../domain/book'
+import { emptyBook, hasDraft, newId, saveCandidate, saveEntry, saveFavorite, type Book, type Entry } from '../domain/book'
 import type { Ticket } from '../domain/tickets'
-import { createHistory, type History } from '../domain/picker'
+import { createHistory, type Draft, type History } from '../domain/picker'
 import type { IssueSession } from './LiveDraws'
 
 type Scope = 'sheet' | 'favorites'
@@ -139,6 +139,10 @@ export function useBook(dataset: DrawDataset, session?: IssueSession) {
     return error
   }
 
+  function confirmCandidate(candidate: Draft) {
+    return commit(saveCandidate(book, candidate), 'sheet')
+  }
+
   async function copyPastDraft(previous: Book) {
     if (readonly || blocked || warning || status === 'saving') return '请等待当前期和草稿保存状态核实后再复制。'
     if (!dataset.history.some(draw => draw.code === previous.code)) return '原期记录不在当前历史范围。'
@@ -244,6 +248,7 @@ export function useBook(dataset: DrawDataset, session?: IssueSession) {
   }
 
   return { book, history, status, blocked, warning, change, edit, favorite, confirm, remove, undoRemoval,
+    confirmCandidate: import.meta.env.MODE === 'assistant' ? confirmCandidate : undefined,
     removal, other, retry, resolve, dirty, issueError, copyPastDraft, readonly, locked }
 }
 

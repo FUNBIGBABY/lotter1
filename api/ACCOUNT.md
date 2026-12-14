@@ -4,6 +4,8 @@
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。限用 `alice@example.invalid`、`anna@example.invalid`、`bob@example.invalid`、`cancel@example.invalid`、`discard@example.invalid` 五个模拟邮箱。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
+**I03 号码来源**　账号号码单、增量同步和游客导入均识别 `ai`（AI 辅助）与 `mixed`（混合）。[模拟助手](./ASSISTANT.md#chat)为独立游客试用版。账号试用页不提供聊天，导入范围也不包括聊天和临时候选行。
+
 ## 启动
 
 按照 [API 安装说明](./README.md) 和 [U01 环境准备](./migrations/README.md) 安装依赖和 PostgreSQL 16 工具。以下命令从仓库根目录开始。`$pgBin` 可替换为实际的 PostgreSQL 16 工具目录。

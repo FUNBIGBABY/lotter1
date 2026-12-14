@@ -4,7 +4,7 @@ import type { Draw } from '../domain/draw'
 import { HighlightSwitch } from './HighlightSwitch'
 import { MarkButton, MarkTools } from './MarkTools'
 import { RangeMenu } from './RangeMenu'
-import { TrendGrid } from './TrendGrid'
+import { TrendGrid, type CandidateRows } from './TrendGrid'
 import type { AnalysisControls } from './useAnalysis'
 import type { Picker } from './usePicker'
 
@@ -13,11 +13,12 @@ type Props = {
   next: Draw | null
   analysis: AnalysisControls
   picker: Picker
+  rows?: CandidateRows
   focus?: boolean
   toggleFocus?: () => void
 }
 
-export function TrendChart({ history, next, analysis, picker, focus, toggleFocus }: Props) {
+export function TrendChart({ history, next, analysis, picker, rows, focus, toggleFocus }: Props) {
   const { range, connected, changeRange, changeView, editor } = analysis
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
@@ -45,7 +46,7 @@ export function TrendChart({ history, next, analysis, picker, focus, toggleFocus
         </div>
       </div>
       <MarkTools analysis={analysis} />
-      <TrendGrid analysis={analysis} next={next} picker={picker}
+      <TrendGrid analysis={analysis} next={next} picker={picker} rows={rows}
         connected={connected} link={link} zoom={zoom} onLink={() => setLink(!link)} />
     </section>
   )

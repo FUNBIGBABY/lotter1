@@ -1,13 +1,13 @@
-import { pickerHeight } from '../domain/chart'
 import { projectMarks, type Point } from '../domain/marks'
 import type { AnalysisControls } from './useAnalysis'
 
 export type MarkPlot = Pick<AnalysisControls, 'history' | 'target' | 'visible'>
 
-export function MarkLayer({ analysis, start, hover }: { analysis: MarkPlot; start?: Point | null; hover: Point | null }) {
+export function MarkLayer({ analysis, height, start, hover }: {
+  analysis: MarkPlot; height: number; start?: Point | null; hover: Point | null
+}) {
   const { history, target, visible } = analysis
   if (!visible.length && !start) return null
-  const height = history.length + pickerHeight
   const anchor = start && projectMarks([
     { kind: 'circle', id: 'start', a: start },
     ...(hover ? [{ kind: 'circle' as const, id: 'hover', a: hover }] : []),

@@ -147,6 +147,7 @@ async def test_joint_history_removal_is_identifiable_in_full_pull_delta_and_repl
 
 @pytest.mark.parametrize(("path", "entity", "key", "value"), [
     (DRAFT_PATH, "draft", ISSUE, DRAFT),
+    (DRAFT_PATH, "draft", ISSUE, DRAFT | dict(pick=PICK | dict(blue=8), origin="ai")),
     (FAVORITE_PATH, "favorite", FAVORITE_ID, FAVORITE),
     (ANALYSIS_PATH, "analysis", ISSUE, ANALYSIS),
 ])
@@ -228,7 +229,8 @@ async def test_sync_request_shape_and_origin(http, store):
     {"pick": {"reds": [2, 1], "blue": 1}}, {"locked": {"reds": [4], "blue": None}},
     {"locked": {"reds": [], "blue": 1}}, {"excluded": {"reds": [2], "blues": []}},
     {"excluded": {"reds": [], "blues": [1, 1]}}, {"pick": {"reds": [2], "blue": 16}},
-    {"pick": {"reds": [True, 2], "blue": None}}, {"origin": "ai"},
+    {"pick": {"reds": [True, 2], "blue": None}}, {"origin": "candidate"}, {"origin": "ai", "message": "private"},
+    {"origin": "ai", "pick": PICK},  # The suggested blue is excluded.
     {"pick": {"reds": [], "blue": None}, "locked": {"reds": [], "blue": None},
      "excluded": {"reds": [], "blues": []}},
 ])
@@ -321,7 +323,7 @@ async def test_import_rejects_inconsistent_receipts(http, store, bad):
 
 @pytest.mark.parametrize("invalid", [
     dict(source_id="guest"), dict(base_version=True), dict(user_id=str(USER.user_id)), dict(memory=True),
-    dict(picks=[], drafts=[], favorites=[], analyses=[]),
+    dict(picks=[], drafts=[], favorites=[], analyses=[]), dict(candidates=[PICK]),
     dict(picks=[{**IMPORT["picks"][0], "reds": PICK["reds"][::-1]}]),
     dict(drafts=[{**IMPORT["drafts"][0], "mode": "overwrite"}]),
     dict(drafts=[{**IMPORT["drafts"][0], "issue": "20"}]),

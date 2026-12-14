@@ -19,7 +19,8 @@
             "enum": [
               "manual",
               "mixed",
-              "random"
+              "random",
+              "ai"
             ],
             "title": "Origin",
             "type": "string"
@@ -119,7 +120,8 @@
             "enum": [
               "manual",
               "mixed",
-              "random"
+              "random",
+              "ai"
             ],
             "title": "Origin",
             "type": "string"
@@ -882,7 +884,8 @@
             "enum": [
               "manual",
               "mixed",
-              "random"
+              "random",
+              "ai"
             ],
             "title": "Origin",
             "type": "string"
@@ -1123,7 +1126,8 @@
             "enum": [
               "manual",
               "mixed",
-              "random"
+              "random",
+              "ai"
             ],
             "title": "Origin",
             "type": "string"
@@ -1781,6 +1785,13 @@
             "pattern": "^[0-9]+$",
             "title": "To Issue",
             "type": "string"
+          },
+          "variant": {
+            "default": 0,
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "Variant",
+            "type": "integer"
           }
         },
         "required": [
@@ -2100,7 +2111,8 @@
             "enum": [
               "manual",
               "mixed",
-              "random"
+              "random",
+              "ai"
             ],
             "title": "Origin",
             "type": "string"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLines, columns, countHits, empty } from './chart'
+import { buildLines, columns, countHits, empty, pickerHeight } from './chart'
 import type { Draw } from './draw'
 
 const a: Draw = { code: '2026150', date: '2026-12-31', previousCode: null, reds: [1, 4, 10, 17, 21, 33], blue: 16 }
@@ -39,5 +39,29 @@ describe('49 列走势', () => {
     expect(blue).toMatchObject([{ color: 'blue', forecast: true, x2: 40.5 }])
     expect(buildLines([b], next, { ...a, blue: null })).toHaveLength(6)
     expect(buildLines([b], next, a).filter(l => l.forecast)).toHaveLength(7)
+  })
+  it('A08 聚焦不同候选时，历史七线不动，只延长一组虚线至当前行中心', () => {
+    const history = [a, b]
+    const solid = buildLines(history, next, empty)
+    for (const index of [0, 1, 2, 10]) {
+      const lines = buildLines(history, next, a, index)
+      expect(lines.slice(0, 7)).toEqual(solid)
+      const forecast = lines.slice(7)
+      expect(forecast.map(l => l.x2)).toEqual([0.5, 3.5, 9.5, 16.5, 20.5, 32.5, 48.5])
+      for (const line of forecast) {
+        expect(line).toMatchObject({ forecast: true, y1: 1.5 })
+        expect(line.y2).toBeCloseTo(history.length + (index + 0.5) * pickerHeight)
+      }
+    }
+    expect(buildLines(history, next, { reds: [2, 3], blue: 2 }, 1).slice(7))
+      .toMatchObject([{ color: 'blue', x2: 34.5, forecast: true }])
+  })
+  it('A11 末期未公布、核验中、非紧邻时，任何候选都不能跨期连线', () => {
+    for (const index of [0, 1, 2]) {
+      expect(buildLines([{ ...b, ...empty, resultState: 'pending' }], next, a, index)).toEqual([])
+      expect(buildLines([{ ...b, resultState: 'review' }], next, a, index)).toEqual([])
+      expect(buildLines([a], next, b, index)).toEqual([])
+      expect(buildLines([b], { ...next, gapBefore: true }, a, index)).toEqual([])
+    }
   })
 })

@@ -290,7 +290,7 @@ export function writeFavorites(book: Library) {
 }
 
 // Draft changes advance the issue version without rewriting the confirmed entries.
-// Sheet changes atomically replace the ordered entries and consume only this draft.
+// Sheet changes atomically replace the entries and retain any unconfirmed main draft.
 export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorites',
   checkWindow?: () => void, drawDate?: string): Promise<number> {
   validateBook(book)

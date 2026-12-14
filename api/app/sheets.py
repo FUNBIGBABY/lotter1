@@ -1,7 +1,7 @@
 """Account-scoped picks, issue history and explicit whole-issue erasure."""
 
 from datetime import date
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 from uuid import UUID
 
 from fastapi import APIRouter, FastAPI, Query, Request
@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from .account_rollout import AccountRoute
 from .auth import AuthError, AuthFailure, AuthProblem, AuthService, CsrfHeader
-from .models import Blue, Code, Model, Red, Revision
+from .models import Blue, Code, Model, PickOrigin, Red, Revision
 from .sheet_store import SheetError, SheetStore
 
 Version = Annotated[int, Field(ge=0, le=2**53 - 1)]
@@ -36,7 +36,7 @@ ERRORS = {
 class PickFields(Model):
     reds: list[Red] = Field(min_length=6, max_length=6)
     blue: Blue
-    origin: Literal["manual", "mixed", "random"]
+    origin: PickOrigin
 
     @model_validator(mode="after")
     def check_order(self) -> Self:

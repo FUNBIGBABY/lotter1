@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, Field, field_validator, model_validator
 
-from .models import Blue, Code, Model, Red
+from .models import Blue, Code, Model, PickOrigin, Red
 
 
 RecordId = Annotated[str, Field(pattern=r"^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")]
@@ -37,7 +37,7 @@ def check_selection(pick: Selection, locked: Selection, excluded: Exclusions) ->
 
 
 class SyncDraft(Model):
-    origin: Literal["manual", "mixed", "random"]
+    origin: PickOrigin
     pick: Selection
     locked: Selection
     excluded: Exclusions

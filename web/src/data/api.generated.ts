@@ -363,7 +363,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "manual" | "mixed" | "random";
+            origin: "manual" | "mixed" | "random" | "ai";
             /** Reds */
             reds: number[];
         };
@@ -398,7 +398,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "manual" | "mixed" | "random";
+            origin: "manual" | "mixed" | "random" | "ai";
             /** Reds */
             reds: number[];
             /**
@@ -697,7 +697,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "manual" | "mixed" | "random";
+            origin: "manual" | "mixed" | "random" | "ai";
             /** Reds */
             reds: number[];
         };
@@ -774,7 +774,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "manual" | "mixed" | "random";
+            origin: "manual" | "mixed" | "random" | "ai";
             /** Reds */
             reds: number[];
             /**
@@ -1017,6 +1017,11 @@ export interface components {
             message: string;
             /** To Issue */
             to_issue: string;
+            /**
+             * Variant
+             * @default 0
+             */
+            variant: number;
         };
         /** SuggestionResult */
         SuggestionResult: {
@@ -1128,7 +1133,7 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "manual" | "mixed" | "random";
+            origin: "manual" | "mixed" | "random" | "ai";
             pick: components["schemas"]["Selection"];
         };
         /** SyncFavorite */

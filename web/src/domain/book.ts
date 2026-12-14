@@ -1,5 +1,5 @@
 import type { Selection } from './chart'
-import type { Draft, Origin } from './picker'
+import { originLabels, type Draft, type Origin } from './picker'
 import { containsTicket, ticketKey, toTicket, type Ticket } from './tickets'
 
 export type Entry = Ticket & { id: string; origin: Origin }
@@ -32,7 +32,7 @@ export function newId() {
 
 export const maxName = 24
 export const hasDraft = (d: Draft) => !!(d.pick.reds.length || d.pick.blue || d.excluded.reds.length || d.excluded.blues.length)
-const validOrigin = (s: Origin) => s === 'manual' || s === 'mixed' || s === 'random'
+const validOrigin = (s: unknown) => typeof s === 'string' && Object.hasOwn(originLabels, s)
 
 export function saveEntry(book: Book, { pick, origin }: Pick<Draft, 'pick' | 'origin'>, editId?: string): Book | string {
   const ticket = toTicket(pick)
@@ -48,6 +48,13 @@ export function saveEntry(book: Book, { pick, origin }: Pick<Draft, 'pick' | 'or
     return { ...book, picks }
   }
   return { ...book, picks: [...book.picks, { ...ticket, id: newId(), origin }], draft: null }
+}
+
+// A candidate has its own scratch row. Only confirming the main row consumes the stored draft.
+export function saveCandidate(book: Book, candidate: Draft): Book | string {
+  if (!validDraft(candidate)) return '候选号码或规则有误'
+  const next = saveEntry(book, candidate)
+  return typeof next === 'string' ? next : { ...next, draft: book.draft }
 }
 
 export function saveFavorite<T extends Library>(book: T, name: string, pick: Selection, editId?: string): T | string {

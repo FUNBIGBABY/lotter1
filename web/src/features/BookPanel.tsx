@@ -6,6 +6,7 @@ import { digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { ExportSheet } from '../domain/exportSheet'
 import { maxName, type Book, type Entry, type Favorite } from '../domain/book'
+import { originLabels } from '../domain/picker'
 import { parseSample, ticketIndex, toTicket, type Ticket } from '../domain/tickets'
 import type { BookControls } from './useBook'
 import { BookStatus } from './BookStatus'
@@ -32,7 +33,6 @@ const titles = {
   tickets: '本期号码单', favorites: '常用号码', edit: '编辑选注', favorite: '收藏号码',
   editFavorite: '编辑常用号码', check: guest ? '' : '模拟核对', export: '图片预览',
 }
-const origins = { manual: '手选', random: '随机', mixed: '混合' }
 const format = (ticket: Ticket) => ticket.reds.map(digits).join(' ') + ' + ' + digits(ticket.blue)
 
 function UndoRemoval({ controls, favorites = false }: { controls: BookControls; favorites?: boolean }) {
@@ -56,7 +56,7 @@ function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: 
       return <div key={entry.id} className="book-row" data-testid={dialog ? 'ticket-entry' : 'saved-ticket'}
         id={dialog ? undefined : 'entry-' + i} tabIndex={dialog ? undefined : -1} data-duplicate={duplicate === i}>
         <div className="book-meta">
-          <strong>第 {digits(i + 1)} 注</strong><span>{origins[entry.origin]}</span>
+          <strong>第 {digits(i + 1)} 注</strong><span>{originLabels[entry.origin]}</span>
         </div>
         <Numbers pick={entry} />
         <div className="row-tools">

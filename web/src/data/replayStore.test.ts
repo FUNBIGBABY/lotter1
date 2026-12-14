@@ -57,6 +57,7 @@ it('拒绝倒置或越界的范围、未来期端点、重名图层和非法选�
     { marks: [line, line] }, { marks: [{ ...line, b: { ...line.b, code: '03' } }] },
     { marks: [{ ...circle, a: { ...circle.a, n: 34 } }] },
     { draft: { ...draft, locked: { reds: [4], blue: null } } },
+    { draft: { ...draft, origin: 'ai' } },
     { draft: { ...draft, excluded: { reds: [5], blues: [] } } },
     { draft: { ...draft, pick: { reds: [5, 5], blue: 16 } } },
     { draft: { ...draft, pick: { reds: [5], blue: 17 } } },

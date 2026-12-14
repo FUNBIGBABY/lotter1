@@ -71,7 +71,7 @@ def writes(owner, store, user, other):
     fails("SCHEDULE_UNKNOWN", store.write, user, "22", **add(0, 2))
     fails("ISSUE_CLOSED", store.write, user, "21", **add(0, 2))
     for invalid in (dict(reds=[1, 2, 2, 4, 5, 6]), dict(reds=REDS[::-1]), dict(blue=True),
-                    dict(blue=17), dict(origin="local"), dict(origin="ai"), dict(pick_id=uuid4())):
+                    dict(blue=17), dict(origin="local"), dict(origin="candidate"), dict(pick_id=uuid4())):
         fails("INVALID_PICK", store.write, user, CODE, **(add(0, 1) | invalid))
     # Force an error after the pick, account revision and change log were written.
     owner.execute("REVOKE INSERT ON shicai.write_receipt FROM shicai_app")
@@ -80,10 +80,11 @@ def writes(owner, store, user, other):
     assert store.get(user, CODE)["version"] == 0
     assert owner.execute("SELECT count(*) FROM shicai.change_log").fetchone() == (0,)
 
-    first = add(0, 1)
+    first = add(0, 1) | dict(origin="ai")
     original, retry = sorted(race(store, user, first, first), key=lambda row: row["replayed"])
     assert not original["replayed"] and retry == original | dict(replayed=True)
     assert original["revision"] == 10 and len(original["sheet"]["picks"]) == 1
+    assert original["sheet"]["picks"][0]["origin"] == "ai"
     fails("REQUEST_REUSED", store.write, user, CODE, **(first | dict(blue=9)))
     fails("REQUEST_REUSED", store.write, user, "21", **first)
     fails("VERSION_CONFLICT", store.write, user, CODE, **add(0, 2))

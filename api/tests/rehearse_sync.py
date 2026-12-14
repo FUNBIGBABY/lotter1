@@ -69,7 +69,7 @@ def drafts(owner, stores, user, other):
         fails("INVALID_SYNC", changes, first, user, limit=limit)
     for issue, error in [(NEXT, "ISSUE_CLOSED"), ("22", "SCHEDULE_UNKNOWN"), ("20", "SCHEDULE_UNKNOWN")]:
         fails(error, mutate, first, user, "draft", issue, **request(0, DRAFT))
-    for bad in [DRAFT | dict(locked=dict(reds=[4], blue=None)), DRAFT | dict(origin="ai"),
+    for bad in [DRAFT | dict(locked=dict(reds=[4], blue=None)), DRAFT | dict(origin="candidate"),
                 DRAFT | dict(excluded=dict(reds=[1], blues=[]))]:
         fails("INVALID_SYNC", mutate, first, user, "draft", CODE, **request(0, bad))
     # Two devices can independently generate the first save for one issue.
@@ -182,11 +182,13 @@ def rollover(owner, stores, user, other):
         assert actual["marks"] == sorted(expected["marks"], key=lambda mark: mark["id"])
     assert rows["analysis", NEXT]["value"]["updatedAt"] < b["change"]["value"]["updatedAt"]
     copy = rows["favorite", key]["value"]
-    edited = DRAFT | dict(pick=dict(reds=copy["reds"], blue=16))
+    edited = DRAFT | dict(pick=dict(reds=copy["reds"], blue=16), origin="ai")
     next_draft = mutate(second, user, "draft", NEXT, **request(0, edited))
+    assert index(changes(first, user))["draft", NEXT]["value"] == edited
     assert first.get(user, NEXT)["picks"] == []
-    second.write(user, NEXT, **(add(0, 16) | dict(draft_version=next_draft["revision"])))
+    second.write(user, NEXT, **(add(0, 16) | dict(draft_version=next_draft["revision"], origin="ai")))
     assert first.get(user, NEXT)["picks"][0]["blue"] == 16
+    assert first.get(user, NEXT)["picks"][0]["origin"] == "ai"
     assert first.get(user, CODE)["picks"] == original
     assert index(changes(first, user))["favorite", key] == f["change"]
     deleted = mutate(second, user, "favorite", key, **request(f["revision"], None))

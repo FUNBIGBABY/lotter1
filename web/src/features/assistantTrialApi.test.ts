@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { completionRequest, quotaBlock, readQuota, simulate, TrialError, type Quota } from './assistantTrialApi'
+import type { Draw } from '../domain/draw'
+import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota } from './assistantTrialApi'
 
 const quota: Quota = {
   request_id: crypto.randomUUID(), limit: 3, remaining: 2, pending: 1,
@@ -9,12 +10,30 @@ const draft = {
   pick: { reds: [2, 9], blue: 7 }, locked: { reds: [9], blue: null },
   excluded: { reds: [4], blues: [2] }, origin: 'manual' as const, id: 'private-local-draft',
 }
-const input = completionRequest({
+const ctx = {
   issue: '2026142', generation: 1, fromIssue: '2026132', toIssue: '2026141', draft,
-}, 5)
+}
 const candidate = { reds: [1, 2, 3, 5, 8, 9], blue: 7 }
-const reply = { ...input, source: 'sample', simulated: true, candidate }
+const draw: Draw = {
+  code: ctx.fromIssue, date: '2026-11-20', previousCode: null, resultState: 'verified',
+  reds: [1, 2, 10, 15, 24, 33], blue: 16,
+}
+const history: Draw[] = [
+  draw,
+  { ...draw, code: '2026133', previousCode: ctx.fromIssue, resultState: 'review' },
+  { ...draw, code: ctx.toIssue, previousCode: '2026133', resultState: 'pending' },
+]
+const statistics = {
+  sample_size: 1, red_counts: Array.from({ length: 33 }, (_, i) => Number(draw.reds.includes(i + 1))),
+  blue_counts: [...Array(15).fill(0), 1],
+}
+const reply = {
+  issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
+  draft_version: 5, action: 'complete', source: 'sample', simulated: true, candidate,
+  request_id: crypto.randomUUID(), statistics, explanation: '恶意说明不应展示',
+}
 const { signal } = new AbortController()
+const send = () => requestSuggestion(ctx, 5, 'complete', '保留这两个球', 2, history, signal)
 afterEach(() => { vi.unstubAllGlobals() })
 
 it('A15 同源查询先建立游客身份，不缓存次数，待核实次数已经从剩余次数中减去', async () => {
@@ -42,14 +61,17 @@ it.each([
 it('只发送当前范围和可见选号规则，每次主动请求使用独立编号', async () => {
   const fetch = vi.fn(async (_url: string, _options: RequestInit) => Response.json(reply))
   vi.stubGlobal('fetch', fetch)
-  expect(await simulate(input, signal)).toEqual(candidate)
-  expect(await simulate(input, signal)).toEqual(candidate)
+  const response = await send()
+  expect(response).toMatchObject({ ticket: candidate, statistics })
+  expect(response.explanation).toContain('保留选中')
+  expect(response.explanation).not.toContain(reply.explanation)
+  expect(await send()).toEqual(response)
   const ids = fetch.mock.calls.map(([url, options]) => {
     expect(url).toBe('/api/v1/assistant/suggest')
     expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', signal })
     expect(JSON.parse(options.body as string)).toStrictEqual({
       issue: '2026142', generation: 1, from_issue: '2026132', to_issue: '2026141',
-      action: 'complete', draft_version: 5, message: '',
+      action: 'complete', draft_version: 5, message: '保留这两个球', variant: 2,
       draft: { pick: draft.pick, locked: draft.locked, excluded: draft.excluded },
     })
     const id = new Headers(options.headers).get('Idempotency-Key')
@@ -59,15 +81,80 @@ it('只发送当前范围和可见选号规则，每次主动请求使用独立�
   expect(new Set(ids).size).toBe(2)
 })
 
+it('另出一组时仅提交锁定和排除条件，允许更换未锁定球', async () => {
+  const replacement = { reds: [1, 3, 5, 6, 8, 9], blue: 1 }
+  const fetch = vi.fn(async (_url: string, _options: RequestInit) =>
+    Response.json({ ...reply, candidate: replacement, action: 'suggest' }))
+  vi.stubGlobal('fetch', fetch)
+  const result = await requestSuggestion(ctx, 5, 'suggest', '', 1, history, signal)
+  expect(result.ticket).toEqual(replacement)
+  expect(result.explanation).toContain('保留锁定')
+  expect(JSON.parse(fetch.mock.calls[0][1].body as string).draft).toStrictEqual({
+    pick: draft.locked, locked: draft.locked, excluded: draft.excluded,
+  })
+})
+
+it.each([
+  { reds: [1, 2, 3, 5, 6, 8], blue: 7 }, { ...candidate, blue: 2 }, { ...candidate, blue: 8 },
+])('另出一组也必须同时遵守锁定与排除条件 %j', async replacement => {
+  const locked = { ...draft.locked, blue: 7 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+    ...reply, action: 'suggest', candidate: replacement,
+  })))
+  await expect(requestSuggestion({ ...ctx, draft: { ...draft, locked } }, 5, 'suggest', '', 0, history, signal))
+    .rejects.toThrow(TrialError)
+})
+
+it('分析不提交选号和原始开奖，回复只使用当前可见范围内已核实的 49 球统计', async () => {
+  const fetch = vi.fn(async (_url: string, _options: RequestInit) =>
+    Response.json({ ...reply, candidate: null, action: 'analyze' }))
+  vi.stubGlobal('fetch', fetch)
+  const result = await requestSuggestion(ctx, 5, 'analyze', '', 0, history, signal)
+  expect(result).toMatchObject({ ticket: null, statistics })
+  expect(result.explanation).toContain('1 期已核实开奖')
+  expect(result.explanation).toContain('红球 01 开出 1 次，蓝球 16 开出 1 次')
+  expect(result.explanation).not.toContain(reply.explanation)
+  expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toStrictEqual({
+    issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
+    draft_version: 5, action: 'analyze', message: '', variant: 0, draft: null,
+  })
+})
+
+it('分析回复拒绝夹带候选', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...reply, action: 'analyze' })))
+  await expect(requestSuggestion(ctx, 5, 'analyze', '', 0, history, signal)).rejects.toThrow(TrialError)
+})
+
+it('可见范围已变、没有已核实开奖可供分析或取消时均不发请求', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  await expect(requestSuggestion(ctx, 5, 'complete', '', 0, history.slice(1), signal)).rejects.toThrow(/范围/)
+  await expect(requestSuggestion(ctx, 5, 'analyze', '', 0, history.map(row => ({ ...row, resultState: 'pending' })),
+    signal)).rejects.toThrow(/暂无/)
+  await expect(requestSuggestion(ctx, 5, 'suggest', '', 0, history, AbortSignal.abort())).rejects.toThrow()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  null, { ...statistics, sample_size: 2 }, { ...statistics, blue_counts: [...statistics.blue_counts].reverse() },
+  { ...statistics, red_counts: [...statistics.red_counts].reverse() }, { ...statistics, blue_counts: [] },
+  { ...statistics, red_counts: [true, ...statistics.red_counts.slice(1)] },
+  { ...statistics, red_counts: [...statistics.red_counts, 0] },
+])('样本数或任意一个号码的次数不符时拒绝整份回复 %j', async invalid => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...reply, statistics: invalid })))
+  await expect(send()).rejects.toThrow(/统计/)
+})
+
 it.each([
   { issue: '2026143' }, { generation: 2 }, { from_issue: '2026133' }, { to_issue: '2026140' },
   { draft_version: 6 }, { action: 'suggest' }, { source: 'snapshot' }, { simulated: false },
-  { candidate: null }, { candidate: { ...candidate, blue: 2 } },
+  { candidate: null }, { candidate: { ...candidate, blue: 2 } }, { candidate: { ...candidate, blue: 6 } },
+  { candidate: { ...candidate, confidence: 0.99 } },
   ...[[1, 2, 3], [1, 2, 3, 4, 8, 9], [1, 2, 3, 5, 8, 10], [1, 2, 3, 5, 9, 9],
     [1, 2, 3, 5, 9, 8], [1, 2, 3, 5, 9, 34]].map(reds => ({ candidate: { ...candidate, reds } })),
 ])('错期、旧草稿、超范围或违反选号规则的结果不展示 %j', async override => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...reply, ...override })))
-  await expect(simulate(input, signal)).rejects.toThrow(TrialError)
+  await expect(send()).rejects.toThrow(TrialError)
 })
 
 it('服务端拒绝和网络中断都不触发自动重发', async () => {
@@ -75,8 +162,8 @@ it('服务端拒绝和网络中断都不触发自动重发', async () => {
     { error: { code: 'REQUEST_UNCERTAIN', message: '结果待核实' } }, { status: 409 }))
     .mockRejectedValueOnce(new TypeError('offline'))
   vi.stubGlobal('fetch', fetch)
-  await expect(simulate(input, signal)).rejects.toThrow('结果待核实')
+  await expect(send()).rejects.toThrow('结果待核实')
   expect(fetch).toHaveBeenCalledTimes(1)
-  await expect(simulate(input, signal)).rejects.toThrow(TypeError)
+  await expect(send()).rejects.toThrow(TypeError)
   expect(fetch).toHaveBeenCalledTimes(2)
 })

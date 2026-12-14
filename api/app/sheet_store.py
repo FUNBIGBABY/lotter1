@@ -7,10 +7,11 @@ import json
 import re
 from contextlib import contextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 from uuid import UUID, uuid4, uuid5
 
 from .db_pool import account_transaction, make_pool
+from .models import PickOrigin
 
 if TYPE_CHECKING:
     from psycopg import Connection
@@ -79,7 +80,7 @@ def _validate(action, request_id, base_version, pick_id, reds, blue, origin):
             raise SheetError("INVALID_PICK")
     elif (not isinstance(reds, list) or len(reds) != 6
           or not all(type(n) is int and 1 <= n <= 33 for n in reds) or reds != sorted(set(reds))
-          or type(blue) is not int or not 1 <= blue <= 16 or origin not in ("manual", "random", "mixed")):
+          or type(blue) is not int or not 1 <= blue <= 16 or origin not in get_args(PickOrigin)):
         raise SheetError("INVALID_PICK")
 
 

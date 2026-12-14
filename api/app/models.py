@@ -13,6 +13,7 @@ Blue = Annotated[int, Field(ge=1, le=16)]
 Schedule = Literal["pending", "verified", "suspended"]
 Result = Literal["pending", "verified", "review"]
 Source = Literal["sample", "snapshot"]
+PickOrigin = Literal["manual", "mixed", "random", "ai"]
 
 
 class Model(BaseModel):

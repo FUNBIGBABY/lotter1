@@ -228,12 +228,24 @@ async def test_mutations_require_exact_origin(http, store):
     {"reds": [2, 1, 3, 4, 5, 6]}, {"reds": [1, 1, 3, 4, 5, 6]}, {"reds": [1, 2, 3, 4, 5]},
     {"reds": [1, 2, 3, 4, 5, 34]}, {"reds": [True, 2, 3, 4, 5, 6]}, {"blue": 0}, {"blue": 17},
     {"blue": "1"}, {"base_version": -1}, {"base_version": 2**53}, {"base_version": False},
-    {"request_id": "invalid"}, {"origin": "ai"}, {"pick_id": str(PICK_ID)}, {"user_id": str(uuid4())},
+    {"request_id": "invalid"}, {"origin": "candidate"}, {"pick_id": str(PICK_ID)}, {"user_id": str(uuid4())},
+    {"origin": "ai", "message": "private"}, {"origin": "ai", "reds": [1, 2, 3]},
     {"accepted_at": STAMP.isoformat()}, {"draft": NUMBERS},
 ])
 async def test_strict_pick_input(http, store, change):
     failure(await http.post(PICKS, json={**BODY, **change}), 422, "INVALID_QUERY")
     assert not store.mock_calls
+
+
+async def test_confirmed_ai_pick_retains_origin_in_sheet_and_receipt(http, store):
+    item = NUMBERS | dict(id=PICK_ID, origin="ai")
+    sheet = dict(code=ISSUE, draw_date=DAY, closed=False, version=1, picks=[item])
+    store.write.return_value = dict(sheet=sheet, accepted_at=STAMP, revision=7, replayed=False)
+    receipt = payload(await http.post(PICKS, json=BODY | dict(origin="ai")))
+    assert store.write.call_args.kwargs["origin"] == "ai"
+    store.get.return_value = sheet
+    assert receipt["sheet"] == payload(await http.get(SHEET))
+    assert receipt["sheet"]["picks"] == [item | dict(id=str(PICK_ID))]
 
 
 async def test_path_query_and_delete_shape(http, store):

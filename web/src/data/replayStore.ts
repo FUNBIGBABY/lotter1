@@ -57,7 +57,7 @@ function checkProgress({ history, target }: ReplayWindow, progress: ReplayProgre
   exact(draft.pick, ['reds', 'blue'])
   exact(draft.locked, ['reds', 'blue'])
   exact(draft.excluded, ['reds', 'blues'])
-  check(validDraft(draft))
+  check(validDraft(draft) && draft.origin !== 'ai')
   for (const array of [marks, draft.pick.reds, draft.locked.reds, draft.excluded.reds, draft.excluded.blues]) {
     check(Array.isArray(array) && Object.keys(array).length === array.length)
   }

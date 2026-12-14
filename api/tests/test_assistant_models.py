@@ -125,6 +125,67 @@ async def test_only_six_red_and_one_blue_available_and_no_mutation(view, data):
             SuggestionInput.model_validate(bad)
 
 
+@pytest.mark.parametrize("variant", [-1, 100, True, "1", 0.5, None])
+def test_variant_is_a_bounded_integer(data, variant):
+    with pytest.raises(ValidationError):
+        SuggestionInput.model_validate({**data.model_dump(), "variant": variant})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["complete", "suggest"])
+async def test_regenerate_gives_distinct_reproducible_legal_picks_without_changing_statistics(view, data, action):
+    adapter = MockAdapter()
+    data.action = action
+    stats = prepare(view, data).frequencies().model_dump()
+    assert data.variant == 0
+    answers = set()
+    for variant in range(100):
+        data.variant = variant
+        context = prepare(view, data)
+        answer = await adapter.generate(context)
+        assert answer == await MockAdapter().generate(context)
+        assert answer["statistics"] == stats
+        candidate = checked_candidate(context, answer)
+        answers.add((tuple(candidate.reds), candidate.blue))
+    assert len(answers) == 100
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("free_red,free_blue", [(True, True), (True, False), (False, True), (False, False)])
+async def test_regenerate_cycles_only_after_exhausting_constrained_combinations(view, data, free_red, free_blue):
+    available = VALID["reds"] + ([1] if free_red else [])
+    data.draft.excluded.reds = [n for n in range(1, 34) if n not in available]
+    data.draft.excluded.blues = list(range(1, 15 if free_blue else 16))
+    expected = (5 if free_red else 1) * (2 if free_blue else 1)
+    answers = []
+    for variant in range(expected + 1):
+        data.variant = variant
+        context = prepare(view, data)
+        candidate = checked_candidate(context, await MockAdapter().generate(context))
+        answers.append((tuple(candidate.reds), candidate.blue))
+    assert len(set(answers)) == expected
+    assert answers[0] == answers[-1]
+
+
+@pytest.mark.anyio
+async def test_regenerate_changes_more_than_one_ball_then_can_fill_only_blue(view, data):
+    data.draft = None
+    adapter = MockAdapter()
+    first = (await adapter.generate(prepare(view, data)))["candidate"]
+    data.variant = 1
+    second = (await adapter.generate(prepare(view, data)))["candidate"]
+    assert len(set(first["reds"]) - set(second["reds"])) > 1
+    assert first["blue"] != second["blue"]
+
+    constrained = SuggestionInput.model_validate_json(EXAMPLE.read_bytes())
+    constrained.draft.pick.reds = VALID["reds"]
+    for variant in (0, 1, 99):
+        constrained.variant = variant
+        context = prepare(view, constrained)
+        candidate = checked_candidate(context, await adapter.generate(context))
+        assert candidate.reds == VALID["reds"] and candidate.blue != 8
+
+
 @pytest.mark.anyio
 async def test_analysis_skips_disputed_draws_and_never_accepts_a_candidate(view, data):
     data.action = "analyze"

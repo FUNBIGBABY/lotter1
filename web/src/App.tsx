@@ -14,6 +14,7 @@ import { useAccountBook, usePersonalRecords } from './features/useAccountBook'
 import { AccountHistory } from './features/AccountHistory'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
+import { useCandidateRows } from './features/useCandidateRows'
 import { Numbers } from './features/Numbers'
 import { Dialog, PreviewDialog, type Panel } from './features/PreviewDialog'
 import { useAnalysis } from './features/useAnalysis'
@@ -27,6 +28,7 @@ const guest = import.meta.env.MODE === 'guest'
 const account = import.meta.env.MODE === 'account'
 const Assistant = import.meta.env.MODE === 'assistant'
   ? lazy(() => import('./features/AssistantTrial').then(m => ({ default: m.AssistantTrial }))) : null
+const useRows = import.meta.env.MODE === 'assistant' ? useCandidateRows : () => undefined
 const useWorkspaceBook = account ? useAccountBook : useBook
 const useWaitingRecords = account ? usePersonalRecords : () => undefined
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
@@ -103,8 +105,13 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   const [message, setMessage] = useState('')
   const timer = useRef<number | undefined>(undefined)
   const changeDraft = controls?.change ?? setTrial
-  const picker = usePicker(controls?.history ?? trial, changeDraft,
-    !!controls?.blocked || !!controls?.locked, !!panel || !!editor.tool || pastOpen, notify)
+  const main = controls?.history ?? trial
+  const blocked = !!controls?.blocked || !!controls?.locked
+  const scope = Assistant && next && data.source === 'sample' && !session?.locked ? next.code + ':' + data.generation : ''
+  const candidates = useRows(scope, main, changeDraft, blocked, notify)
+  const rows = scope ? candidates : undefined
+  const picker = usePicker(rows?.history ?? main, rows?.change ?? changeDraft,
+    blocked, !!panel || !!editor.tool || pastOpen, notify)
 
   const saving = controls?.status === 'saving' || controls?.blocked || analysis.status === 'saving'
   const unsaved = controls?.dirty || (!controls && (picker.started || picker.hasRules)) ||
@@ -131,8 +138,12 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
 
   async function addTicket() {
     if (!controls) return
-    const error = await controls.confirm()
+    const id = rows?.active
+    const error = id
+      ? await controls.confirmCandidate?.(picker.draft) ?? '当前模式无法保存候选'
+      : await controls.confirm()
     if (error) return notify(error)
+    if (id) rows.remove(id)
     picker.changeMode('pick')
     notify('已加入本期号码单')
   }
@@ -140,7 +151,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   function review(item: Entry | Ticket) {
     setPanel(null)
     if (controls?.locked) return notify('原期已锁定，请在新一期使用收藏')
-    if (picker.started || picker.hasRules) {
+    if (rows?.active || picker.started || picker.hasRules) {
       return notify(controls ? '已有试选或规则，请先清空或加入号码单' : '已有试选或规则，请先清空后再使用')
     }
     if (editor.tool) analysis.dispatch({ type: 'tool', tool: null })
@@ -156,7 +167,10 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
     retry?.()
   }
 
-  const bookProps = controls && next ? { controls, show: setPanel, review, next, demo: data.source !== 'snapshot' } : null
+  const bookProps = controls && next ? {
+    controls: rows?.active ? { ...controls, history: rows.history } : controls,
+    show: setPanel, review, next, demo: data.source !== 'snapshot',
+  } : null
   const example = guest ? undefined : session?.trial?.example
   const fillExample = example && controls && !controls.blocked && !controls.locked &&
     !saved.length && !picker.started && !picker.hasRules ? () => review(example) : undefined
@@ -215,20 +229,40 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
         </>}
 
         <TrendChart analysis={analysis} history={history} next={next} picker={picker}
+          rows={rows && {
+            main: rows.main, active: rows.active, candidates: rows.candidates,
+            focus: id => { rows.focus(id); picker.changeMode('pick') },
+            choose: (id, color, n) => rows.choose(id, color, n, picker.mode),
+          }}
           focus={focus} toggleFocus={() => setFocus(!focus)} />
 
         {controls?.destinations}
         <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null}
-          issueLocked={controls?.locked}>
+          issueLocked={controls?.locked} title={rows?.label}>
           {next ? <button className="primary" disabled={controls?.readonly || controls?.remote?.unavailable} onClick={addTicket}>
             {picker.filled ? <Check size={18} /> : <Plus size={18} />}{controls?.remote?.confirmLabel ?? '加入号码单'}
           </button> : <button className="secondary" onClick={() => setPanel('trialFavorites')}>
             <Star size={16} />常用号码</button>}
         </SelectionBar>
-        {Assistant && next && data.source === 'sample' && !session?.locked && <Suspense fallback={null}>
-          <Assistant key={next.code + ':' + data.generation} issue={next.code} generation={data.generation}
+        {Assistant && next && rows && <Suspense fallback={null}>
+          <Assistant key={scope} issue={next.code} generation={data.generation}
             fromIssue={analysis.history[0].code} toIssue={analysis.history.at(-1)!.code}
-            draft={picker.draft} paused={picker.blocked || !!session?.readonly || analysis.status === 'loading'} />
+            draft={picker.draft} paused={picker.blocked || !!session?.readonly || analysis.status === 'loading' || !!editor.tool}
+            history={analysis.history} saved={saved} rowLabel={rows.label} active={rows.active}
+            changed={session?.assistantChanged} onRemove={() => {
+              if (rows.active) rows.remove(rows.active)
+              picker.changeMode('pick')
+            }} onPlace={(ticket, draft) => {
+              try { session?.guard(next.code) } catch { return '当前期次已变化，请重新核实。' }
+              const error = rows.place(ticket, draft)
+              if (!error) {
+                picker.changeMode('pick')
+                requestAnimationFrame(() => document.querySelector('.picker[data-active=true]')?.scrollIntoView({
+                  block: 'nearest', inline: 'nearest',
+                }))
+              }
+              return error
+            }} />
         </Suspense>}
         {bookProps && <BookShelf key={controls?.remote ? identity : 'device'} {...bookProps} />}
       </main>

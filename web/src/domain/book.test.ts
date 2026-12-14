@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { apply, createHistory } from './picker'
-import { emptyBook, saveEntry, saveFavorite, validateBook, type Book } from './book'
+import { emptyBook, saveCandidate, saveEntry, saveFavorite, validateBook, type Book } from './book'
 
 const first = { reds: [1, 5, 8, 15, 23, 30], blue: 8 }
 const draft = { ...createHistory(first).present, id: 'draft-1' }
@@ -13,6 +13,37 @@ function successful(result: Book | string) {
 }
 
 describe('本机号码单和草稿', () => {
+  it('A08 只确认候选，手选原稿和规则不动，候选副本独立且不可重复加入', () => {
+    const original = {
+      ...draft, pick: { reds: [1, 5, 8], blue: null }, locked: { reds: [5], blue: null },
+      excluded: { reds: [11], blues: [9] },
+    }
+    const candidate = createHistory(first, 'ai').present
+    const confirmed = successful(saveCandidate({ ...book, draft: original }, candidate))
+    expect(confirmed.picks[0]).toMatchObject({ ...first, origin: 'ai' })
+    expect(confirmed.picks[0].reds).not.toBe(candidate.pick.reds)
+    expect(confirmed.draft).toBe(original)
+    expect(saveCandidate(confirmed, candidate)).toContain('已在本期')
+    expect(saveCandidate(confirmed, { ...candidate, pick: original.pick })).toContain('还需选择')
+    expect(saveCandidate(confirmed, { ...candidate, locked: { reds: [11], blue: null } })).toContain('规则有误')
+    expect(confirmed.draft).toBe(original)
+    expect(confirmed.picks).toHaveLength(1)
+  })
+
+  it('A08 填入主行的 AI 号码可以恢复为草稿，改号变混合，撤销与原样确认保留来源', () => {
+    const history = createHistory(first, 'ai')
+    const filled = { ...book, draft: { ...history.present, id: 'main' } }
+    validateBook(structuredClone(filled))
+    const locked = apply(history, { type: 'ball', mode: 'lock', color: 'red', n: 8 }).history
+    expect(locked.present.origin).toBe('ai')
+    const edited = apply(locked, { type: 'ball', mode: 'pick', color: 'blue', n: 2 }).history
+    expect(successful(saveCandidate(book, edited.present)).picks[0].origin).toBe('mixed')
+    const restored = apply(edited, { type: 'undo' }).history
+    const confirmed = successful(saveEntry(filled, restored.present))
+    expect(confirmed.draft).toBeNull()
+    expect(confirmed.picks[0].origin).toBe('ai')
+  })
+
   it('确认一注生成独立副本，清空草稿，原试选快照保持不变', () => {
     const added = successful(saveEntry(book, draft))
     expect(added.draft).toBeNull()

@@ -72,7 +72,7 @@ def confirm(owner, devices, user, other):
     check(a, user, batch(1, picks=[pick(code="22")]), 1, ["unknown_issue"])
     a.write(user, CODE, **add(0, 16))
     before = changes(a, user)
-    body = batch(2, picks=[pick(16), pick(), pick(1)], drafts=[draft("copy")],
+    body = batch(2, picks=[pick(16), pick() | dict(origin="ai"), pick(1)], drafts=[draft("copy")],
                  favorites=[favorite(), favorite("同号不同名")], analyses=[dict(issue=CODE, value=analysis(CODE))])
     owner.execute("REVOKE INSERT ON shicai.import_receipt FROM shicai_app")
     try:
@@ -94,6 +94,7 @@ def confirm(owner, devices, user, other):
     expect(saved, body, 3, ["duplicate"] + ["imported"] * 7)
     assert replay == saved | {"replayed": True}
     assert [p["blue"] for p in b.get(user, CODE)["picks"]] == [16, 8, 1]
+    assert [p["origin"] for p in b.get(user, CODE)["picks"]] == ["manual", "ai", "mixed"]
     assert owner.execute("SELECT count(*) FROM shicai.pick WHERE imported").fetchone() == (2,)
     assert owner.execute("SELECT count(*) FROM shicai.import_receipt").fetchone() == (8,)
     delta = changes(b, user, after=2, limit=1)
@@ -122,10 +123,10 @@ def reimport(owner, devices, user, other, body, copy):
     repeats = batch(3, picks=[pick()], favorites=[favorite()], drafts=[draft("copy")])
     check(b, user, repeats, 3, ["duplicate"] * 3)
     fails("REQUEST_REUSED", apply, a, user, batch(3, request_id=repeats.request_id, picks=[pick(9)]))
-    assert apply(a, user, batch(3, drafts=[draft("replace", DRAFT | dict(origin="random"))]))["imported"] == 1
+    assert apply(a, user, batch(3, drafts=[draft("replace", DRAFT | dict(origin="ai"))]))["imported"] == 1
     check(a, user, repeats, 3, ["duplicate"] * 3, replayed=True)
     delta = changes(b, user, after=3)["changes"]
-    assert len(delta) == 1 and delta[0]["key"] == CODE and delta[0]["value"]["origin"] == "random"
+    assert len(delta) == 1 and delta[0]["key"] == CODE and delta[0]["value"]["origin"] == "ai"
     assert index(changes(b, user))["draft", copy["key"]] == copy
     mutate(a, user, "draft", CODE, **request(4, None))
     sheet = b.get(user, CODE)
