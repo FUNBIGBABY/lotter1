@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { Draw } from '../domain/draw'
 import { replayDescription, replayImage } from './replayImage'
 
@@ -30,6 +30,15 @@ it('揭晓后区分红蓝同号，按目标期核对，标明演示来源', () =
   expect(page.answer).toStrictEqual({ reds: result.reds, blue: result.blue })
   expect(page.hits).toEqual({ reds: [2, 27], blue: true })
   expect(replayDescription(page)).toMatch(/演示数据.*开奖号码.*01 02 07 14 21 27.*我的试选.*命中 2 红 1 蓝/)
+})
+
+it('回放发布包不接受样本生成图片', () => {
+  vi.stubEnv('MODE', 'guest')
+  try {
+    expect(() => replayImage({ target, ticket, source: 'sample', result })).toThrow('回放期次无效')
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })
 
 it('未试选也可保存揭晓号码，不能虚构试选或命中', () => {

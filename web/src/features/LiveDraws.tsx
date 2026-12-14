@@ -81,7 +81,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   if (bookmark?.source === data.source && initial.next?.code === data.next?.code) {
     session.bookmark = bookmark
   }
-  if (replay && !switching) session.replay = (code, current) => {
+  if (replay && data.canReplay && !switching) session.replay = (code, current) => {
     if (hold === 'saving') return
     if (hold === 'unsaved' && !current.temporary &&
       !window.confirm('本期还有未保存的更改，继续会丢失这些更改。仍要进入回放吗？')) return

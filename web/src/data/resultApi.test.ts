@@ -9,11 +9,11 @@ const result: Issue = {
   version: 2, result_checked_at: '2026-12-11T08:15:00+08:00', reds: [1, 3, 5, 15, 21, 22], blue: 9,
 }
 
-function serve(latest: Issue, row = latest) {
+function serve(latest: Issue, row = latest, replay?: unknown) {
   const confirmed = latest.result_state === 'verified'
   const common = { source: 'snapshot', generation: 3, request_id: 'test' }
   const state = {
-    ...common, server_now: '2026-12-11T08:20:00+08:00', current_issue: null,
+    ...common, server_now: '2026-12-11T08:20:00+08:00', current_issue: null, replay_enabled: replay,
     latest_draw: confirmed ? latest : null, pending_issues: confirmed ? [] : [latest],
     history_count: 1, history_from: row.code, history_to: row.code,
   }
@@ -25,6 +25,19 @@ function serve(latest: Issue, row = latest) {
 
 const signal = new AbortController().signal
 afterEach(() => vi.unstubAllGlobals())
+
+it('回放开关只认明确开放，复用同一批次的历史时仍跟随服务端', async () => {
+  serve(result, result, true)
+  const live = await loadDraws(signal)
+  expect(live.canReplay).toBe(true)
+  for (const value of [false, undefined, 'true', 1]) {
+    const api = serve(result, result, value)
+    const refreshed = await loadDraws(signal, live)
+    expect(refreshed.canReplay).toBe(false)
+    expect(refreshed.history).toBe(live.history)
+    expect(api).toHaveBeenCalledTimes(1)
+  }
+})
 
 it('核验时间可以省略，旧接口仍按结果版本核对', async () => {
   serve({ ...result, result_checked_at: undefined })

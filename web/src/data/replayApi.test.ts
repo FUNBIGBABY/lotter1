@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { components } from './api.generated'
-import { loadReplay, ReplayFailure, revealReplay } from './replayApi'
+import { loadReplay, ReplayClosed, ReplayFailure, revealReplay } from './replayApi'
 
 type Api = components['schemas']
 const target = { code: '2026142', draw_date: '2026-12-10', previous_code: '2026141', gap_before: false }
@@ -146,6 +146,16 @@ it('揭晓只接受原目标已核实的唯一结果，拒绝串期、时间回�
     await expect(revealReplay(data, signal)).rejects.toBeInstanceOf(ReplayFailure)
     expect(api).toHaveBeenCalledTimes(1)
   }
+})
+
+it('回放关闭后历史和揭晓均停止，不回到当期取数或显示服务端原文', async () => {
+  serve(windowBody)
+  const data = await loadReplay(target.code, signal)
+  const api = vi.fn(async () => new Response('不可显示服务端原文', { status: 403 }))
+  vi.stubGlobal('fetch', api)
+  await expect(loadReplay(target.code, signal)).rejects.toBeInstanceOf(ReplayClosed)
+  await expect(revealReplay(data, signal)).rejects.toBeInstanceOf(ReplayClosed)
+  expect(api).toHaveBeenCalledTimes(2)
 })
 
 it('批次冲突只提示重新读取，不自动刷新或再次揭晓', async () => {

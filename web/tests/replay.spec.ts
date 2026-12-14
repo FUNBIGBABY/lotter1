@@ -23,7 +23,7 @@ const current: Issue = {
 const state: Api['State'] = {
   source: 'snapshot', generation: 7, request_id: randomUUID(), server_now: '2026-12-14T09:00:00+08:00',
   current_issue: current, latest_draw: later, pending_issues: [],
-  history_from: first.code, history_to: later.code, history_count: 4,
+  history_from: first.code, history_to: later.code, history_count: 4, replay_enabled: true,
 }
 const historyPath = '/api/v1/replay/2026142/history'
 const revealPath = '/api/v1/replay/2026142/reveal?generation='

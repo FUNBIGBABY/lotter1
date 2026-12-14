@@ -217,6 +217,7 @@
               "INVALID_QUERY",
               "INVALID_RANGE",
               "UNKNOWN_ISSUE",
+              "REPLAY_DISABLED",
               "RANGE_TOO_LARGE",
               "SNAPSHOT_UNAVAILABLE",
               "NOT_FOUND",
@@ -447,6 +448,10 @@
             "title": "Pending Issues",
             "type": "array"
           },
+          "replay_enabled": {
+            "title": "Replay Enabled",
+            "type": "boolean"
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -626,6 +631,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "历史回放暂未开放"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -706,6 +721,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "历史回放暂未开放"
           },
           "404": {
             "content": {

@@ -83,7 +83,7 @@ test('G09 正式包忽略调试参数，拒绝样本，安排未核实时仅允�
     await button(page, '关闭').click()
   }
   api.current = null
-  await page.goto(site.url + '?source=rollover&replay=2026142')
+  await page.goto(site.url + '?source=rollover')
   const trial = page.getByTestId('trial-row')
   await expect(trial).toBeVisible()
   await trial.locator('[data-ball="red-17"]').click()

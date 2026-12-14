@@ -121,6 +121,8 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
   const started = performance.now()
   const state = await request<Api['State']>('/api/v1/state', signal)
   const { source, generation, server_now: serverNow, history_count: count } = state
+  // An entry switch changes availability independently of the draw generation.
+  const canReplay = state.replay_enabled === true
   const active = currentIssue(state)
   const next = active?.next ?? null
   const cutoffAt = state.current_issue?.cutoff_at ?? undefined
@@ -147,7 +149,7 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
       const waiting = pending.get(item.code)
       check(waiting ? waiting.resultState === item.resultState && waiting.date === item.date : hasResult(item))
     }
-    return { ...previous, serverNow, deadline, cutoffAt }
+    return { ...previous, serverNow, deadline, cutoffAt, canReplay }
   }
   const history: Draw[] = []
   if (count > 0) {
@@ -179,7 +181,7 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
   } else {
     check(state.history_from === null && state.history_to === null && latest === null && !pending.size)
   }
-  return { history, latest, next, generation, serverNow, source, deadline, cutoffAt }
+  return { history, latest, next, generation, serverNow, source, deadline, cutoffAt, canReplay }
 }
 
 // A new generation or a cutoff between the two reads invalidates the entire pair.

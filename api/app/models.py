@@ -137,6 +137,7 @@ class ResponseBase(Model):
 
 class State(ResponseBase):
     server_now: AwareDatetime
+    replay_enabled: bool = Field(default_factory=bool)
     current_issue: Issue | None
     pending_issues: list[Issue]
     latest_draw: Issue | None
@@ -171,7 +172,7 @@ class ReplayReveal(ResponseBase):
 
 
 class Problem(Model):
-    code: Literal["STALE_GENERATION", "INVALID_QUERY", "INVALID_RANGE", "UNKNOWN_ISSUE",
+    code: Literal["STALE_GENERATION", "INVALID_QUERY", "INVALID_RANGE", "UNKNOWN_ISSUE", "REPLAY_DISABLED",
                   "RANGE_TOO_LARGE", "SNAPSHOT_UNAVAILABLE", "NOT_FOUND", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR"]
     message: str
     retryable: bool

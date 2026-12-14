@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { DrawFailure, loadDraws } from './data/drawApi'
 import { LiveDraws, type LiveReturn } from './features/LiveDraws'
+import { replayEnabled } from './replayEnabled'
 import './styles.css'
 import './features/marks.css'
 import './features/picker.css'
@@ -13,8 +14,6 @@ import './features/archive.css'
 const root = createRoot(document.getElementById('root')!)
 
 // Select the data source before loading any sample, clock or issue history.
-// The first replay build is only available on the local API integration page.
-const replayEnabled = import.meta.env.DEV && import.meta.env.MODE === 'development'
 const Replay = replayEnabled ? lazy(() => import('./features/Replay')) : null
 
 // Keep only the chart bounds and view in the originating tab. Temporary picks and
@@ -49,7 +48,7 @@ function startReplay(code: string, bookmark?: LiveReturn) {
     <Suspense fallback={<main className="shell overview" role="status">正在进入历史回放…</main>}>
       <Replay code={code} exit={() => {
         const view = takeView()
-        window.history.replaceState(null, '', '?source=api')
+        window.history.replaceState(null, '', import.meta.env.DEV ? '?source=api' : location.pathname)
         window.scrollTo(0, 0)
         void connect(bookmark ?? view)
       }} />
@@ -92,6 +91,14 @@ async function connect(bookmark?: LiveReturn) {
 const params = new URLSearchParams(location.search)
 if (replayEnabled && params.has('replay')) {
   startReplay(params.getAll('replay').length === 1 ? params.get('replay')! : '')
+} else if (import.meta.env.MODE === 'guest' && params.has('replay')) {
+  // An old bookmark after rollback must not open live results behind the user's back.
+  root.render(<main className="shell surface my-8 p-6 max-w-lg">
+    <div className="brand flex items-center"><img src="/shicai.svg" alt="" />拾彩</div>
+    <h1 className="mt-6">历史回放已关闭</h1>
+    <p className="my-4">已保存的回放进度仍在本机。返回当期后会显示最新的开奖结果。</p>
+    <a className="primary" href="/">返回当期</a>
+  </main>)
 } else if (import.meta.env.MODE === 'guest' ||
     (import.meta.env.DEV && ['api', 'rollover'].includes(params.get('source') ?? ''))) {
   void connect()

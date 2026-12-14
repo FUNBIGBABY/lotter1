@@ -156,10 +156,20 @@ test('16 注分成两张，跨页序号连续，窄屏和横屏都能下载当�
   await expect.poll(() => viewport.evaluate(el => el.clientHeight)).toBeGreaterThan(300)
   const short = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第02页-共02页.png')
   expect(short).toBeLessThan(tall)
+  // The previous PNG is already available even if encoding becomes unavailable.
+  const restore = await page.evaluateHandle(() => {
+    const original = HTMLCanvasElement.prototype.toBlob
+    HTMLCanvasElement.prototype.toBlob = cb => cb(null)
+    return () => { HTMLCanvasElement.prototype.toBlob = original }
+  })
   await prev.click()
   await expect(preview(page)).toHaveJSProperty('naturalHeight', tall)
   await button(dialog, '返回号码单').click()
   await expect(dialog.getByTestId('ticket-entry')).toHaveCount(16)
+  // A new preview must rebuild from its own snapshot even with the same filename.
+  await button(dialog, '保存图片').click()
+  await expect(button(page, '重新生成')).toBeVisible()
+  await restore.evaluate(release => release())
   expect(downloads).toHaveLength(2)
 })
 

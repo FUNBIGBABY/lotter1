@@ -11,14 +11,19 @@ const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml',
 }
 
-// Build with the real production mode. Serve both revisions on one loopback
+// Build with the real production mode. Serve all revisions on one loopback
 // origin, switching the actual index file without clearing the visitor database.
-export async function guestSite(page: Page, info: TestInfo) {
+export async function guestSite(page: Page, info: TestInfo, options: { replay?: boolean } = {}) {
   const output = info.outputPath('guest')
   const directory = info.outputPath('release')
+  const env = { ...process.env, NODE_ENV: 'production' }
   await run(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--mode', 'guest',
-    '--outDir', output, '--logLevel', 'error'], { env: { ...process.env, NODE_ENV: 'production' } })
-  await release('prepare', output, directory)
+    '--outDir', output, '--logLevel', 'error'], { env })
+  if (options.replay) {
+    const replay = info.outputPath('replay')
+    await run(process.execPath, ['scripts/build-replay.mjs', '--outDir', replay], { env })
+    await release('prepare', output, directory, replay)
+  } else await release('prepare', output, directory)
   const server = createServer(async (request, response) => {
     const path = request.url?.split('?')[0] ?? ''
     const name = path === '/' ? '/index.html' : path
@@ -41,5 +46,7 @@ export async function guestSite(page: Page, info: TestInfo) {
     url: 'http://127.0.0.1:' + address.port + '/',
     rollback: async () => { await release('readonly', directory) },
     restore: async () => { await release('restore', directory) },
+    enableReplay: async () => { await release('replay-on', directory) },
+    disableReplay: async () => { await release('replay-off', directory) },
   }
 }

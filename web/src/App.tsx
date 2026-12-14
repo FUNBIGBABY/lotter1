@@ -19,6 +19,7 @@ import { TrendChart } from './features/TrendChart'
 import { AnalysisArchive } from './features/AnalysisArchive'
 import type { IssueSession } from './features/LiveDraws'
 import { PastSheets } from './features/PastSheets'
+import { replayEnabled } from './replayEnabled'
 
 const guest = import.meta.env.MODE === 'guest'
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
@@ -42,7 +43,7 @@ function DrawStatus({ data, session, refresh, fillExample, openReplay }: AppProp
     {data.next && data.cutoffAt && <time dateTime={data.cutoffAt} className="cutoff-time">
       {guest ? '选号记录截止' : data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
     </time>}
-    {import.meta.env.DEV && openReplay && <button onClick={openReplay}><RotateCcw size={14} />历史回放</button>}
+    {replayEnabled && openReplay && <button onClick={openReplay}><RotateCcw size={14} />历史回放</button>}
     {!guest && fillExample && <button className="trial-example" onClick={fillExample}>填入示例</button>}
     {!guest && session?.trial ? <button disabled={session.checking || session.locked} onClick={session.trial.advance}>
       <RefreshCw size={14} />{session.trial.label}
@@ -202,7 +203,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
       </main>
       <footer><ShieldCheck size={14} />{guest || data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
-      {panel === 'replay' ? import.meta.env.DEV && (
+      {panel === 'replay' ? replayEnabled && (
         <Dialog title="历史回放" close={close} className="replay-chooser">
           <form className="guide-body flex flex-col gap-4" onSubmit={e => {
             e.preventDefault()
@@ -215,7 +216,8 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
                 ? { lastCode: history.at(-1)!.code, draft: trial, marks: editor.marks } : undefined,
             })
           }}>
-            <p>选择想回到的那一期。你可以先看往期走势、试选一注，再揭晓当期号码。</p>
+            {session?.replay ? <p>选择想回到的那一期。你可以先看往期走势、试选一注，再揭晓当期号码。</p>
+              : <p role="alert">历史回放暂不可用，请关闭窗口返回当期。</p>}
             {!next && unsaved && <p>当前临时试选和标记只保留在本页。刷新页面或期次变化后无法恢复。</p>}
             <label className="flex items-center gap-4">目标期
               <select className="min-w-0 flex-1 rounded-lg border border-stone-200 p-3" name="target" required>

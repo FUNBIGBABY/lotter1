@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Eye, History, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
-import { loadReplay, ReplayFailure, revealReplay, type ReplayWindow } from '../data/replayApi'
+import { loadReplay, ReplayClosed, ReplayFailure, revealReplay, type ReplayWindow } from '../data/replayApi'
 import { readReplay, type ReplaySave } from '../data/replayStore'
 import { hasResult } from '../domain/draw'
 import { createHistory } from '../domain/picker'
@@ -93,7 +93,7 @@ export default function Replay({ code, exit }: Props) {
       <main className="shell surface my-6 flex flex-wrap items-center gap-5 p-6">
         {error ? <>
           <p role="alert">{error.message}</p>
-          <button className="secondary" onClick={() => open()}>重新读取</button>
+          {!(error instanceof ReplayClosed) && <button className="secondary" onClick={() => open()}>重新读取</button>}
         </> : <p role="status">正在读取目标期之前的开奖…</p>}
       </main>
     </>}
@@ -171,10 +171,11 @@ function ReplayBoard({ data, saved, exit, open }: BoardProps) {
     analysis.dispatch({ type: 'load', marks: [] })
     setRevealed(false)
     setOutcome(undefined)
-    setError(undefined)
+    if (!closed) setError(undefined)
   }
 
-  const revealButton = error?.reload
+  const closed = error instanceof ReplayClosed
+  const revealButton = closed ? null : error?.reload
     ? <button className="primary" disabled={saving} onClick={() => { if (canLeave()) open() }}>
       <RefreshCw size={16} />重新读取</button>
     : <button className="primary" onClick={reveal} disabled={reading}>
@@ -191,7 +192,7 @@ function ReplayBoard({ data, saved, exit, open }: BoardProps) {
       <div className="replay-summary">
         <h2>第 {target.code} 期</h2>
         <time dateTime={target.date}>{target.date}</time>
-        {source === 'sample' && <strong>演示数据</strong>}
+        {import.meta.env.MODE !== 'guest' && source === 'sample' && <strong>演示数据</strong>}
         {history.length > 0 && <span>可查至第 {history.at(-1)!.code} 期</span>}
       </div>
       {(status === 'unavailable' || status === 'conflict') &&

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from typing import Annotated
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from .service import ApiError, View
 from .source import Feed, configured_feed
 
 
-def create_app(feed: Feed | None = None) -> FastAPI:
+def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None) -> FastAPI:
     source = feed or configured_feed()
     api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None)
 
@@ -46,12 +47,13 @@ def create_app(feed: Feed | None = None) -> FastAPI:
             return problem(request, ApiError(405, "METHOD_NOT_ALLOWED", "该接口不支持此请求方式"))
         return problem(request, ApiError(404, "NOT_FOUND", "未找到该接口"))
 
-    def load() -> View:
+    def load(*, replay: bool = False) -> tuple[View, bool]:
         try:
+            replay_enabled = check_entry(replay) if check_entry else True
             snapshot = source.read()
         except (OSError, ValueError) as exc:
             raise ApiError(503, "SNAPSHOT_UNAVAILABLE", "开奖数据暂不可用，请稍后重试", True) from exc
-        return View(snapshot, source.now())
+        return View(snapshot, source.now()), replay_enabled
 
     errors = {422: {"model": Failure, "description": "参数错误"},
               500: {"model": Failure, "description": "服务异常"},
@@ -61,11 +63,11 @@ def create_app(feed: Feed | None = None) -> FastAPI:
     def state(request: Request) -> State:
         if request.query_params:
             raise ApiError(422, "INVALID_QUERY", "状态接口不接受查询参数")
-        view = load()
+        view, replay_enabled = load()
         window = view.history[-MAX_HISTORY:]
         return State(
             request_id=request.state.request_id, source=source.source, generation=view.generation,
-            server_now=view.now, current_issue=view.current,
+            server_now=view.now, current_issue=view.current, replay_enabled=replay_enabled,
             pending_issues=[d for d in view.history if d.result_state != "verified"],
             latest_draw=next((d for d in reversed(view.history) if d.result_state == "verified"), None),
             history_from=window[0].code if window else None,
@@ -80,19 +82,21 @@ def create_app(feed: Feed | None = None) -> FastAPI:
         if (len(request.query_params.multi_items()) != 3 or
                 request.query_params.get("generation") != str(generation)):
             raise ApiError(422, "INVALID_QUERY", "请仅提供一组起止期号和版本号")
-        view = load()
+        view, _ = load()
         return Draws(
             request_id=request.state.request_id, source=source.source, generation=view.generation,
             current_code=view.current.code if view.current else None,
             draws=view.select(start, to, generation),
         )
 
+    replay_errors = {**errors, 403: {"model": Failure, "description": "历史回放暂未开放"}, 404: {"model": Failure}}
+
     @api.get("/api/v1/replay/{target}/history", operation_id="getReplayHistory",
-             summary="读取回放目标之前最多 100 期历史", responses={**errors, 404: {"model": Failure}})
+             summary="读取回放目标之前最多 100 期历史", responses=replay_errors)
     def replay_history(request: Request, target: Code) -> ReplayHistory:
         if request.query_params:
             raise ApiError(422, "INVALID_QUERY", "回放历史不接受查询参数")
-        view = load()
+        view, _ = load(replay=True)
         label, rows = view.replay_history(target)
         return ReplayHistory(
             request_id=request.state.request_id, source=source.source, generation=view.generation,
@@ -101,11 +105,11 @@ def create_app(feed: Feed | None = None) -> FastAPI:
 
     @api.post("/api/v1/replay/{target}/reveal", operation_id="revealReplay",
               summary="揭晓同一版本的目标结果，附可连续回放的下一期标识",
-              responses={**errors, 404: {"model": Failure}, 409: {"model": Failure}})
+              responses={**replay_errors, 409: {"model": Failure}})
     def replay_reveal(request: Request, target: Code, generation: Revision) -> ReplayReveal:
         if request.query_params.multi_items() != [("generation", str(generation))]:
             raise ApiError(422, "INVALID_QUERY", "请仅提供回放历史的版本号")
-        view = load()
+        view, _ = load(replay=True)
         draw, next_target = view.reveal(target, generation)
         return ReplayReveal(
             request_id=request.state.request_id, source=source.source, generation=view.generation,

@@ -19,6 +19,12 @@ export class ReplayFailure extends Error {
   }
 }
 
+export class ReplayClosed extends ReplayFailure {
+  constructor() {
+    super('历史回放已关闭，请退出回放返回当期。')
+  }
+}
+
 function stale() {
   return new ReplayFailure('开奖数据已更新，请重新读取回放后再揭晓。', true)
 }
@@ -77,6 +83,7 @@ async function request<T>(code: string, signal: AbortSignal, generation: number 
     throw new ReplayFailure('无法连接回放服务，请检查网络后重试。')
   }
   signal.throwIfAborted()
+  if (response.status === 403) throw new ReplayClosed()
   if (response.status === 409) throw stale()
   if (response.status === 404) throw new ReplayFailure('该期暂不可回放，请选择已核实的历史期次。', reveal)
   if (!response.ok) throw new ReplayFailure('回放服务暂不可用，请稍后重试。')

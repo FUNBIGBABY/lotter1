@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
+  define: { 'import.meta.env.SHICAI_REPLAY': 'false' },
   build: mode === 'guest' ? {
     outDir: 'dist-guest',
     rollupOptions: { input: {

@@ -16,7 +16,7 @@ export type ReplayImageInput = {
 export function replayImage({ target, ticket, result, source }: ReplayImageInput) {
   const { code, date } = target
   if (typeof code !== 'string' || !/^\d+$/.test(code) || !validDate(date) ||
-    (source !== 'snapshot' && source !== 'sample')) throw new Error('回放期次无效，请重新读取。')
+    (source !== 'snapshot' && (import.meta.env.MODE === 'guest' || source !== 'sample'))) throw new Error('回放期次无效，请重新读取。')
   const trial = ticket && toTicket(ticket)
   if (ticket && !trial) throw new Error('回放试选号码无效，请重新选择。')
   if (result && (result.code !== code || result.date !== date ||
@@ -25,7 +25,7 @@ export function replayImage({ target, ticket, result, source }: ReplayImageInput
   if (!trial && !answer) throw new Error('请先试选完整一注或揭晓结果。')
   const hits = trial && result ? checkSheet({ code, picks: [trial] }, result)![0] : null
   const filename = '拾彩-历史回放-' + code + (answer ? '-已揭晓' : '-试选') +
-    (source === 'sample' ? '-演示' : '') + '.png'
+    (import.meta.env.MODE !== 'guest' && source === 'sample' ? '-演示' : '') + '.png'
   return { code, date, trial, answer, hits, source, filename }
 }
 
@@ -36,7 +36,7 @@ const numbers = ({ reds, blue }: Ticket) => '红球 ' + reds.map(digits).join(' 
 
 export function replayDescription(page: Page) {
   const parts = ['拾彩 · 历史回放', '双色球第 ' + page.code + ' 期', page.date]
-  if (page.source === 'sample') parts.push('演示数据')
+  if (import.meta.env.MODE !== 'guest' && page.source === 'sample') parts.push('演示数据')
   if (page.answer) parts.push('开奖号码 ' + numbers(page.answer))
   if (page.trial) parts.push('我的试选 ' + numbers(page.trial))
   if (page.hits) parts.push(score(page.hits))
@@ -79,7 +79,7 @@ export function renderReplay(page: Page) {
     text(ctx, '历史回放', 414, 82, 53, 700, '#ffffff', 'center')
     text(ctx, '第 ' + page.code + ' 期', 66, 177, 69, 700, '#34231c', 'left', 600)
     text(ctx, '开奖日期 ' + page.date, 70, 245, 32, 500, '#705244')
-    if (page.source === 'sample') {
+    if (import.meta.env.MODE !== 'guest' && page.source === 'sample') {
       rounded(ctx, 410, 218, 174, 52, 26, '#ffdebc')
       text(ctx, '演示数据', 497, 245, 30, 700, '#a73f1b', 'center')
     }

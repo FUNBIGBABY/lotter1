@@ -109,6 +109,7 @@ type ImageData = { blob: Blob; url: string; files: File[] | null }
 type PanelProps<T> = {
   page: T
   render: (page: T) => Promise<Blob>
+  recent?: Map<string, Blob>
   enlarged: boolean
   label: string
   alt: string
@@ -118,7 +119,7 @@ type PanelProps<T> = {
 }
 
 export function ImagePanel<T extends { filename: string }>({
-  page, render, enlarged, label, alt, guide, error, multiple,
+  page, render, enlarged, label, alt, guide, error, multiple, recent,
 }: PanelProps<T>) {
   const [image, setImage] = useState<ImageData | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -139,19 +140,25 @@ export function ImagePanel<T extends { filename: string }>({
     let url = ''
     async function generate() {
       try {
-        const blob = await render(page)
+        const cached = attempt === 0 ? recent?.get(page.filename) : undefined
+        const blob = cached ?? await render(page)
         if (!active) return
+        if (recent) {
+          recent.delete(page.filename)
+          recent.set(page.filename, blob)
+          if (recent.size > 2) recent.delete(recent.keys().next().value!)
+        }
         url = URL.createObjectURL(blob)
         setImage({ blob, url, files: shareable(blob, page.filename) })
       } catch {
         if (active) setFailed(true)
       }
     }
-    // Defer until mounted so a discarded preview never encodes an extra page.
-    const frame = requestAnimationFrame(generate)
+    // A download can delay the next frame. Skip discarded mounts without
+    // making a return to the previous page wait for another paint.
+    queueMicrotask(() => { if (active) void generate() })
     return () => {
       active = false
-      cancelAnimationFrame(frame)
       if (url) URL.revokeObjectURL(url)
     }
   }, [page, render, attempt])
@@ -270,6 +277,8 @@ export function SheetPreview({ sheet, back, backLabel = '返回号码单' }: {
   const [number, setNumber] = useState(1)
   const [enlarged, setEnlarged] = useState(false)
   const page = useMemo(() => exportPage(sheet, number), [sheet, number])
+  // Only compressed PNGs from this exact sheet, scoped to the open dialog.
+  const recent = useMemo(() => sheet.picks.length > pageSize ? new Map<string, Blob>() : undefined, [sheet])
   const zoomLabel = enlarged ? '适应宽度' : '放大图片'
   return <>
     <div className="export-controls">
@@ -286,7 +295,7 @@ export function SheetPreview({ sheet, back, backLabel = '返回号码单' }: {
         {enlarged ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
       </button>
     </div>
-    <ImagePanel key={number} page={page} render={renderSheet} enlarged={enlarged}
+    <ImagePanel key={number} page={page} render={renderSheet} enlarged={enlarged} recent={recent}
       label="号码单图片" alt={description(page)} guide="高清 PNG · 仅包含已确认的号码"
       error={renderError} multiple={page.pages > 1} />
     {page.pages > 1 && <AllPages sheet={sheet} page={page} />}

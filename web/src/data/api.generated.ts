@@ -146,7 +146,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR";
             /** Message */
             message: string;
             /** Retryable */
@@ -225,6 +225,8 @@ export interface components {
             latest_draw: components["schemas"]["Issue"] | null;
             /** Pending Issues */
             pending_issues: components["schemas"]["Issue"][];
+            /** Replay Enabled */
+            replay_enabled?: boolean;
             /**
              * Request Id
              * Format: uuid
@@ -348,6 +350,15 @@ export interface operations {
                     "application/json": components["schemas"]["ReplayHistory"];
                 };
             };
+            /** @description 历史回放暂未开放 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -406,6 +417,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReplayReveal"];
+                };
+            };
+            /** @description 历史回放暂未开放 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
                 };
             };
             /** @description Not Found */

@@ -9,11 +9,13 @@
     "api:check": "npm run api:types -- --check",
     "build": "npm run build:guest",
     "build:guest": "tsc --noEmit && vite build --mode guest && node scripts/guest-release.mjs check dist-guest",
+    "build:replay": "npm run build:guest && node scripts/build-replay.mjs && node scripts/guest-release.mjs check-replay dist-replay",
     "build:offline": "tsc --noEmit && vite build --mode offline && node scripts/standalone.mjs",
     "build:mobile": "npm run build:offline && node scripts/mobile-trial.mjs",
     "measure:mobile": "node scripts/measure-mobile.mjs",
     "test:mobile": "playwright test mobile.spec.ts --workers=1",
     "test:guest": "playwright test guest.spec.ts --workers=1",
+    "test:release": "npm run build:replay && node --test scripts/guest-release.test.mjs && playwright test guest.spec.ts replay-release.spec.ts --workers=1",
     "preview": "vite preview --mode guest --host 127.0.0.1 --port 5174 --strictPort",
     "test": "vitest run",
     "test:e2e": "playwright test"
