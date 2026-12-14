@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>拾彩 · 助手试用日报 · $day</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fbf5e9;color:#482d24;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:840px;margin:36px auto;padding:0 20px}
+header,.line,li{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}
+header,.line{justify-content:space-between}
+header b,strong{color:#ad4225}
+header b{font-size:21px;letter-spacing:2px}
+time,span,p,footer{color:#785f51}
+h1{font-size:clamp(25px,5vw,32px);margin:24px 0 0;letter-spacing:1px}
+h2{font-size:18px;margin:0}
+p{margin:5px 0 0}
+section{background:#fffdf8;border:1px solid #eadbca;border-radius:18px;padding:20px 24px;margin-top:16px}
+dl{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0 0}
+dt{color:#785f51;font-size:14px}
+dd{margin:0;font-size:clamp(19px,3vw,25px);font-weight:650;overflow-wrap:anywhere}
+.money dd{color:#a84223}
+i{display:inline-block;border-radius:50%;width:10px;height:10px;margin-right:6px}
+.track{height:12px;background:#ede7da;display:flex;border-radius:12px;overflow:hidden;margin:18px 0 0}
+.paid{background:#b84725}.held{background:#ecac3a}
+ul{padding:0;margin:10px 0 0}
+li{border-top:1px solid #eee3d6;padding:10px 0;list-style:none}
+li b{min-width:9em}li span{margin-left:auto}
+footer{margin:18px 4px;font-size:14px}
+@media(max-width:610px){
+ main{margin:18px auto;padding:0 14px}section{padding:16px}
+ dl{grid-template-columns:1fr 1fr}li span{width:100%;font-size:14px}li strong{margin-left:auto}
+}
+</style>
+</head>
+<body><main>
+<header><b>拾彩</b><time>$day · 北京时间</time></header>
+<div class="line"><h1>$audience · 助手试用日报</h1><strong>助手当前$switch</strong></div>
+<p>本机模拟，不涉及真实费用。每人每日 $daily_limit 次，单次预占 $reserve_units 个模拟单位。</p>
+<section>
+<div class="line"><h2>共享预算</h2><strong>占用 $percent · $availability</strong></div>
+<div class="track" aria-hidden="true"><div class="paid" style="width:$paid_width%"></div><div class="held" style="width:$held_width%"></div></div>
+<dl class="money">
+<div><dt><i class="paid"></i>已结算</dt><dd>$charged_units</dd></div>
+<div><dt><i class="held"></i>预占中</dt><dd>$held_units</dd></div>
+<div><dt>可用余额</dt><dd>$remaining_units</dd></div>
+<div><dt>当前日预算</dt><dd>$budget_units</dd></div>
+</dl>
+<p>账本成功 $delivered 笔，已知失败 $settled_failures 笔，处理中 $reserved 笔，待核实 $uncertain 笔。</p>
+</section>
+<section>
+<div class="line"><h2>建议请求</h2><span>当前进程</span></div>
+<dl>
+<div><dt>总请求</dt><dd>$attempts</dd></div>
+<div><dt>成功</dt><dd>$ok</dd></div>
+<div><dt>未成功</dt><dd>$errors</dd></div>
+<div><dt>平均耗时</dt><dd>$latency</dd></div>
+</dl>
+</section>
+<section><h2>未成功原因与处理建议</h2><ul>$rows</ul></section>
+<footer>请求按响应日汇总，含发送前被拒的请求，重启后重新统计。账本按预占日汇总，余额按当前配置计算。已知失败不扣个人次数，但已完成的无效回复仍有模拟成本。超时等结果未明的请求保留预占。</footer>
+</main></body>
+</html>

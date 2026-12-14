@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 from collections.abc import Callable
@@ -36,6 +37,8 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     @asynccontextmanager
     async def lifespan(_api: FastAPI):
         try:
+            if assistant is not None:
+                _api.state.assistant_loop = asyncio.get_running_loop()
             yield
         finally:
             if assistant is not None:
@@ -60,6 +63,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         add_sync_routes(api, auth, sheets)
 
     def problem(request: Request, exc: ApiError) -> JSONResponse:
+        request.state.report_reason = getattr(exc, "report_reason", None) or exc.problem.code
         body = Failure(request_id=request.state.request_id, error=exc.problem)
         return JSONResponse(body.model_dump(mode="json"), status_code=exc.status)
 
@@ -77,9 +81,13 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
                                              exc_info=auth is None and not suggestion)
             response = problem(request, ApiError(500, "INTERNAL_ERROR", "期次服务暂不可用", True))
         if suggestion:
+            elapsed = int((time.monotonic() - started) * 1000)
             logging.getLogger("app.assistant_http").info(
                 "request_id=%s status=%d elapsed_ms=%d", request.state.request_id,
-                response.status_code, int((time.monotonic() - started) * 1000))
+                response.status_code, elapsed)
+            if request.method == "POST" and request.url.path == metered_paths[1]:
+                api.state.assistant_report.record(response.status_code, elapsed,
+                                                  getattr(request.state, "report_reason", None))
         response.headers["X-Request-ID"] = str(request.state.request_id)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -112,7 +120,10 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     if assistant is not None:
         from .assistant_http import QUOTA_PATH, SUGGEST_PATH, AssistantService, add_assistant_routes
         from .assistant_quota import MemoryLedger, QuotaService
+        from .assistant_report import TrialReport
         service = AssistantService(assistant, load, source.source, quota or QuotaService(MemoryLedger()))
+        api.state.assistant_runtime = assistant
+        api.state.assistant_report = TrialReport(service.meter, assistant, conversations=conversations)
         if conversations:
             from .conversations import PREFIX, add_conversation_routes
             metered_paths = (PREFIX + "/quota", PREFIX + "/suggest")

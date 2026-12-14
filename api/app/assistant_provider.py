@@ -1,0 +1,101 @@
+"""Bounded JSON boundary for the loopback simulator. No external transport."""
+
+import json
+from dataclasses import dataclass
+from typing import Protocol
+
+from .assistant_models import MockAdapter, SuggestionContext
+from .assistant_runtime import Declined
+
+SCENARIOS = MockAdapter.scenarios
+DEFAULT_INPUT_BYTES = 1024
+DEFAULT_OUTPUT_TOKENS = 512
+MAX_REPLY_BYTES = 4096
+
+
+def validate_limits(max_input_bytes: int, max_output_tokens: int) -> None:
+    if type(max_input_bytes) is not int or not 1 <= max_input_bytes <= 4096:
+        raise ValueError("单次输入须限制在 1 至 4096 字节")
+    if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 2048:
+        raise ValueError("单次输出须限制在 1 至 2048 个 token")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProviderReply:
+    body: bytes
+    output_tokens: int
+
+
+class Transport(Protocol):
+    async def __call__(self, body: bytes, *, max_output_tokens: int) -> ProviderReply:
+        """Enforce the output cap during generation and bound reads to MAX_REPLY_BYTES."""
+        ...
+
+
+def _encode(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _request(context: SuggestionContext) -> bytes:
+    # Explicit allowlist even if the internal context gains more fields.
+    payload = {"action": context.action, "statistics": context.frequencies().model_dump()}
+    if context.action != "analyze":
+        payload.update(variant=context.variant, required_reds=context.required_reds,
+                       required_blue=context.required_blue, excluded_reds=context.excluded_reds,
+                       excluded_blues=context.excluded_blues)
+    return _encode(payload)
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("重复字段")
+    return result
+
+
+class ProviderAdapter:
+    def __init__(self, transport: Transport, *, max_input_bytes: int = DEFAULT_INPUT_BYTES,
+                 max_output_tokens: int = DEFAULT_OUTPUT_TOKENS):
+        validate_limits(max_input_bytes, max_output_tokens)
+        self._send = transport
+        self._input_limit = max_input_bytes
+        self._output_limit = max_output_tokens
+
+    async def generate(self, context: SuggestionContext) -> object:
+        body = _request(context)
+        if len(body) > self._input_limit:
+            raise Declined(report_reason="INPUT_LIMIT")
+        reply = await self._send(body, max_output_tokens=self._output_limit)
+        # A completed but invalid reply still incurs the fixture cost. Return
+        # invalid data for checked_candidate instead of reporting a refusal.
+        if (type(reply) is not ProviderReply or type(reply.output_tokens) is not int
+                or not 1 <= reply.output_tokens <= self._output_limit
+                or type(reply.body) is not bytes or len(reply.body) > MAX_REPLY_BYTES):
+            return None
+        try:
+            decoded = json.loads(reply.body.decode("utf-8"), object_pairs_hook=_unique_object)
+            return decoded if type(decoded) is dict else None
+        except (ValueError, RecursionError):
+            return None
+
+
+def local_adapter(scenario: str = "ok", *, max_input_bytes: int = DEFAULT_INPUT_BYTES,
+                  max_output_tokens: int = DEFAULT_OUTPUT_TOKENS) -> ProviderAdapter:
+    fixture = MockAdapter(scenario)
+
+    async def simulate(body: bytes, *, max_output_tokens: int) -> ProviderReply:
+        # Reconstruct the fixture input exclusively from the serialized request.
+        data = json.loads(body)
+        stats = data["statistics"]
+        context = SuggestionContext(
+            action=data["action"], variant=data.get("variant", 0),
+            required_reds=tuple(data.get("required_reds", ())), required_blue=data.get("required_blue"),
+            excluded_reds=tuple(data.get("excluded_reds", ())), excluded_blues=tuple(data.get("excluded_blues", ())),
+            sample_size=stats["sample_size"], red_counts=tuple(stats["red_counts"]),
+            blue_counts=tuple(stats["blue_counts"]),
+        )
+        # Offline convention only: one synthetic token per UTF-8 byte.
+        encoded = _encode(await fixture.generate(context))[:max_output_tokens]
+        return ProviderReply(body=encoded, output_tokens=len(encoded))
+
+    return ProviderAdapter(simulate, max_input_bytes=max_input_bytes, max_output_tokens=max_output_tokens)

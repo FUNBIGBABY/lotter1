@@ -21,9 +21,15 @@ class ModelAdapter(Protocol):
 class Declined(Exception):
     """Adapter confirms no billable work was accepted."""
 
+    def __init__(self, message: str = "", *, report_reason: str | None = None):
+        super().__init__(message)
+        self.report_reason = report_reason
+
 
 class Unbilled(ApiError):
     """The runtime can release the entire reservation on this failure."""
+
+    report_reason: str | None = None
 
 
 def _disabled() -> ApiError:
@@ -85,8 +91,12 @@ class AssistantRuntime:
     async def _invoke(self, context: SuggestionContext) -> object:
         try:
             return await self._adapter.generate(context)
-        except Declined:
+        except Declined as exc:
             error = Unbilled(503, "ASSISTANT_UNAVAILABLE", "AI 辅助暂时不可用，请稍后重试", True)
+            # Only these local categories can cross the exception boundary.
+            reason = exc.report_reason
+            if type(reason) is str and reason in ("PROVIDER_AUTH", "PROVIDER_BALANCE", "INPUT_LIMIT"):
+                error.report_reason = reason
         except TimeoutError:
             error = _timeout()
         except Exception:

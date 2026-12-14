@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from threading import Lock
 from typing import Protocol
 from uuid import UUID
@@ -36,6 +36,19 @@ class Usage:
     budget_available: bool
 
 
+@dataclass(frozen=True, slots=True)
+class DailyTotals:
+    """All retained receipts for one Beijing reservation day, across subjects."""
+
+    day: date
+    success: int
+    failed: int
+    reserved: int
+    uncertain: int
+    charged_units: int
+    held_units: int
+
+
 class Transaction(Protocol):
     def state(self, request_id: UUID) -> str | None: ...
     def usage(self) -> tuple[int, int, int]: ...
@@ -47,6 +60,7 @@ class Transaction(Protocol):
 
 class Ledger(Protocol):
     def transaction(self, subject: bytes, window: str) -> AbstractContextManager[Transaction]: ...
+    def totals(self, day: date) -> DailyTotals: ...
 
 
 @dataclass(slots=True)
@@ -121,6 +135,21 @@ class MemoryLedger:
         with self._lock:
             yield _MemoryTransaction(self._rows, subject, window)
 
+    def totals(self, day: date) -> DailyTotals:
+        window = day.isoformat()
+        counts = dict(success=0, failed=0, reserved=0, uncertain=0)
+        charged = held = 0
+        with self._lock:
+            for row in self._rows.values():
+                if row.window != window:
+                    continue
+                counts[row.state] += 1
+                if row.charged is None:
+                    held += row.reserved
+                else:
+                    charged += row.charged
+        return DailyTotals(day, charged_units=charged, held_units=held, **counts)
+
 
 DUPLICATES = {
     "reserved": ("REQUEST_PENDING", "这次请求仍在处理中，请刷新额度"),
@@ -144,6 +173,12 @@ class QuotaService:
         if instant.utcoffset() is None:
             raise ValueError("额度时钟缺少时区")
         return instant.astimezone(BEIJING)
+
+    def today(self) -> date:
+        try:
+            return self._now().date()
+        except Exception:
+            raise unavailable() from None
 
     @contextmanager
     def _transaction(self, subject: bytes) -> Iterator[tuple[Transaction, datetime]]:
@@ -175,6 +210,15 @@ class QuotaService:
     def usage(self, subject: bytes) -> Usage:
         with self._transaction(subject) as (tx, now):
             return self._usage(tx, now)
+
+    def totals(self, day: date | None = None) -> DailyTotals:
+        if day is not None and type(day) is not date:
+            raise ValueError("汇总须指定北京时间日期")
+        try:
+            return self.ledger.totals(day or self._now().date())
+        except Exception:
+            # An unmigrated or unavailable ledger cannot stand in for a zero-cost day.
+            raise unavailable() from None
 
     def reserve(self, subject: bytes, key: UUID) -> None:
         # No model call inside this scope. All processes consult the budget

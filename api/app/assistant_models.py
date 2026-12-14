@@ -79,12 +79,11 @@ class SuggestionResult(ResponseBase):
 class SuggestionContext:
     """Only the constraints and aggregate counts needed by the adapter.
 
-    No references to the editable draft, request, session, feed or database.
+    No message text or references to the draft, request, session, feed or database.
     The adapter receives its own copy of statistics for serialization.
     """
 
     action: Action
-    message: str
     variant: int
     required_reds: tuple[int, ...]
     required_blue: int | None
@@ -126,7 +125,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
     if draft:
         required = draft.pick if data.action == "complete" else draft.locked
     return SuggestionContext(
-        action=data.action, message=data.message, variant=data.variant,
+        action=data.action, variant=data.variant,
         required_reds=tuple(required.reds) if required else (),
         required_blue=required.blue if required else None,
         excluded_reds=tuple(draft.excluded.reds) if draft else (),
@@ -194,7 +193,7 @@ def _red_combination(pool: list[int], needed: int, rank: int) -> list[int]:
 class MockAdapter:
     """A deterministic fixture, never an external service or prediction."""
 
-    scenarios = ("ok", "invalid", "miscount", "unavailable", "timeout")
+    scenarios = ("ok", "invalid", "miscount", "unavailable", "timeout", "key-invalid", "balance-low")
 
     def __init__(self, scenario: str = "ok"):
         if scenario not in self.scenarios:
@@ -206,6 +205,10 @@ class MockAdapter:
             await asyncio.Event().wait()
         if self.scenario == "unavailable":
             raise Declined("Simulated provider failure")
+        if self.scenario == "key-invalid":
+            raise Declined(report_reason="PROVIDER_AUTH")
+        if self.scenario == "balance-low":
+            raise Declined(report_reason="PROVIDER_BALANCE")
 
         counts = context.frequencies().model_dump()
         candidate = None

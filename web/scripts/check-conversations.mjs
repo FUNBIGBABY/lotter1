@@ -1,5 +1,6 @@
-// I04, including A25. Two independent sessions use one disposable account.
+// A25 and A13. Two independent sessions use one disposable account.
 import { expect } from '@playwright/test'
+import { replay } from './check-boundaries.mjs'
 import { synced } from './check-sync.mjs'
 
 const button = (p, name) => p.getByRole('button', { name, exact: true })
@@ -200,6 +201,25 @@ export async function checkConversations({ device, login, logout, ready, fixture
   await expect(saved(phone).locator('.ball')).toHaveText(accepted)
   await endBeforeDelivery(phone)
   expect(requests[5]).toMatchObject({ mode: 'temporary', conversation_id: null, base_version: 0 })
+
+  // Publish 2026142 while the old conversation, AI pick and real draft still exist.
+  // Open that conversation on the same device immediately before entering replay.
+  await fixture('reveal')
+  await button(phone, '核实期次').click()
+  await expect(phone.locator('.draw-status')).not.toContainText('等待官方结果')
+  await ready(phone)
+  await open(phone)
+  await resume(phone, 3)
+  await expect(cards(phone).first().locator('.ball')).toHaveText(first)
+  await expect(cards(phone).last()).toContainText('原期记录，仅供查看')
+  await close(phone)
+  await replay(phone, shot)
+  await ready(phone)
+  await expect(main(phone)).toHaveAttribute('data-code', '2026143')
+  await expect(chosen(main(phone))).toHaveText(['02'])
+  await expect(saved(phone).locator('.ball')).toHaveText(accepted)
+  await expect(rows(phone)).toHaveCount(0)
+  expect(requests).toHaveLength(6)
   await open(phone)
   await resume(phone, 3)
   await expect(cards(phone).first().locator('.ball')).toHaveText(first)

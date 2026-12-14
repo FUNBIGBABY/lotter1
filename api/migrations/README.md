@@ -69,6 +69,14 @@ if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A8
 - `ai_budget_used` 仅返回指定窗口的总占用单位。预占和结果未明按预占上限保留，成功或失败按已知成本计入预算。个人次数只扣成功返回的请求，预占及结果未明暂时占位。需要核实时由可信服务调用 [QuotaService.finish](../app/assistant_quota.py) 处理，不能凭超时直接释放。
 - `cleanup_ai_requests` 按到期时间每次最多清理 32 条已结算记录，跳过锁定行。时间上限取传入时刻与数据库当前时刻中的较早者。试用按创建时间加 7 天设置到期时间，每次预占前顺带清理。没有新请求时可由可信服务调用 `QuotaService.cleanup()`，无常驻清理进程。未结算行即使过期也保留。
 
+<a id="reports"></a>
+
+### I07-A · 每日计次与成本汇总
+
+[0007_reports](versions/0007_reports.py) 新增 `shicai.ai_daily_totals(text)`，只允许所有者与 `shicai_app` 执行。函数固定查询路径，按预占窗口用一条查询统计成功、失败、处理中和待核实笔数，以及已结算与预占单位。涵盖该账本的全部主体，不返回明细。只有操作者主动请求[日报](../ASSISTANT.md#operations)时才汇总。查询复用现有连接池，不获取预算写锁，不增表或常驻服务。
+
+[隔离库演练](../tests/rehearse_assistant_reports.py)在 `api/` 下执行 `.venv/Scripts/python.exe -m tests.rehearse_assistant_reports --pg-bin $pgBin`。核实四个运行角色、重复升级、降级再升级、两连接池并发结算、跨日对账和 1 万条样本。降级到 `0006_quota` 仅移除汇总函数，保留计次能力与所有回执。此时报告提示账本不可核实，仍可查看进程统计。
+
 ### 角色与连接
 
 | 角色 | 允许的操作 | 已验证的限制 |
@@ -81,7 +89,7 @@ if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A8
 
 [连接池](../app/db_pool.py)按角色和进程分开。`account_transaction` 只接收后端已验证会话解析出的 UUID，在事务内设置 `shicai.user_id`。缺少身份时个人查询看不到记录，连接归还时身份随事务结束。这个设置由可信后端管理，不能允许客户端选择身份或执行任意 SQL。账号使用[行级安全策略](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)隔离。表所有者可访问所有行，因此不能把所有者连接交给请求处理程序。
 
-另建持久隔离库时，由管理员按 [roles.sql](roles.sql) 创建独立角色。脚本默认禁止登录且不会接管同名角色。按环境配置独立认证，创建专属数据库并指定 `shicai_owner` 为所有者，撤销 PUBLIC 在该库的默认权限，仅向四个运行时角色授予 CONNECT。控制公共模式的 CREATE 权限，禁止运行时角色继承其他业务或管理角色。用安全配置向迁移进程单独注入 `SHICAI_MIGRATION_DSN`。从 `api/` 运行第 3 批迁移时执行 `python -m alembic upgrade 0004_imports`，第 4 批计次试用执行 `python -m alembic upgrade 0006_quota`。生产使用前在拟部署的补丁版本与实际角色配置上复验。
+另建持久隔离库时，由管理员按 [roles.sql](roles.sql) 创建独立角色。脚本默认禁止登录且不会接管同名角色。按环境配置独立认证，创建专属数据库并指定 `shicai_owner` 为所有者，撤销 PUBLIC 在该库的默认权限，仅向四个运行时角色授予 CONNECT。控制公共模式的 CREATE 权限，禁止运行时角色继承其他业务或管理角色。用安全配置向迁移进程单独注入 `SHICAI_MIGRATION_DSN`。从 `api/` 运行第 3 批迁移时执行 `python -m alembic upgrade 0004_imports`，第 4 批计次和报告试用执行 `python -m alembic upgrade 0007_reports`。生产使用前在拟部署的补丁版本与实际角色配置上复验。
 
 ## 本机记录与停止条件
 

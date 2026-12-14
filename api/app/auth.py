@@ -220,6 +220,7 @@ class AlreadyLoggedIn(AuthError):
 
 def auth_failure(request: Request, exc: AuthError) -> JSONResponse:
     code = exc.code if exc.code in ERRORS else "AUTH_UNAVAILABLE"
+    request.state.report_reason = code
     status, message = ERRORS[code]
     if isinstance(exc, AlreadyLoggedIn):
         status = 409

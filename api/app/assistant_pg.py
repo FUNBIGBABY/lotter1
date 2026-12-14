@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from .assistant_quota import DailyTotals
 from .db_pool import make_pool
 
 if TYPE_CHECKING:
@@ -43,7 +44,7 @@ class PostgresLedger:
         self._pool = pool
 
     @contextmanager
-    def transaction(self, subject: bytes, window: str) -> Iterator[_Transaction]:
+    def _connection(self) -> Iterator[Connection]:
         with self._pool.connection() as conn, conn.transaction():
             # The first read after obtaining the lock must see all earlier
             # reservations, including those committed while we were waiting.
@@ -52,6 +53,17 @@ class PostgresLedger:
             conn.execute("SET LOCAL statement_timeout = '3s'")
             if conn.execute("SELECT session_user, current_user").fetchone() != ("shicai_app", "shicai_app"):
                 raise RuntimeError("计次数据库角色不符")
+            yield conn
+
+    def totals(self, day: date) -> DailyTotals:
+        # One statement sees a consistent snapshot without holding the admission lock.
+        with self._connection() as conn:
+            row = conn.execute("SELECT * FROM shicai.ai_daily_totals(%s)", (day.isoformat(),)).fetchone()
+        return DailyTotals(day, *map(int, row))
+
+    @contextmanager
+    def transaction(self, subject: bytes, window: str) -> Iterator[_Transaction]:
+        with self._connection() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(1936222563, 3)")
             conn.execute("SELECT set_config('shicai.subject_mac', %s, true)", (subject.hex(),))
             yield _Transaction(conn, subject, window)

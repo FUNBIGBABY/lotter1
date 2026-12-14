@@ -1,6 +1,6 @@
 # 拾彩本机模拟助手
 
-2026-12-14 · I01–I03 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-14 · I01–I03、I07-A · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
 用固定样本演练建议、号码约束、历史次数、试用额度和故障处理。默认停用，不接外部模型，不读取账号，不保存聊天，不产生真实费用。模拟器按固定顺序填球，不解析自然语言，也不预测开奖。只有本机助手试用版显示「模拟补齐」和「选号助手」，普通游客、回放及账号试用服务均未挂载助手接口。
 
@@ -32,7 +32,7 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 
 默认样本在第 2026142 期模拟截止前。样例保留红球 08、16，排除红球 03、13 和蓝球 08，返回六个红球 08、16、18、23、28、33 与蓝球 01。所选第 2026132 至 2026141 期有 10 期已核实开奖，红球总次数为 60，蓝球总次数为 10。候选只出现在响应中。
 
-按 Ctrl+C 停止。去掉 `--enable` 重启即可演练停用。端口可用 `--port` 调整，地址固定为 `127.0.0.1`。命令行不接受远程地址、模型供应商或外部链接。
+按 Ctrl+C 停止。去掉 `--enable` 重启即可演练停用。端口可用 `--port` 调整，地址固定为 `127.0.0.1`。命令行不接受远程地址、模型供应商或外部链接。 需要运行中停用和导出日报时加 `--console`，参见[本机试用控制](#operations)。
 
 | 启动参数 | 用途 |
 | --- | --- |
@@ -41,7 +41,10 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | `--phase published`、`--phase corrected` | 第 2026142 期已公布或已更正，对应版本 2、3，可选第 2026143 期 |
 | `--max-concurrency` | 每进程同时执行 1–4 次模拟调用，默认 1。占满直接返回繁忙，客户端不自动排队 |
 | `--timeout-seconds` | 每次模拟调用等待 0.05–10 秒，默认 3 秒。超时后取消，清理结束才释放占位 |
-| `--scenario` | 仅启动时指定，默认 `ok`。可选 `invalid`、`miscount`、`timeout`、`unavailable` |
+| `--scenario` | 仅启动时指定，默认 `ok`。可选 `invalid`、`miscount`、`timeout`、`unavailable`、`key-invalid`、`balance-low` |
+| `--max-input-bytes` | 结构化输入最多 1–4096 字节，默认 1024 |
+| `--max-output-tokens` | 单次输出限制 1–2048 个模拟 token，默认 512 |
+| `--console` | 接受本机终端的报告和停用命令，启动时是否启用助手仍由 `--enable` 控制 |
 | `--web` | 同源提供 `web/dist-assistant` 的试用页，默认只提供 API |
 | `--guest-limit` | 每个游客每日可成功请求的次数，默认 3，设为 0 可停发 |
 | `--budget-units` | 所有游客共享的每日模拟预算，默认 100 单位，设为 0 即关闭新请求 |
@@ -69,7 +72,7 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 
 试用规则按 Q01 暂定，使用北京时间自然日。额度使用服务器实时时钟，独立于样本开奖时钟。个人次数和预算均按预占时的日期记账，次日零点自动沿用新窗口，旧请求的结算只影响旧窗口。
 
-1. 发送前先读取 `GET /api/v1/assistant/quota`。首次读取会设置签名随机 Cookie，仅限 `/api/v1/assistant` 路径，`HttpOnly`、`SameSite=Strict`，浏览器保存 7 天。服务端按独立用途的 HMAC-SHA256 摘要区分游客。换浏览器或清除 Cookie 可能得到新身份，不能按自然人数限次。未开放登录后的额度规则。
+1. 发送前先读取 `GET /api/v1/assistant/quota`。首次读取会设置签名随机 Cookie，仅限 `/api/v1/assistant` 路径，`HttpOnly`、`SameSite=Strict`，浏览器保存 7 天。服务端按独立用途的 HMAC-SHA256 摘要区分游客。换浏览器或清除 Cookie 可能得到新身份，不能按自然人数限次。账号会话在另一套试用服务内单独计次。
 2. 响应中的 `limit` 是每日上限，`remaining` 已扣除成功与待核实请求，`pending` 包括预占和结果未明。另返回下次重置时刻 `resets_at`、能否预占一整次预算 `budget_available`、开关 `enabled` 和追踪编号 `request_id`。只查询不会预占。多页显示可能有短暂差异，以发送时的服务端校验为准。
 3. 发送建议时带上同一 Cookie 和一个小写 UUIDv4 请求头 `Idempotency-Key`。同一操作重发沿用原编号，即便正文变化、窗口已变或已完成，只要回执仍在，就不会重复调用或重建旧回答。响应中的追踪编号由服务器每次单独生成。参数、期次校验未通过或预占被拒绝时不会占用编号。已明确失败后，用户可主动重新发起新请求。
 4. 核实额度后同时预占个人 1 次和共享预算上限。成功按请求计 1 次，返回多注也只计 1 次。繁忙或明确未受理时两者都释放。已收到模型结果但号码错误、跨期或无法交付时恢复个人次数，预算仍计入已知费用。若服务端已成功返回而页面稍后改稿、关闭或断网，成功记录仍保留。
@@ -77,9 +80,55 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 
 ### 存储与重启
 
-默认单进程内存演示，最多保留 10,000 条回执。进程退出清空额度、预算和去重记录。建议用[临时 PostgreSQL 演练](./migrations/README.md#quota)验证持久化及多实例并发。另有独立本机试用库时，先按迁移说明升级到 `0006_quota`，通过进程环境提供 `SHICAI_ASSISTANT_DSN` 和 `SHICAI_ASSISTANT_SECRET`，启动命令加 `--postgres`。连接须指定 `host=127.0.0.1`、数据库名和 `user=shicai_app`。密钥使用随机 32 字节的十六进制字符串，勿提交或放入网页。重启及各实例须保持同库、同密钥、同策略。数据库异常时停止新调用，不自动切回内存。默认最多 2 个连接，等待模型时不持有数据库连接。
+默认单进程内存演示，最多保留 10,000 条回执。进程退出清空额度、预算和去重记录。建议用[临时 PostgreSQL 演练](./migrations/README.md#quota)验证持久化及多实例并发。另有独立本机试用库时，先按迁移说明升级到 `0007_reports`，通过进程环境提供 `SHICAI_ASSISTANT_DSN` 和 `SHICAI_ASSISTANT_SECRET`，启动命令加 `--postgres`。连接须指定 `host=127.0.0.1`、数据库名和 `user=shicai_app`。密钥使用随机 32 字节的十六进制字符串，勿提交或放入网页。重启及各实例须保持同库、同密钥、同策略。数据库异常时停止新调用，不自动切回内存。默认最多 2 个连接，等待模型时不持有数据库连接。
 
 只保留计次元数据。创建满 7 天后，已结算回执在新请求预占时分批清理，每次最多 32 条。未结算及未明记录保留待核实。试用中的保留期与成本单位不代表正式服务规则。
+
+<a id="operations"></a>
+
+## I07-A 本机试用控制与成本日报
+
+仅使用本机模拟器。无需提供模型密钥，不请求 DeepSeek，不产生真实费用。默认服务不挂载助手。游客与账号试用分别运行，各自的额度、预算和开关独立。若多个进程共用计次库，共享预算覆盖该库中所有主体，各进程需使用相同的预算参数。
+
+### 试用与停用
+
+在 `api/` 下执行。试用网页需事先按上文构建，只做故障演练可直接运行第一条命令。
+
+```powershell
+.venv/Scripts/python.exe -m tests.rehearse_assistant_faults --html
+.venv/Scripts/python.exe -m app.assistant_trial --enable --web --console
+```
+
+第一条命令只用进程内 HTTP 和独立内存账本，模拟每日 4 次、预算 6 单位。共发送 10 个请求，成功 2 次，8 种未成功原因各 1 次。实际进入适配器 7 次，2 个成功回复和 1 个无效回复合计结算 3 单位，超时保留 2 单位，剩余 1 单位不足下次预占。终端打印本机 HTML 路径。
+
+第二条命令按默认额度启动游客助手。也可启动[账号会话试用版](./ACCOUNT.md#conversations)，在其终端直接输入同一组命令。
+
+| 终端命令 | 作用 |
+| --- | --- |
+| `ai-off` | 立即停用本进程的生成服务，拒绝新请求，取消在途调用。已发出但费用未明的保留预占。手选、标记、随机补齐、加入号码单和存图不依赖模型 |
+| `ai-on` | 显式恢复模拟助手，沿用原额度和预算。不会重发请求或恢复已取消的回答。网页按需刷新余量 |
+| `report` | 查看当日请求、平均耗时、故障分布与预算 |
+| `report-json` | 输出同一时点的结构化汇总，`simulated` 固定为 `true` |
+| `report-html` | 每次在 `api/var/reports/` 新建独立暖色日报，浏览器离线打开，适配桌面和窄屏。导出后文件保留，由操作者按需清理 |
+
+报告命令均可附加日期，如 `report 2026-12-14`，只支持北京时间今天及前 6 天。游客控制台输入 `exit` 或按 Ctrl+C 退出。账号试用按 Ctrl+C 退出并清除临时库。管理操作仅走本机启动终端，网站无开关、导出或报告读取接口。账号服务的 `off` 会暂停整套账号功能，单独停助手使用 `ai-off`。
+
+### 怎样核对日报
+
+- **当前进程**只统计建议接口的 POST，按响应时的北京时间归日，包含校验失败、重复请求、额度不足及停用拒绝。查询额度、打开聊天、普通业务和浏览器本地拦截不计入。平均耗时为全部已响应请求的服务端耗时，无请求时显示暂无。统计只保留固定分类和计数，重启后清空。
+- **共享账本**按预占日跨主体汇总。已结算包含成功及确有模拟成本的失败，预占包含处理中与待核实。预算占用率为两者合计除以当前配置的每日预算。零预算时停发。剩余金额还须足够覆盖一次完整预占。未到预占步骤的请求不进账本，跨日、跨进程、重启或在途结算时，两组计数可能不同。
+- **账本不可用**时仍显示当前进程的故障统计，JSON 中 `ledger` 为 `null`，不会把未知费用报成零。先核实计次库与 [0007_reports](./migrations/README.md#reports)。旧版 `0006_quota` 仍能计次。内存账本或临时数据库清除后不能还原成本。
+- 故障只记固定类别。报告不包含用户标识、原始输入、球号、邮箱、凭据、追踪编号、幂等键或上游异常正文。旧报告是导出时的快照，晚到结算后可重新生成。不要把报告目录挂到静态网站。
+
+### 接入前的本机检查
+
+[离线适配器](./app/assistant_provider.py)把请求编码为紧凑 UTF-8 JSON。走势分析只有动作和服务端核实的汇总统计。选号额外允许组合序号、必须保留和排除的号码，可能包括用户授权后合并的偏好约束。不传原始聊天、偏好表、身份、会话历史、整份草稿、号码单和回放信息。模拟器只从编码后的数据还原所需输入。
+
+游客和账号会话试用均可调整并发、超时、预占、模拟费用、输入和输出上限。默认并发 1，不排队，无额外常驻服务。输入超限在传输前拒绝。离线模拟按每个 UTF-8 字节 1 个模拟 token 截断输出，返回体另限 4096 字节，拒绝重复字段和不完整回复，再校验号码与统计。模拟 token 不用于推算真实价格。
+
+`--scenario key-invalid`、`balance-low`、`unavailable` 均模拟明确未受理，释放个人次数和预占。页面统一显示服务不可用，日报区分模型凭据、服务余额和一般不可用。可用 `--max-input-bytes 1` 验证输入拦截，用 `--max-output-tokens 1` 验证无效回复有模拟成本但不扣个人次数。超时、繁忙及停用见下方故障表。
+
+**I07-B 尚未开始**。真实试用前须单独确认调用授权、模型和计费规则、总额及单次硬上限、个人额度与登录前后计次、发送字段、公示和数据保留。再实现真实传输、服务端密钥管理、用量对账与停用演练，验证真实候选和会话。未获授权时保持离线。
 
 ## 建议契约
 
@@ -93,9 +142,9 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | `action` | `complete` 保留全部已选并补齐。`suggest` 可更换未锁定号码。两种动作均遵守排除条件。`analyze` 只返回统计摘要 |
 | `draft` | 无草稿传 `null`。有草稿仅传 `pick`、`locked`、`excluded`，锁定球必须已选，同色已选球不能排除。所有数组严格升序且无重复 |
 | `variant` | 模拟序号，整数 0–99，默认 0。用于在约束内轮换组合，只有一种可行组合时可能重复 |
-| `message` | 可省略，最多 256 个字符。仅在本次模拟调用中传递，建议使用虚构内容。模拟器以结构化动作及号码规则为准 |
+| `message` | 游客接口兼容可选输入，最多 256 个字符，不传给适配器，不进入报告或账本。账号会话拒绝非空原文 |
 
-[适配器](./app/assistant_runtime.py)只接收本次指令、必要约束和聚合统计。分析动作不向适配器传递草稿号码。输入不接受客户端统计、额外身份、偏好授权、回放标识或写入动作。读取快照后释放连接，再等待模型。返回前复核当前期和发布版本，跨截止时即使版本未变也会丢弃旧结果。
+[适配器](./app/assistant_provider.py)只接收结构化动作、必要约束和聚合统计。分析动作不向适配器传递草稿号码。输入不接受客户端统计、额外身份、偏好授权、回放标识或写入动作。读取快照后释放连接，再等待模型。返回前复核当前期和发布版本，跨截止时即使版本未变也会丢弃旧结果。
 
 [校验层](./app/assistant_models.py)拒绝多余字段、自由文本和非法组合。所有历史次数逐个与服务端计算值核对。仅使用服务端生成的说明。响应带 `simulated: true`、来源、原期号、版本、动作、范围、草稿版本和请求标识。`statistics.sample_size` 为实际样本数，`red_counts` 和 `blue_counts` 按号码从 01 开始排列。`candidate` 仅包含严格升序的六个红球和一个蓝球，分析时为 `null`。前端展示前再次核对上下文与各球次数，并由用户确认后再写入正式区。
 
@@ -114,7 +163,7 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | 已截止、无当期或发布版本过期 | 409 `STALE_ISSUE` 或 `STALE_GENERATION`，重新读取当期 |
 | 分析范围中没有核实结果 | 409 `NO_VERIFIED_DRAWS`，仍可按约束补齐当前期 |
 | `--scenario invalid` 或 `--scenario miscount` | 502 `INVALID_SUGGESTION`，不返回部分号码或错误统计 |
-| `--scenario unavailable` | 503 `ASSISTANT_UNAVAILABLE`，不回显异常原文 |
+| `--scenario unavailable`、`key-invalid` 或 `balance-low` | 503 `ASSISTANT_UNAVAILABLE`，不回显异常原文 |
 | `--scenario timeout`，并发上限为 1 | 首次调用超时返回 504 `ASSISTANT_TIMEOUT`，占用期间第二次请求返回 503 `ASSISTANT_BUSY` |
 
 运行时可在应用事件循环调用 `set_enabled(False)`。新请求立即被拒绝，旧请求被取消，重新启用后也不交付旧响应。没有网页管理入口。并发控制与停用开关按进程生效，后续外部适配器需要支持异步取消和自身网络超时，不能在事件循环中进行阻塞调用。
@@ -126,19 +175,25 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 在 `api/` 执行以下命令。数据库演练使用独立临时实例，准备方式见[迁移文档](./migrations/README.md)。
 
 ```powershell
-.venv/Scripts/python.exe -m pytest -q tests/test_assistant_models.py tests/test_assistant_runtime.py tests/test_assistant_http.py tests/test_assistant_quota.py tests/test_assistant_metering.py
+.venv/Scripts/python.exe -m pytest -q tests/test_assistant_models.py tests/test_assistant_runtime.py tests/test_assistant_http.py tests/test_assistant_quota.py tests/test_assistant_metering.py tests/test_assistant_provider.py tests/test_assistant_report.py
 $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.rehearse_batch4 --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.rehearse_assistant_quota --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_assistant_reports --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_assistant_operations --pg-bin $pgBin
 # 先构建助手试用版，并按本机 Playwright 安装位置设置浏览器路径
 .venv/Scripts/python.exe -m tests.check_assistant --pg-bin $pgBin --browser chrome
 .venv/Scripts/python.exe -m tests.check_assistant --pg-bin $pgBin --browser webkit
 .venv/Scripts/python.exe -m tests.check_assistant --chat --pg-bin $pgBin --browser chrome
 .venv/Scripts/python.exe -m tests.check_assistant --chat --pg-bin $pgBin --browser webkit
+.venv/Scripts/python.exe -m tests.check_assistant --operations --pg-bin $pgBin --browser chrome
+.venv/Scripts/python.exe -m tests.check_assistant --operations --pg-bin $pgBin --browser webkit
 ```
 
 [A15 浏览器联调](../web/scripts/check-assistant.mjs)使用独立的临时数据库和回环端口。每款浏览器分别验证桌面与触控视口各用完 1 次，重复请求被拒绝、上次结果与手选草稿互相独立、仍可保存 1080 像素宽 PNG。第三位游客有个人次数，但共享预算不足以预占。核对仅 2 次成功、模拟成本 2 单位、无聊天入库。
 
 [A08、A11 和 A17 游客联调](../web/scripts/check-chat.mjs)加 `--chat`，验证两种视口下的范围分析、生日确认、主行与多条候选、虚线对齐、重复号码、迟到回复和跨期核对。检查浏览器只向本机请求，数据库没有新增聊天消息。 游客说「以后都带上 08」只用于本次选号，会提示登录并开启记忆。浏览器不请求账号偏好接口。
 
-[I04 账号会话试用版](./ACCOUNT.md#conversations)复用模拟器、计次和候选校验，使用单独的账号接口。[I05 长期记忆](./ACCOUNT.md#preferences)由用户在普通对话主动开启和管理。[I06 临时对话](./ACCOUNT.md#temporary-memory)需单独授权本次只读。未授权时不读取偏好表，始终禁止修改。I07 再按授权、预算与数据边界决定真实调用范围。
+[I04 账号会话试用版](./ACCOUNT.md#conversations)复用模拟器、计次和候选校验，使用单独的账号接口。[I05 长期记忆](./ACCOUNT.md#preferences)由用户在普通对话主动开启和管理。[I06 临时对话](./ACCOUNT.md#temporary-memory)需单独授权本次只读。未授权时不读取偏好表，始终禁止修改。
+
+[I07-A 操作回归](../web/scripts/check-assistant-operations.mjs)同时保留五注、半注草稿与独立候选，停用后核实 A07 图片只有五注，取消分享后可继续下载。恢复后沿用原额度。账号会话的 A13 回放和 A29 历史删除复验见[账号试用说明](./ACCOUNT.md#conversations)。

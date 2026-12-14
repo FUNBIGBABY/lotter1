@@ -55,7 +55,7 @@ async function staleWrites(p, sheet) {
 }
 
 // Check the labels painted into the PNG as well as the downloaded file and its dimensions.
-async function image(p, trigger, filename, height) {
+export async function image(p, trigger, filename, height, afterPreview) {
   const painted = await p.evaluateHandle(() => {
     const labels = []
     const draw = CanvasRenderingContext2D.prototype.fillText
@@ -69,6 +69,7 @@ async function image(p, trigger, filename, height) {
   await expect(p.getByTestId('export-preview')).toHaveJSProperty('naturalWidth', 1080)
   const labels = await painted.evaluate(restore => restore())
   await painted.dispose()
+  if (afterPreview) await afterPreview()
   const [file] = await Promise.all([p.waitForEvent('download'), button(p, '下载图片').click()])
   expect(file.suggestedFilename()).toBe(filename)
   const bytes = await readFile(await file.path())
@@ -100,7 +101,7 @@ async function archive(p, sheet, shot) {
   await button(p, '关闭').click()
 }
 
-async function replay(p, shot) {
+export async function replay(p, shot) {
   await button(p, '历史回放').click()
   await p.getByLabel('目标期').selectOption('2026142')
   const calls = []
@@ -120,7 +121,9 @@ async function replay(p, shot) {
   await expect(draft(p)).toHaveCount(0)
   await expect(marks(p)).toHaveCount(0)
   await expect(p.locator('body')).not.toContainText(/2026143|@|alice/)
-  await expect(p.getByRole('button', { name: /开奖历史|账号|登录|号码单|常用号码|分析记录/ })).toHaveCount(0)
+  await expect(p.getByRole('button', { name: /开奖历史|账号|登录|号码单|常用号码|分析记录|助手|会话|偏好/ })).toHaveCount(0)
+  await expect(p.locator('.assistant-trial, .chat-reply')).toHaveCount(0)
+  await expect(p.getByTestId('candidate-row')).toHaveCount(0)
   await p.evaluate(() => window.dispatchEvent(new Event('online')))
   await button(p, '号码分布').click()
   await p.locator('.range-button').click()
@@ -140,7 +143,7 @@ async function replay(p, shot) {
   const before = await image(p, save, '拾彩-历史回放-2026142-试选-演示.png', 641)
   expect(before).toEqual(expect.arrayContaining(['历史回放', '我的试选']))
   expect(before.filter(label => /^\d\d$/.test(label))).toEqual(balls(8))
-  expect(before.join(' ')).not.toMatch(/开奖号码|命中/)
+  expect(before.join(' ')).not.toMatch(/开奖号码|命中|助手|会话|偏好|AI/)
   await button(p, '关闭').click()
   const result = p.getByTestId('replay-result')
   await expect(result).toHaveCount(0)
@@ -156,6 +159,7 @@ async function replay(p, shot) {
   await button(p, '关闭').click()
   await p.reload()
   await expect(p.getByText('上次已揭晓')).toBeVisible()
+  await expect(p.locator('.assistant-trial, .chat-reply')).toHaveCount(0)
   await expect(result).toHaveCount(0)
   await expect(draft(p)).toHaveText(balls(8))
   await expect(marks(p)).toHaveCount(0)

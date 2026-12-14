@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app.assistant_http import Guests
-from app.assistant_quota import MemoryLedger, Policy, QuotaService
+from app.assistant_quota import DailyTotals, MemoryLedger, Policy, QuotaService
 from app.assistant_trial import options, trial_app
 from app.models import BEIJING
 from app.service import ApiError
@@ -93,6 +93,53 @@ def test_uncertain_cost_stays_in_original_window_even_after_midnight_or_policy_c
     assert new.usage(A).remaining == 0 and not new.usage(B).budget_available
 
 
+def test_daily_totals_count_all_subjects_and_follow_receipts_across_beijing_midnight():
+    now = (MIDNIGHT - timedelta(seconds=1)).astimezone(timezone.utc)
+    day = now.date()
+    ledger = MemoryLedger()
+    service = QuotaService(ledger, clock=lambda: now)
+    assert service.totals() == DailyTotals(day, 0, 0, 0, 0, 0, 0)
+    success, withheld, free, uncertain = (uuid4() for _ in range(4))
+    for key in (success, withheld, free):
+        service.reserve(A, key)
+    assert service.finish(A, success, "success", 1)
+    assert service.finish(A, withheld, "success", 2)
+    service.withhold(A, withheld)
+    assert service.finish(A, free, "failed", 0)
+    service.reserve(B, uncertain)
+    assert service.finish(B, uncertain, "uncertain", None)
+    changed = QuotaService(ledger, Policy(reserve_units=5), clock=lambda: now)
+    changed.reserve(B, uuid4())
+    expected = DailyTotals(day, 1, 2, 1, 1, 3, 7)
+    assert changed.totals() == service.totals() == expected
+    now += timedelta(seconds=1)
+    assert changed.totals() == DailyTotals(MIDNIGHT.date(), 0, 0, 0, 0, 0, 0)
+    changed.reserve(A, uuid4())
+    assert changed.totals(day) == expected
+    assert not changed.finish(B, uncertain, "failed", 5)
+    assert changed.finish(B, uncertain, "failed", 1)
+    assert changed.totals(day) == DailyTotals(day, 1, 3, 1, 0, 4, 5)
+    assert changed.totals() == DailyTotals(MIDNIGHT.date(), 0, 0, 1, 0, 0, 5)
+
+
+def test_daily_totals_require_a_date_and_never_substitute_zero_for_an_unavailable_ledger(monkeypatch):
+    ledger = MemoryLedger()
+    service = QuotaService(ledger)
+    with pytest.raises(ValueError):
+        service.totals(MIDNIGHT)
+    with pytest.raises(ValueError):
+        service.totals("2026-12-14")
+
+    def offline(day):
+        raise RuntimeError("private diagnostic")
+
+    monkeypatch.setattr(ledger, "totals", offline)
+    with pytest.raises(ApiError) as exc:
+        service.totals()
+    assert exc.value.problem.code == "QUOTA_UNAVAILABLE"
+    assert "private diagnostic" not in str(exc.value)
+
+
 @pytest.mark.parametrize("state, cost", [
     ("uncertain", 0), ("reserved", None), ("failed", None), ("success", -1), ("success", True),
 ])
@@ -120,6 +167,7 @@ def test_cleanup_retains_unresolved_requests_and_removes_final_states_in_small_b
     assert service.cleanup() == 0
     now += timedelta(seconds=1)
     assert [service.cleanup() for _ in range(3)] == [32, 3, 0]
+    assert service.totals(MIDNIGHT.date()) == DailyTotals(MIDNIGHT.date(), 0, 0, 1, 1, 0, 4)
     refused(service, A, one, "REQUEST_PENDING")
     refused(service, B, two, "REQUEST_UNCERTAIN")
 
@@ -133,7 +181,7 @@ def test_parallel_admission_never_exceeds_a_single_slot(contention, expected):
     shared = uuid4()
 
     def submit(index):
-        service = QuotaService(ledger, Policy(guest_limit=1, budget_units=2))
+        service = QuotaService(ledger, Policy(guest_limit=1, budget_units=2), clock=lambda: MIDNIGHT)
         subject = bytes([index]) * 32 if contention == "budget" else A
         gate.wait()
         try:
@@ -145,3 +193,5 @@ def test_parallel_admission_never_exceeds_a_single_slot(contention, expected):
     with ThreadPoolExecutor(max_workers=8) as pool:
         outcomes = list(pool.map(submit, range(8)))
     assert outcomes.count("ok") == 1 and outcomes.count(expected) == 7
+    totals = QuotaService(ledger).totals(MIDNIGHT.date())
+    assert (totals.reserved, totals.held_units, totals.charged_units) == (1, 2, 0)

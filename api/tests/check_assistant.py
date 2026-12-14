@@ -1,4 +1,4 @@
-"""A08, A11 and A15 in real browsers on disposable loopback PostgreSQL."""
+"""A07, A08, A11 and A15 in real browsers on disposable loopback PostgreSQL."""
 
 import argparse
 import os
@@ -15,19 +15,19 @@ from alembic import command
 from alembic.config import Config
 
 from app.assistant_pg import PostgresLedger, local_pool
-from app.assistant_trial import options, trial_app
+from app.assistant_trial import options, switch_assistant, trial_app
 from app.source import Feed, sample_feed
 from tests.native_postgres import API, temporary_postgres
 
 
-def run(pg_bin: Path, browser: str, chat: bool = False):
+def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False):
     with temporary_postgres(pg_bin) as cluster, socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
         with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
-            command.upgrade(Config(str(API / "alembic.ini")), "0006_quota")
-        args = options(["--enable", "--web", "--postgres", "--guest-limit", "20" if chat else "1",
-                        "--budget-units", "100" if chat else "3"])
+            command.upgrade(Config(str(API / "alembic.ini")), "0007_reports")
+        args = options(["--enable", "--web", "--postgres", "--guest-limit", "20" if chat or operations else "1",
+                        "--budget-units", "100" if chat or operations else "3"])
         active = sample_feed("before")
         feed = Feed("sample", lambda: active.read(), lambda: active.now())
         with local_pool(cluster.dsn("shicai_app")) as pool:
@@ -42,20 +42,25 @@ def run(pg_bin: Path, browser: str, chat: bool = False):
                     if not worker.is_alive() or time.monotonic() > end:
                         raise RuntimeError("Preview did not start")
                     time.sleep(0.05)
-                if chat:
-                    # Only the test driver can move the fixture clock. No test
-                    # route or fixture switch is exposed to the web page.
-                    with subprocess.Popen(["node", "scripts/check-chat.mjs", browser, origin],
+                if chat or operations:
+                    # Only the test driver can move the fixture clock or switch
+                    # the assistant. No control route is exposed to the page.
+                    script = "check-chat.mjs" if chat else "check-assistant-operations.mjs"
+                    phases = ("waiting", "published") if chat else ("pause", "resume") * 2
+                    with subprocess.Popen(["node", "scripts/" + script, browser, origin],
                                           cwd=API.parent / "web", text=True,
                                           stdout=subprocess.PIPE, stdin=subprocess.PIPE) as proc:
                         try:
-                            for phase in ("waiting", "published"):
+                            for phase in phases:
                                 if proc.stdout.readline().strip() != phase:
                                     raise RuntimeError(f"Expected browser signal: {phase}")
-                                active = sample_feed(phase)
+                                if chat:
+                                    active = sample_feed(phase)
+                                else:
+                                    switch_assistant(app, phase == "resume")
                                 print("ok", file=proc.stdin, flush=True)
                             if proc.wait(timeout=90):
-                                raise RuntimeError("Chat checks failed")
+                                raise RuntimeError(f"{script} failed")
                         finally:
                             if proc.poll() is None:
                                 proc.terminate()
@@ -72,6 +77,11 @@ def run(pg_bin: Path, browser: str, chat: bool = False):
                        sum(reserved_units), sum(charged_units), (SELECT count(*) FROM shicai.message)
                 FROM shicai.ai_request
             """).fetchone()
+            if operations:
+                if totals != (4, 2, 4, 8, 4, 0):
+                    raise RuntimeError(f"Unexpected pause/resume accounting totals: {totals}")
+                print(f"{browser} OK: A07, 2 guests, 2 five-ticket PNGs, 4 completed, 2 disabled, 0 messages")
+                return
             if chat:
                 n = totals[0]
                 if n != 15 or totals != (n, 2, n, 2 * n, n, 0):
@@ -87,5 +97,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
     parser.add_argument("--browser", required=True, choices=("chrome", "webkit"))
-    parser.add_argument("--chat", action="store_true", help="Exercise placements and the delayed draw instead of A15")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--chat", action="store_true", help="Exercise placements and the delayed draw instead of A15")
+    checks.add_argument("--operations", action="store_true", help="Exercise A07 and assistant pause/resume")
     run(**vars(parser.parse_args()))
