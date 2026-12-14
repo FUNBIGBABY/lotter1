@@ -166,7 +166,9 @@ async def test_documented_sample_is_explicitly_enabled_only_and_never_uses_accou
         async with app.router.lifespan_context(app), httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8011/api/v1/"
         ) as http:
-            response = await http.post("assistant/suggest", json=data.model_dump())
+            assert (await http.get("assistant/quota")).status_code == 200
+            response = await http.post("assistant/suggest", json=data.model_dump(),
+                                       headers={"Idempotency-Key": "0e69bc92-bc66-4c81-8d65-f3abe0132157"})
             assert response.status_code == status
             assert (await http.get("session")).status_code == 404
             if status == 200:

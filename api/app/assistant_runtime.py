@@ -18,6 +18,14 @@ class ModelAdapter(Protocol):
         ...
 
 
+class Declined(Exception):
+    """Adapter confirms no billable work was accepted."""
+
+
+class Unbilled(ApiError):
+    """The runtime can release the entire reservation on this failure."""
+
+
 def _disabled() -> ApiError:
     return ApiError(503, "ASSISTANT_DISABLED", "AI 辅助暂未开放，仍可手选号码")
 
@@ -77,6 +85,8 @@ class AssistantRuntime:
     async def _invoke(self, context: SuggestionContext) -> object:
         try:
             return await self._adapter.generate(context)
+        except Declined:
+            error = Unbilled(503, "ASSISTANT_UNAVAILABLE", "AI 辅助暂时不可用，请稍后重试", True)
         except TimeoutError:
             error = _timeout()
         except Exception:
@@ -95,7 +105,7 @@ class AssistantRuntime:
             raise _disabled()
         # A completed task can still be waiting for its done callback.
         if sum(not task.done() for task in self._active) >= self._limit:
-            raise ApiError(503, "ASSISTANT_BUSY", "AI 辅助正在忙，请稍后重试", True)
+            raise Unbilled(503, "ASSISTANT_BUSY", "AI 辅助正在忙，请稍后重试", True)
 
         loop = asyncio.get_running_loop()
         epoch = self._epoch

@@ -1,0 +1,60 @@
+.assistant-trial.surface {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 12px;
+  padding: 11px 24px;
+  background: #fffaf4;
+  border-color: #eedfce;
+  color: #665448;
+  font-size: 13px;
+}
+.assistant-summary, .assistant-summary h2, .assistant-result, .assistant-result > span {
+  display: flex;
+  align-items: center;
+}
+.assistant-summary { white-space: nowrap; }
+.assistant-summary h2 { gap: 6px; margin-right: 16px; font-size: 15px; font-weight: 650; color: #493123; }
+.assistant-summary h2 svg { color: #da6128; }
+.assistant-summary > span { font-weight: 600; color: #a4401d; }
+.assistant-summary button { width: 38px; height: 38px; border-radius: 8px; }
+.assistant-hint { line-height: 1.6; overflow-wrap: anywhere; }
+.assistant-hint strong { font-weight: 550; color: #9c3618; }
+.assistant-send {
+  min-height: 38px;
+  padding: 0 17px;
+  border: 1px solid #efc5ad;
+  border-radius: 9px;
+  background: #fff;
+  color: #a4401d;
+  font-weight: 600;
+}
+.assistant-result {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 0 2px;
+  border-top: 1px solid #f1e4d7;
+}
+.assistant-result .numbers { --ball-size: 27px; --ball-font: 13px; gap: 5px; }
+@media (hover: hover) {
+  .assistant-trial button:enabled:hover { background: #ffecdc; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-summary button[aria-busy=true] svg { animation: checking-issue 1s linear infinite; }
+}
+@media (max-width: 710px) {
+  .assistant-trial.surface { grid-template-columns: 1fr auto; gap: 5px; padding: 9px 12px 12px; font-size: 12px; }
+  .assistant-summary h2 { margin-right: 10px; gap: 4px; font-size: 14px; }
+  .assistant-hint { grid-row: 2; grid-column: 1 / -1; }
+  .assistant-send { padding-inline: 13px; min-height: 40px; font-size: 13px; }
+  .assistant-summary button { width: 40px; height: 40px; }
+  .assistant-result { justify-content: space-between; gap: 7px; margin-top: 3px; }
+  .assistant-result [role=img] { order: 1; width: 100%; }
+}
+@media (max-width: 379px) {
+  .assistant-summary h2 svg { display: none; }
+  .assistant-summary { flex-wrap: wrap; }
+  .assistant-send { padding-inline: 9px; }
+}

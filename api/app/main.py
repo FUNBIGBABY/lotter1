@@ -16,6 +16,7 @@ from .source import Feed, configured_feed
 
 if TYPE_CHECKING:
     from .account_rollout import AccountRollout
+    from .assistant_quota import QuotaService
     from .assistant_runtime import AssistantRuntime
     from .auth import AuthService
     from .sheet_store import SheetStore
@@ -24,7 +25,8 @@ if TYPE_CHECKING:
 def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None,
                auth: "AuthService | None" = None, sheets: "SheetStore | None" = None,
                rollout: "AccountRollout | None" = None,
-               assistant: "AssistantRuntime | None" = None) -> FastAPI:
+               assistant: "AssistantRuntime | None" = None, quota: "QuotaService | None" = None,
+               guest_secret: bytes | None = None) -> FastAPI:
     if sheets is not None and auth is None:
         raise ValueError("账号号码单需要登录服务")
     source = feed or configured_feed()
@@ -61,7 +63,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     @api.middleware("http")
     async def headers(request: Request, call_next):
         request.state.request_id = uuid4()
-        suggestion = assistant is not None and request.url.path == SUGGEST_PATH
+        suggestion = assistant is not None and request.url.path in (SUGGEST_PATH, QUOTA_PATH)
         if suggestion:
             started = time.monotonic()
         try:
@@ -105,8 +107,8 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         return View(snapshot, source.now()), replay_enabled
 
     if assistant is not None:
-        from .assistant_http import SUGGEST_PATH, add_assistant_routes
-        add_assistant_routes(api, assistant, load, source.source)
+        from .assistant_http import QUOTA_PATH, SUGGEST_PATH, add_assistant_routes
+        add_assistant_routes(api, assistant, load, source.source, quota, guest_secret)
 
     errors = {422: {"model": Failure, "description": "参数错误"},
               500: {"model": Failure, "description": "服务异常"},

@@ -1,25 +1,33 @@
 # 拾彩本机模拟助手
 
-2026-12-14 · I01 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-14 · I01–I02 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
-本轮用固定样本演练建议接口、号码约束、历史次数和故障处理。没有模型密钥、外部调用、账号读取、聊天存储或真实计费。模拟器按固定顺序填球，不解析自然语言，也不预测开奖。普通游客、回放及账号试用服务均未挂载此接口，网页暂不显示聊天面板。
+用固定样本演练建议、号码约束、历史次数、试用额度和故障处理。默认停用，不接外部模型，不读取账号，不保存聊天，不产生真实费用。模拟器按固定顺序填球，不解析自然语言，也不预测开奖。只有本机助手试用版显示「模拟补齐」，普通游客、回放及账号试用服务均未挂载助手接口。
 
 ## 本机运行
 
-沿用 [API 环境](./README.md#在本机试用)，两个 PowerShell 终端均从仓库根目录开始。第一个终端运行以下命令。
+沿用 [API 环境](./README.md#在本机试用)和前端依赖。以下命令从仓库根目录开始。加 `--guest-limit 1` 可用一次操作验证 A15。
 
 ```powershell
+npm --prefix web run build:assistant
 Set-Location api
-.venv/Scripts/python.exe -m app.assistant_trial --enable
+.venv/Scripts/python.exe -m app.assistant_trial --enable --web --guest-limit 1
 ```
 
-第二个终端发送[仓库样例](./examples/assistant.json)。
+打开[本机助手试用版](http://127.0.0.1:8011/)。在走势下方手选一颗球，查看「助手试用」的今日余量。点「模拟补齐」后核对原草稿和上次模拟组合。次数用尽或试用预算不足时不能再次发送，仍可手选、随机补齐、加入号码单和保存图片。试选过程中生成的只读结果仅留在本页，刷新会清除结果。刷新后已确认的本机号码单仍在。
+
+只测 API 可省略构建和 `--web`。在仓库根目录另开 PowerShell 终端发送[样例](./examples/assistant.json)。此终端与浏览器各有自己的游客身份，共用总预算。
 
 ```powershell
 $api = 'http://127.0.0.1:8011/api/v1'
 Invoke-RestMethod -Uri "$api/state"
-$result = Invoke-RestMethod -Uri "$api/assistant/suggest" -Method Post -ContentType 'application/json' -InFile 'api/examples/assistant.json'
+$quota = Invoke-RestMethod -Uri "$api/assistant/quota" -SessionVariable guest
+$quota
+$key = [guid]::NewGuid().ToString()
+$headers = @{ 'Idempotency-Key' = $key }
+$result = Invoke-RestMethod -Uri "$api/assistant/suggest" -Method Post -ContentType 'application/json' -InFile 'api/examples/assistant.json' -WebSession $guest -Headers $headers
 $result | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 ```
 
 默认样本在第 2026142 期模拟截止前。样例保留红球 08、16，排除红球 03、13 和蓝球 08，返回六个红球 08、16、18、23、28、33 与蓝球 01。所选第 2026132 至 2026141 期有 10 期已核实开奖，红球总次数为 60，蓝球总次数为 10。候选只出现在响应中。
@@ -34,6 +42,29 @@ $result | ConvertTo-Json -Depth 5
 | `--max-concurrency` | 每进程同时执行 1–4 次模拟调用，默认 1。占满直接返回繁忙，客户端不自动排队 |
 | `--timeout-seconds` | 每次模拟调用等待 0.05–10 秒，默认 3 秒。超时后取消，清理结束才释放占位 |
 | `--scenario` | 仅启动时指定，默认 `ok`。可选 `invalid`、`miscount`、`timeout`、`unavailable` |
+| `--web` | 同源提供 `web/dist-assistant` 的试用页，默认只提供 API |
+| `--guest-limit` | 每个游客每日可成功请求的次数，默认 3，设为 0 可停发 |
+| `--budget-units` | 所有游客共享的每日模拟预算，默认 100 单位，设为 0 即关闭新请求 |
+| `--reserve-units`、`--charge-units` | 单次预占上限默认 2，收到完整模拟响应后按默认 1 单位结算。预占须为正，实际费用须在 0 到预占上限之间 |
+| `--postgres` | 选用已迁移的本机独立试用库，需指定连接和稳定的独立密钥 |
+
+<a id="quota"></a>
+
+## 游客次数与总预算
+
+试用规则按 Q01 暂定，使用北京时间自然日。额度使用服务器实时时钟，独立于样本开奖时钟。个人次数和预算均按预占时的日期记账，次日零点自动沿用新窗口，旧请求的结算只影响旧窗口。
+
+1. 发送前先读取 `GET /api/v1/assistant/quota`。首次读取会设置签名随机 Cookie，仅限 `/api/v1/assistant` 路径，`HttpOnly`、`SameSite=Strict`，浏览器保存 7 天。服务端按独立用途的 HMAC-SHA256 摘要区分游客。换浏览器或清除 Cookie 可能得到新身份，不能按自然人数限次。未开放登录后的额度规则。
+2. 响应中的 `limit` 是每日上限，`remaining` 已扣除成功与待核实请求，`pending` 包括预占和结果未明。另返回下次重置时刻 `resets_at`、能否预占一整次预算 `budget_available`、开关 `enabled` 和追踪编号 `request_id`。只查询不会预占。多页显示可能有短暂差异，以发送时的服务端校验为准。
+3. 发送建议时带上同一 Cookie 和一个小写 UUIDv4 请求头 `Idempotency-Key`。同一操作重发沿用原编号，即便正文变化、窗口已变或已完成，只要回执仍在，就不会重复调用或重建旧回答。响应中的追踪编号由服务器每次单独生成。参数、期次校验未通过或预占被拒绝时不会占用编号。已明确失败后，用户可主动重新发起新请求。
+4. 核实额度后同时预占个人 1 次和共享预算上限。成功按请求计 1 次，返回多注也只计 1 次。繁忙或明确未受理时两者都释放。已收到模型结果但号码错误、跨期或无法交付时恢复个人次数，预算仍计入已知费用。若服务端已成功返回而页面稍后改稿、关闭或断网，成功记录仍保留。
+5. 超时、调用中停用或外部费用未明时保留两项预占，不自动重发。核实后只由可信服务调用 `QuotaService.finish`，按成功或失败及实际单位结算。进程中断、结算未确认时，原预占可能仍在，先核实记录，不能直接再调。网页不提供改账入口。刷新额度失败时暂停新请求，不影响原号码单。
+
+### 存储与重启
+
+默认单进程内存演示，最多保留 10,000 条回执。进程退出清空额度、预算和去重记录。建议用[临时 PostgreSQL 演练](./migrations/README.md#quota)验证持久化及多实例并发。另有独立本机试用库时，先按迁移说明升级到 `0006_quota`，通过进程环境提供 `SHICAI_ASSISTANT_DSN` 和 `SHICAI_ASSISTANT_SECRET`，启动命令加 `--postgres`。连接须指定 `host=127.0.0.1`、数据库名和 `user=shicai_app`。密钥使用随机 32 字节的十六进制字符串，勿提交或放入网页。重启及各实例须保持同库、同密钥、同策略。数据库异常时停止新调用，不自动切回内存。默认最多 2 个连接，等待模型时不持有数据库连接。
+
+只保留计次元数据。创建满 7 天后，已结算回执在新请求预占时分批清理，每次最多 32 条。未结算及未明记录保留待核实。试用中的保留期与成本单位不代表正式服务规则。
 
 ## 建议契约
 
@@ -57,6 +88,11 @@ $result | ConvertTo-Json -Depth 5
 | 模拟方法 | 预期 |
 | --- | --- |
 | 普通服务、未注入助手 | 404 `NOT_FOUND` |
+| 缺失或重复请求头、编号格式不符 | 422 `INVALID_QUERY` |
+| 游客 Cookie 无效或缺失 | 409 `GUEST_REQUIRED`，先刷新额度 |
+| 重发已有编号 | 409 `REQUEST_PENDING`、`REQUEST_UNCERTAIN`、`REQUEST_COMPLETED` 或 `REQUEST_FAILED` |
+| 游客无可用次数、共享预算不足 | 429 `QUOTA_EXHAUSTED` 或 `BUDGET_EXHAUSTED`，不发起调用 |
+| 计次库不可用或结算未确认 | 503 `QUOTA_UNAVAILABLE`，不返回候选 |
 | 模拟服务未启用，或请求期间停用 | 503 `ASSISTANT_DISABLED` |
 | 请求字段或锁定、排除规则错误 | 422 `INVALID_QUERY`，不调用适配器 |
 | 已截止、无当期或发布版本过期 | 409 `STALE_ISSUE` 或 `STALE_GENERATION`，重新读取当期 |
@@ -65,7 +101,7 @@ $result | ConvertTo-Json -Depth 5
 | `--scenario unavailable` | 503 `ASSISTANT_UNAVAILABLE`，不回显异常原文 |
 | `--scenario timeout`，并发上限为 1 | 首次调用超时返回 504 `ASSISTANT_TIMEOUT`，占用期间第二次请求返回 503 `ASSISTANT_BUSY` |
 
-运行时可在应用事件循环调用 `set_enabled(False)`。新请求立即被拒绝，旧请求被取消，重新启用后也不交付旧响应。没有网页管理入口。当前为单进程本机实现，后续外部适配器需要支持异步取消和自身网络超时，不能在事件循环中进行阻塞调用。
+运行时可在应用事件循环调用 `set_enabled(False)`。新请求立即被拒绝，旧请求被取消，重新启用后也不交付旧响应。没有网页管理入口。并发控制与停用开关按进程生效，后续外部适配器需要支持异步取消和自身网络超时，不能在事件循环中进行阻塞调用。
 
 试用服务关闭访问日志，应用只记录服务器生成的请求标识、HTTP 状态和耗时。错误响应不含原始提示、个人资料、密钥、草稿或供应商错误正文。响应均禁用缓存。故障不影响公开期次、历史和手选流程。
 
@@ -74,9 +110,15 @@ $result | ConvertTo-Json -Depth 5
 在 `api/` 执行以下命令。数据库演练使用独立临时实例，准备方式见[迁移文档](./migrations/README.md)。
 
 ```powershell
-.venv/Scripts/python.exe -m pytest -q tests/test_assistant_models.py tests/test_assistant_runtime.py tests/test_assistant_http.py
+.venv/Scripts/python.exe -m pytest -q tests/test_assistant_models.py tests/test_assistant_runtime.py tests/test_assistant_http.py tests/test_assistant_quota.py tests/test_assistant_metering.py
 $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.rehearse_batch4 --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_assistant_quota --pg-bin $pgBin
+# 先构建助手试用版，并按本机 Playwright 安装位置设置浏览器路径
+.venv/Scripts/python.exe -m tests.check_assistant --pg-bin $pgBin --browser chrome
+.venv/Scripts/python.exe -m tests.check_assistant --pg-bin $pgBin --browser webkit
 ```
 
-I01 只验证第 4 批结构及无状态模拟调用。I02 接入额度与预算，I03 接入电脑和手机的候选交互，I04–I06 接入普通会话、长期记忆和临时授权。I07 再按授权、预算与数据边界决定真实调用范围。
+[A15 浏览器联调](../web/scripts/check-assistant.mjs)使用独立的临时数据库和回环端口。每款浏览器分别验证桌面与触控视口各用完 1 次，重复请求被拒绝、上次结果与手选草稿互相独立、仍可保存 1080 像素宽 PNG。第三位游客有个人次数，但共享预算不足以预占。核对仅 2 次成功、模拟成本 2 单位、无聊天入库。
+
+I03 接入聊天面板、快捷指令和候选行，I04–I06 接入普通会话、长期记忆和临时授权。I07 再按授权、预算与数据边界决定真实调用范围。

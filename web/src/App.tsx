@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ChartSpline, Check, CircleHelp, History, NotebookPen, Plus, RefreshCw, RotateCcw, ShieldCheck, Star, Tickets,
 } from 'lucide-react'
@@ -25,6 +25,8 @@ import { replayEnabled } from './replayEnabled'
 
 const guest = import.meta.env.MODE === 'guest'
 const account = import.meta.env.MODE === 'account'
+const Assistant = import.meta.env.MODE === 'assistant'
+  ? lazy(() => import('./features/AssistantTrial').then(m => ({ default: m.AssistantTrial }))) : null
 const useWorkspaceBook = account ? useAccountBook : useBook
 const useWaitingRecords = account ? usePersonalRecords : () => undefined
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
@@ -223,6 +225,11 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           </button> : <button className="secondary" onClick={() => setPanel('trialFavorites')}>
             <Star size={16} />常用号码</button>}
         </SelectionBar>
+        {Assistant && next && data.source === 'sample' && !session?.locked && <Suspense fallback={null}>
+          <Assistant key={next.code + ':' + data.generation} issue={next.code} generation={data.generation}
+            fromIssue={analysis.history[0].code} toIssue={analysis.history.at(-1)!.code}
+            draft={picker.draft} paused={picker.blocked || !!session?.readonly || analysis.status === 'loading'} />
+        </Suspense>}
         {bookProps && <BookShelf key={controls?.remote ? identity : 'device'} {...bookProps} />}
       </main>
       <footer><ShieldCheck size={14} />{guest || data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>

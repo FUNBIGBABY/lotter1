@@ -5,7 +5,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -33,10 +33,17 @@ def anyio_backend():
 
 @asynccontextmanager
 async def client(runtime=None, feed=None):
+    async def fresh_key(request):
+        if request.method == "POST":
+            request.headers["Idempotency-Key"] = str(uuid4())
+
     app = create_app(feed or sample_feed("before"), assistant=runtime)
     async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8010/api/v1/"
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8010/api/v1/",
+        event_hooks={"request": [fresh_key]},
     ) as http:
+        if runtime:
+            assert (await http.get("assistant/quota")).status_code == 200
         yield http
 
 
@@ -99,7 +106,7 @@ async def test_response_identifies_its_exact_draft_range_and_verified_frequencie
             assert not {1, 3}.intersection(reds) and blue not in (4, 8)
             if action == "complete":
                 assert 16 in reds and blue == 13
-        # The I01 route is stateless and does not mount any account services.
+        # No account services are mounted in the guest simulator.
         error(await http.get("me/issues/2026142"), 404, "NOT_FOUND")
 
 
@@ -175,8 +182,9 @@ async def test_only_trace_status_and_duration_are_logged_even_when_provider_rais
     caplog.set_level(logging.INFO, logger="app.assistant_http")
     adapter = AsyncMock()
     private = "私人测试指令 1998-01-23 alice@example.invalid"
-    headers = {"Cookie": "session=private-cookie", "Authorization": "Bearer private-authorization"}
+    headers = {"Authorization": "Bearer private-authorization"}
     async with client(AssistantRuntime(adapter, enabled=True)) as http:
+        http.cookies.set("session", "private-cookie")
         for status in (503, 200):
             adapter.generate.side_effect = RuntimeError("private-provider-key") if status == 503 else MockAdapter().generate
             response = await http.post(PATH, json={**REQUEST, "message": private}, headers=headers)

@@ -186,6 +186,52 @@
         "title": "AnalysisInput",
         "type": "object"
       },
+      "AssistantQuota": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_available": {
+            "title": "Budget Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "resets_at": {
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "limit",
+          "remaining",
+          "pending",
+          "resets_at",
+          "budget_available",
+          "enabled"
+        ],
+        "title": "AssistantQuota",
+        "type": "object"
+      },
       "AuthFailure": {
         "additionalProperties": false,
         "properties": {
@@ -1131,7 +1177,15 @@
               "ASSISTANT_UNAVAILABLE",
               "INVALID_SUGGESTION",
               "STALE_ISSUE",
-              "NO_VERIFIED_DRAWS"
+              "NO_VERIFIED_DRAWS",
+              "GUEST_REQUIRED",
+              "QUOTA_EXHAUSTED",
+              "BUDGET_EXHAUSTED",
+              "QUOTA_UNAVAILABLE",
+              "REQUEST_PENDING",
+              "REQUEST_COMPLETED",
+              "REQUEST_FAILED",
+              "REQUEST_UNCERTAIN"
             ],
             "title": "Code",
             "type": "string"
@@ -2259,9 +2313,69 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/assistant/quota": {
+      "get": {
+        "operationId": "getAssistantQuota",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantQuota"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看游客试用次数与预算可用状态"
+      }
+    },
     "/api/v1/assistant/suggest": {
       "post": {
         "operationId": "suggestNumbers",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2322,6 +2436,16 @@
               }
             },
             "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "500": {
             "content": {

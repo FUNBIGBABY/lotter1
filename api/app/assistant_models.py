@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
+from .assistant_runtime import Declined
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .sync_models import Exclusions, Reds, Selection, check_selection
@@ -186,7 +187,7 @@ class MockAdapter:
         if self.scenario == "timeout":
             await asyncio.Event().wait()
         if self.scenario == "unavailable":
-            raise RuntimeError("Simulated provider failure")
+            raise Declined("Simulated provider failure")
 
         counts = context.frequencies().model_dump()
         candidate = None
