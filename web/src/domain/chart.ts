@@ -18,13 +18,30 @@ export type Segment = {
   color: Color; x1: number; x2: number; y1: number; y2: number; forecast: boolean
 }
 
-export function buildLines(history: readonly Draw[], next: Draw, selection: Selection): Segment[] {
+export function countHits(history: readonly Draw[]) {
+  const counts = columns.map(() => 0)
+  let verified = 0
+  for (const draw of history) {
+    if (!hasResult(draw)) continue
+    verified++
+    for (const n of draw.reds) counts[n - 1]++
+    counts[32 + draw.blue]++
+  }
+  return { counts, verified }
+}
+
+export function canForecast(from: Draw | undefined, next: Draw | null) {
+  return !!from && !!next && !next.gapBefore && next.previousCode === from.code &&
+    next.code !== from.code && hasResult(from)
+}
+
+export function buildLines(history: readonly Draw[], next: Draw | null, selection: Selection): Segment[] {
   const lines: Segment[] = []
   history.forEach((from, i) => {
     const following = history[i + 1]
     const forecast = !following
     const to = following ?? selection
-    if (forecast ? !hasResult(from) || next.previousCode !== from.code : !canConnect(from, following)) return
+    if (forecast ? !canForecast(from, next) : !canConnect(from, following)) return
     const y1 = i + 0.5
     const y2 = i + 1 + (forecast ? pickerHeight / 2 : 0.5)
     if (to.reds.length === 6) {

@@ -21,8 +21,8 @@ async function connect() {
     document.documentElement.dataset.drawSource = data.source
     root.render(
       <StrictMode>
-        {data.next && data.history.length
-          ? <App key={data.next.code} data={{ ...data, next: data.next }} />
+        {data.history.length
+          ? <App key={data.next?.code ?? 'trial'} data={data} retry={connect} />
           : <HistoryOnly data={data} retry={connect} />}
       </StrictMode>,
     )

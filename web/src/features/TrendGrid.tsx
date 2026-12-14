@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import { ArrowDownToLine, MousePointerClick, PenLine } from 'lucide-react'
-import { buildLines, columns, pickerHeight } from '../domain/chart'
+import { buildLines, canForecast, columns, countHits, empty, pickerHeight, type Selection } from '../domain/chart'
 import { excludedBall, lockedBall, type Picker } from './usePicker'
 import { LockBadge, PickerTools, PickRules } from './PickerTools'
 import { hasResult, type Draw } from '../domain/draw'
@@ -11,7 +11,7 @@ import { MarkLayer } from './MarkLayer'
 
 type GridProps = {
   analysis: AnalysisControls
-  next: Draw
+  next: Draw | null
   picker: Picker
   connected: boolean
   link: boolean
@@ -31,7 +31,8 @@ const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
     <div className="matrix-row history-row" role="row" data-code={draw.code} data-testid="draw-row">
       <div className="fixed-col" role="rowheader" title={draw.date}>
         {draw.code}
-        {!valid && <span className="pending">{draw.resultState === 'review' ? '核验中' : '待开奖'}</span>}
+        {!valid ? <span className="pending">{draw.resultState === 'review' ? '核验中' : '待开奖'}</span> :
+          draw.gapBefore && <span className="pending">不连续</span>}
       </div>
       {columns.map(({ color, n, id, label }) => {
         const hit = valid && (color === 'red' ? draw.reds.includes(n) : draw.blue === n)
@@ -45,6 +46,20 @@ const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
       })}
     </div>
   )
+})
+
+// A scroll, column highlight or mark edit can leave all 693 historical segments unchanged.
+const Connections = memo(function Connections({ history, next, selection }: {
+  history: readonly Draw[]; next: Draw | null; selection: Selection
+}) {
+  return <svg className="connections" aria-hidden="true" preserveAspectRatio="none"
+    viewBox={'0 0 49 ' + (history.length + pickerHeight)}>
+    {buildLines(history, next, selection).map(({ color, x1, y1, x2, y2, forecast }, i) => (
+      <line key={i} x1={x1} y1={y1} x2={x2} y2={y2}
+        data-testid={forecast ? 'forecast-line' : 'trend-line'}
+        className={color + (forecast ? ' forecast' : '')} vectorEffect="non-scaling-stroke" />
+    ))}
+  </svg>
 })
 
 function locateCell(target: EventTarget): Point | null {
@@ -93,7 +108,8 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
   const [jump, setJump] = useState(0)
   const pendingJump = useRef(0)
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
-  const lines = useMemo(() => connected ? buildLines(history, next, draft) : [], [connected, history, next, draft])
+  const forecast = canForecast(history.at(-1), next)
+  const hits = useMemo(() => connected ? null : countHits(history), [connected, history])
   const chosen = useMemo(() => columns.filter(({ color, n }) =>
     color === 'red' ? draft.reds.includes(n) : draft.blue === n), [draft])
   // Update just the linked columns. A single pick shouldn't reconcile all 4,900 cells.
@@ -104,8 +120,6 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
     cells.forEach(cell => { cell.dataset.linked = 'true' })
     return () => cells.forEach(cell => { delete cell.dataset.linked })
   }, [chosen, link, history])
-  const last = history.at(-1)
-  const adjacent = last && last.code === next.previousCode && hasResult(last)
 
   useLayoutEffect(() => {
     const view = outer.current!
@@ -173,7 +187,7 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
     const point = locateCell(event.target)
     if (!point) return
     if (!editing) {
-      if (point.code === next.code) picker.choose(point.color, point.n)
+      if (point.code === analysis.target) picker.choose(point.color, point.n)
       return
     }
     if (editor.hidden) return
@@ -203,8 +217,11 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
           }}
           onClick={() => jumpTo(j.col)}>{j.label}</button>)}
       </div>}
-      <div className="grid-scroll" ref={outer} data-testid="grid-scroll" tabIndex={0}
-        role="region" aria-label="双色球历史走势及下一期选号"
+      {hits && <div className="distribution-note" role="status">
+        已统计 {hits.verified} / {history.length} 期 · {hits.verified ? '仅计入已核实的开奖' : '暂无已核实的开奖'}
+      </div>}
+      <div className={'grid-scroll' + (hits ? ' distribution' : '')} ref={outer} data-testid="grid-scroll" tabIndex={0}
+        role="region" aria-label={next ? '双色球历史走势及下一期选号' : '双色球历史走势及临时试选'}
         onPointerDown={e => {
           cancelAnimationFrame(pendingJump.current)
           drag.current = { x: e.clientX, y: e.clientY, moved: false }
@@ -216,30 +233,29 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
         onPointerCancel={() => { if (drag.current) drag.current.moved = true }}>
         <div className={'matrix' + (zoom ? ' zoom' : '')} ref={inner}
           style={{ '--pick-ratio': pickerHeight } as CSSProperties}>
-          <div className="matrix-row number-head" aria-hidden="true">
-            <div className="fixed-col">期号</div>
-            {columns.map(c => <div className={'cell ' + c.color} key={c.id}>{c.label}</div>)}
+          <div className="matrix-row number-head" aria-hidden={!hits}>
+            <div className="fixed-col">期号{hits && <small>次数</small>}</div>
+            {columns.map((c, index) => <div className={'cell ' + c.color} key={c.id}>
+              {hits && <span className="sr-only">{c.color === 'red' ? '红球' : '蓝球'}</span>}
+              {c.label}
+              {hits && <small data-frequency={c.id}>
+                {hits.verified ? <><span className="sr-only">开出</span>{hits.counts[index]}<span className="sr-only">次</span></> : '—'}
+              </small>}
+            </div>)}
           </div>
           <div className="plot" onClick={activateCell} onKeyDown={editing ? stepGrid : undefined}
             onPointerOver={editor.start ? e => {
               if (e.pointerType === 'mouse') setHover(locateCell(e.target))
             } : undefined}
             onPointerLeave={() => setHover(null)}>
-            {connected && <svg className="connections" aria-hidden="true" preserveAspectRatio="none"
-              viewBox={'0 0 49 ' + (history.length + pickerHeight)}>
-              {lines.map(({ color, x1, y1, x2, y2, forecast }, i) => (
-                <line key={i} x1={x1} y1={y1} x2={x2} y2={y2}
-                  data-testid={forecast ? 'forecast-line' : 'trend-line'}
-                  className={color + (forecast ? ' forecast' : '')} vectorEffect="non-scaling-stroke" />
-              ))}
-            </svg>}
+            {connected && <Connections history={history} next={next} selection={forecast ? draft : empty} />}
             <MarkLayer analysis={analysis} hover={hover} />
             <div className="history-grid" role="grid" aria-label="各期开奖" aria-readonly={!editing}>
               {history.map(draw => <DrawRow key={draw.code} draw={draw} />)}
             </div>
-            <div className="matrix-row picker" data-code={next.code} data-testid="pick-row"
+            <div className="matrix-row picker" data-code={analysis.target} data-testid={next ? 'pick-row' : 'trial-row'}
               data-mode={editing ? 'mark' : picker.mode}>
-              <div className="fixed-col"><PenLine size={14} />下一期</div>
+              <div className="fixed-col"><PenLine size={14} />{next ? '下一期' : '试选'}</div>
               {columns.map(c => {
                 const checked = chosen.includes(c)
                 const locked = lockedBall(picker.draft, c.color, c.n)
@@ -261,7 +277,7 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
         {!editing && !away && <PickerTools picker={picker} />}
         <div className="legend">
           <span><i className="red" />红球</span><span><i className="blue" />蓝球</span>
-          {connected && <span><i className="dashed" />{adjacent ? '试选连线' : '试选连线暂停'}</span>}
+          {connected && next && <span><i className="dashed" />{forecast ? '试选连线' : '试选连线暂停'}</span>}
         </div>
         {away ? <button type="button" onClick={() => { outer.current!.scrollTop = outer.current!.scrollHeight }}>
           <ArrowDownToLine size={14} />回到选号</button> :
@@ -270,7 +286,8 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
             <span className="usage"><MousePointerClick size={15} />
               {editing ? '标记模式 · 点「完成」后继续选号' :
                 picker.mode !== 'pick' ? '规则仅对当前这一注生效' :
-                connected && !adjacent ? '仅连接紧邻且已核实的上期开奖' :
+                !next ? '点击试选行对照历史，暂不能加入号码单' :
+                connected && !forecast ? '仅连接紧邻且已核实的上期开奖' :
                 <>点击下一期号码试选{connected && <span className="wide-note">，选满六个红球后显示红色虚线</span>}</>}
             </span>
           </>}

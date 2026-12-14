@@ -2,20 +2,22 @@
 
 2026-12-14 · [S02](./DEVELOPMENT_PLAN.md) · [PRD 的 Q02、Q07](./PRD.md) · [快照与期次约定](./DATABASE.md)
 
-**已核对 30 期历史结果。** 广西和上海两家福彩机构公布的期号、开奖日期、六红一蓝均一致。可以用这些样例复查解析与校验规则。正式数据供应方式、逐期销售截止依据和对外展示条件仍待确认。本轮没有启用自动抓取或将样本发布为正式数据。
+**已核对 100 期历史结果。** 广西和上海两家福彩机构公布的期号、开奖日期、六红一蓝均一致。可以用这些样例复查解析与校验规则。正式数据供应方式、逐期销售截止依据和对外展示条件仍待确认。本轮没有启用自动抓取或将样本发布为正式数据。
 
 ## 1. 结果来源与覆盖范围
 
 | 资料 | 本次核到的字段与范围 | 适用边界 |
 | --- | --- | --- |
 | [广西福彩往期开奖](https://www.gxcaipiao.com.cn/notice/list/ssq/1.html)及单期公告 | 列表有期号、开奖日、号码和详情。核查时首页 20 期，[末页](https://www.gxcaipiao.com.cn/notice/list/ssq/106.html)可见[第 2013001 期](https://www.gxcaipiao.com.cn/notice/detail/ssq/2013001.html)，最新为[第 2026143 期](https://www.gxcaipiao.com.cn/notice/detail/ssq/2026143.html) | 可按期定位公告。页码会变化，首尾抽查不能证明中间每期齐全。页面标明版权归属，未查到开放接口许可、自动访问限额或再发布条件。 |
-| [上海福彩往期开奖](https://www.swlc.net.cn/lottery/ssq.html?limit=30&view=previous) | 红蓝分列。提供近 30、50、100 期及自定义查询入口。本次读取近 30 期，最早为第 2026114 期 | 适合人工交叉核对。本站页脚明确限制未经许可的转载。未验证可批量提取的范围和使用条件。 |
+| [上海福彩往期开奖](https://www.swlc.net.cn/lottery/ssq.html?limit=100&view=previous) | 红蓝分列。提供近 30、50、100 期及自定义查询入口。本次核至第 2026044 期 | 适合人工交叉核对。本站页脚明确限制未经许可的转载。未验证可批量提取的范围和使用条件。 |
 | [河北福彩第 2026143 期公告](https://www.yzfcw.com/kjgg/ssq/880782943735877.html) | 仅抽查这一期，红球排列与前两家不同，排序后号码一致 | 用于检查红球顺序。页面的开奖日期字段带有时分秒，另有兑奖截止日，两者均不能填入销售截止。 |
 | [中国福彩网双色球开奖公告入口](https://www.cwl.gov.cn/ygkj/wqkjgg/ssq/) | 本次无法从该入口取得可核对的页面正文 | 暂不声称已接入全国数据源。仍需核实可用的供数方式、使用条款及更新时间。 |
 
 ### 交叉核对记录
 
-对照[广西福彩第一页](https://www.gxcaipiao.com.cn/notice/list/ssq/1.html)、[第二页](https://www.gxcaipiao.com.cn/notice/list/ssq/2.html)和[上海福彩近 30 期](https://www.swlc.net.cn/lottery/ssq.html?limit=30&view=previous)的重叠记录。取第 2026114 至 2026143 期，按期号对应，去掉日期中的星期标识，将号码补齐两位后逐项比较，30 期全部相符。以下保留三个可按期查阅的例子。两家机构可能共享上游，页面一致只说明本次比对未发现差异。
+首轮对照[广西福彩第一页](https://www.gxcaipiao.com.cn/notice/list/ssq/1.html)、[第二页](https://www.gxcaipiao.com.cn/notice/list/ssq/2.html)和[上海福彩近 30 期](https://www.swlc.net.cn/lottery/ssq.html?limit=30&view=previous)的重叠记录。取第 2026114 至 2026143 期，按期号对应，去掉日期中的星期标识，将号码补齐两位后逐项比较，30 期全部相符。
+
+G03 将核查扩展至[广西福彩第三页](https://www.gxcaipiao.com.cn/notice/list/ssq/3.html)、[第四页](https://www.gxcaipiao.com.cn/notice/list/ssq/4.html)、[第五页](https://www.gxcaipiao.com.cn/notice/list/ssq/5.html)和[上海福彩近 100 期](https://www.swlc.net.cn/lottery/ssq.html?limit=100&view=previous)。第 2026044 至 2026143 期，2026-04-21 至 2026-12-13，共 100 期的日期和七个号码逐期相符。完整批次仅用于[本机走势图验证](./MOBILE_TRIAL.md#g03)，仓库保留以下三个例子。页面内容会随时间滚动，两家机构也可能共享上游，页面一致只说明本次比对未发现差异。
 
 | 期号及公告 | 开奖日期 | 红球 | 蓝球 |
 | --- | --- | --- | --- |

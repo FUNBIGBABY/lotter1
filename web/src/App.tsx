@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ChartSpline, CircleHelp, Grid3X3, History, Maximize, Minimize,
-  ShieldCheck, Tickets, ZoomIn, ZoomOut,
+  RefreshCw, ShieldCheck, Tickets, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import type { DrawDataset } from './data/draws'
+import type { DrawDataset, ReadonlyDataset } from './data/draws'
 import type { Entry, Favorite } from './domain/book'
 import { hasResult } from './domain/draw'
 import { createHistory } from './domain/picker'
 import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
-import { useBook } from './features/useBook'
+import { useBook, type BookControls } from './features/useBook'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
 import { Numbers } from './features/Numbers'
@@ -23,31 +23,51 @@ const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
 
-function DrawStatus({ data }: { data: DrawDataset }) {
+function DrawStatus({ data, refresh }: { data: ReadonlyDataset; refresh?: () => void }) {
   const waiting = data.history.filter(d => d.resultState === 'pending')
   const review = data.history.filter(d => d.resultState === 'review')
   return <div className="draw-status">
-    <strong>当前试选 第 {data.next.code} 期</strong>
+    {data.next ? <strong>当前试选 第 {data.next.code} 期</strong> :
+      <strong>下期安排待核实，暂停确认。试选和标记仅本页有效。</strong>}
     {waiting.length > 0 && <span>第 {waiting.map(d => d.code).join('、')} 期已截止，等待官方结果</span>}
     {review.length > 0 && <span>第 {review.map(d => d.code).join('、')} 期核验中</span>}
-    <span className="draw-source">{data.source === 'sample' ? '样本联调' : '快照联调'} · 版本 {data.generation}</span>
-    {data.serverNow && <time dateTime={data.serverNow}>读取时的北京时间 {beijingTime.format(new Date(data.serverNow))}</time>}
+    <span className="draw-source">
+      {data.latest && <time dateTime={data.latest.date}>开奖日 {data.latest.date} · </time>}
+      版本 {data.generation}
+    </span>
+    {data.next && data.serverNow && <time dateTime={data.serverNow}>读取时的北京时间 {beijingTime.format(new Date(data.serverNow))}</time>}
+    {refresh && <button onClick={refresh}><RefreshCw size={14} />重新读取</button>}
   </div>
 }
 
-export function App({ data }: { data: DrawDataset }) {
+type AppProps = { data: ReadonlyDataset; retry?: () => void }
+
+export function App({ data, retry }: AppProps) {
+  return data.next
+    ? <IssueWorkspace data={{ ...data, next: data.next }} />
+    : <Workspace data={data} retry={retry} />
+}
+
+// Mount the persistent book only for a known issue. A trial must never open another issue's drafts.
+function IssueWorkspace({ data }: { data: DrawDataset }) {
+  const controls = useBook(data.next.code)
+  return <Workspace data={data} controls={controls} />
+}
+
+function Workspace({ data, controls, retry }: AppProps & { controls?: BookControls }) {
   const { history, next, latest } = data
-  const analysis = useAnalysis(history, next.code)
+  const analysis = useAnalysis(history, next?.code ?? null)
   const { range, connected, changeRange, changeView, editor } = analysis
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
   const [focus, setFocus] = useState(false)
   const [panel, setPanel] = useState<Panel | BookView | null>(null)
-  const controls = useBook(next.code)
-  const saved = controls.book.picks
+  const [trial, setTrial] = useState(() => createHistory())
+  const saved = controls?.book.picks ?? []
   const [message, setMessage] = useState('')
   const timer = useRef<number | undefined>(undefined)
-  const picker = usePicker(controls.history, controls.change, controls.blocked, !!panel || !!editor.tool, notify)
+  const picker = usePicker(controls?.history ?? trial, controls?.change ?? setTrial,
+    controls?.blocked ?? false, !!panel || !!editor.tool, notify)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => {
@@ -65,6 +85,7 @@ export function App({ data }: { data: DrawDataset }) {
   }
 
   async function addTicket() {
+    if (!controls) return
     const error = await controls.confirm()
     if (error) return notify(error)
     picker.changeMode('pick')
@@ -72,6 +93,7 @@ export function App({ data }: { data: DrawDataset }) {
   }
 
   function review(item: Entry | Favorite) {
+    if (!controls) return
     setPanel(null)
     if (picker.started || picker.hasRules) {
       return notify('已有试选或规则，请先清空或加入号码单')
@@ -82,7 +104,13 @@ export function App({ data }: { data: DrawDataset }) {
     requestAnimationFrame(() => document.querySelector('.picker')?.scrollIntoView({ block: 'center', inline: 'nearest' }))
   }
 
-  const bookProps = { controls, show: setPanel, review, next }
+  function refresh() {
+    if ((picker.started || picker.hasRules || editor.marks.length || editor.start) &&
+      !window.confirm('重新读取会清除本页的临时试选和标记。继续吗？')) return
+    retry?.()
+  }
+
+  const bookProps = controls && next ? { controls, show: setPanel, review, next } : null
   const close = () => setPanel(null)
   return (
     <div className={'app' + (focus ? ' focused' : '')}>
@@ -92,12 +120,13 @@ export function App({ data }: { data: DrawDataset }) {
           <nav className="flex items-stretch" aria-label="主导航">
             <a href="#chart" aria-current="page"><ChartSpline />走势选号</a>
             <button onClick={() => setPanel('history')}><History />开奖历史</button>
-            <button onClick={() => setPanel({ page: 'tickets' })}><Tickets /><span><span className="nav-prefix">本期</span>号码单</span>
-              {saved.length > 0 && <span className="count">{saved.length}</span>}</button>
+            {bookProps ? <button onClick={() => setPanel({ page: 'tickets' })}><Tickets /><span><span className="nav-prefix">本期</span>号码单</span>
+              {saved.length > 0 && <span className="count">{saved.length}</span>}</button> :
+              <a href="/" target="_blank" rel="noopener"><Tickets />选号演示</a>}
           </nav>
           <div className="utility ml-auto flex items-center">
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
-            <span className="demo"><i />演示模式</span>
+            <span className="demo"><i />{data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
           </div>
         </div>
       </header>
@@ -106,14 +135,14 @@ export function App({ data }: { data: DrawDataset }) {
         <div className="overview flex items-center justify-between">
           <h1>双色球走势图</h1>
           <div className="latest flex items-center">
-            <span className="latest-label">最新开奖</span>
+            <span className="latest-label">{data.source === 'snapshot' ? '最近收录' : '最新开奖'}</span>
             {latest && hasResult(latest) ? <>
               <button onClick={() => setPanel('history')} title="查看开奖历史">第 {latest.code} 期</button>
               <Numbers pick={latest} />
             </> : <span>暂无已核实的开奖结果</span>}
           </div>
         </div>
-        {data.source !== 'offline' && <DrawStatus data={data} />}
+        {data.source !== 'offline' && <DrawStatus data={data} refresh={retry && refresh} />}
 
         <section className="surface chart" aria-label="走势图" data-tool={editor.tool} data-mark-hidden={editor.hidden}>
           <div className="tools flex items-center">
@@ -141,13 +170,13 @@ export function App({ data }: { data: DrawDataset }) {
             connected={connected} link={link} zoom={zoom} onLink={() => setLink(!link)} />
         </section>
 
-        <SelectionBar picker={picker} paused={!!editor.tool || controls.blocked} code={controls.book.code} addTicket={addTicket} />
-        <BookShelf {...bookProps} />
+        <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null} addTicket={addTicket} />
+        {bookProps && <BookShelf {...bookProps} />}
       </main>
-      <footer><ShieldCheck size={14} />演示数据仅供体验，开奖具有随机性，请理性购彩</footer>
+      <footer><ShieldCheck size={14} />{data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
       {typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
-      {panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
+      {bookProps && panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
     </div>
   )
 }

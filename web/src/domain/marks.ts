@@ -27,8 +27,10 @@ export function samePoint(a: Point, b: Point) {
   return a.code === b.code && a.color === b.color && a.n === b.n
 }
 
+export const trialTarget = 'trial'
+
 export function pointLabel(p: Point, target: string) {
-  return (p.code === target ? '下一期' : p.code + ' 期') +
+  return (p.code === target ? (target === trialTarget ? '试选行' : '下一期') : p.code + ' 期') +
     (p.color === 'red' ? '红 ' : '蓝 ') + digits(p.n)
 }
 

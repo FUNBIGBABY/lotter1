@@ -5,7 +5,7 @@ import { lockedBall, type Picker } from './usePicker'
 
 type Props = {
   picker: Picker
-  code: string
+  code: string | null
   paused: boolean
   addTicket: () => void
 }
@@ -17,8 +17,8 @@ export function SelectionBar({ picker, code, paused, addTicket }: Props) {
 
   return <section className="surface selection" aria-label="当前选号" inert={paused}>
     <div className="selection-label">
-      <h2>本期选号</h2>
-      <span>第 {code} 期</span>
+      <h2>{code ? '本期选号' : '临时试选'}</h2>
+      <span>{code ? '第 ' + code + ' 期' : '仅本页有效'}</span>
     </div>
     <div className="selected-slots" aria-label={totals}>
       {Array.from({ length: 7 }, (_, i) => {
@@ -47,9 +47,9 @@ export function SelectionBar({ picker, code, paused, addTicket }: Props) {
       <button className="secondary" onClick={() => act({ type: 'random' })}>
         <Dices size={18} />{filled ? '换一注' : started ? '随机补齐' : '随机一注'}
       </button>
-      <button className="primary" onClick={addTicket}>
+      {code && <button className="primary" onClick={addTicket}>
         {filled ? <Check size={18} /> : <Plus size={18} />}加入号码单
-      </button>
+      </button>}
     </div>
   </section>
 }

@@ -1,29 +1,31 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { AnalysisConflictError, readAnalysis, writeAnalysis } from '../data/markStore'
 import type { Draw } from '../domain/draw'
-import { markReducer, newEditor, projectMarks, type Mark } from '../domain/marks'
+import { markReducer, newEditor, projectMarks, trialTarget, type Mark } from '../domain/marks'
 import { recent, type Range } from './RangeMenu'
 
-type SaveStatus = 'loading' | 'ready' | 'saving' | 'saved' | 'unavailable' | 'conflict'
+type SaveStatus = 'temporary' | 'loading' | 'ready' | 'saving' | 'saved' | 'unavailable' | 'conflict'
 
-export function useAnalysis(draws: readonly Draw[], target: string) {
+export function useAnalysis(draws: readonly Draw[], issue: string | null) {
+  const target = issue ?? trialTarget
   const [range, setRange] = useState(() => recent(draws.length, 10))
   const [connected, setConnected] = useState(true)
   const history = useMemo(() => draws.slice(range.start, range.end + 1), [draws, range])
   const [editor, dispatch] = useReducer(markReducer, undefined, () => newEditor())
-  const [status, setStatus] = useState<SaveStatus>('loading')
+  const [status, setStatus] = useState<SaveStatus>(issue ? 'loading' : 'temporary')
   const viewChanged = useRef(false)
   const lastSnapshot = useRef(editor.marks)
   const queue = useRef(Promise.resolve<number | null>(0))
 
   useEffect(() => {
+    if (!issue) return
     let ignore = false
     setStatus('loading')
     const restore = (marks: readonly Mark[]) => {
       lastSnapshot.current = marks
       dispatch({ type: 'load', marks })
     }
-    readAnalysis(target).then(data => {
+    readAnalysis(issue).then(data => {
       if (ignore) return
       restore(data?.marks ?? [])
       if (data?.marks.length && !viewChanged.current) {
@@ -41,12 +43,12 @@ export function useAnalysis(draws: readonly Draw[], target: string) {
       setStatus('unavailable')
     })
     return () => { ignore = true }
-  }, [target, draws])
+  }, [issue, draws])
 
   // Capture the view at edit time. Browsing a different range alone must not replace the analysis.
   useEffect(() => {
     const marks = editor.marks
-    if (lastSnapshot.current === marks || status === 'loading') return
+    if (!issue || lastSnapshot.current === marks || status === 'loading') return
     lastSnapshot.current = marks
     if (status === 'unavailable' || status === 'conflict') return
     const startCode = history[0].code
@@ -55,7 +57,7 @@ export function useAnalysis(draws: readonly Draw[], target: string) {
     const next = queue.current.then(async version => {
       if (version === null) return null
       try {
-        const saved = await writeAnalysis({ target, marks, startCode, endCode, connected, version }, version)
+        const saved = await writeAnalysis({ target: issue, marks, startCode, endCode, connected, version }, version)
         if (queue.current === next) setStatus('saved')
         return saved
       } catch (error) {
@@ -64,7 +66,7 @@ export function useAnalysis(draws: readonly Draw[], target: string) {
       }
     })
     queue.current = next
-  }, [connected, editor.marks, history, status, target])
+  }, [connected, editor.marks, history, status, issue])
 
   const visible = useMemo(() => editor.hidden ? [] : projectMarks(editor.marks, history, target),
     [editor.hidden, editor.marks, history, target])

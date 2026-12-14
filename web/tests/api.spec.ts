@@ -82,7 +82,7 @@ test('联调走势不跨缺口连线，核验中与待开奖行不显示结果�
   await expect(page.getByTestId('forecast-line')).toHaveCount(0)
 })
 
-test('接口失败不回退到离线样本，重试后无当期时只显示已知历史', async ({ page }) => {
+test('接口失败不回退到离线样本，重试后无当期时只允许临时试选', async ({ page }) => {
   let unavailable = true
   await page.route('**/api/v1/state', route => route.fulfill(unavailable
     ? response({ error: { code: 'SNAPSHOT_UNAVAILABLE', message: '快照暂不可用', retryable: true } }, 503)
@@ -95,8 +95,24 @@ test('接口失败不回退到离线样本，重试后无当期时只显示已�
   unavailable = false
   await page.getByRole('button', { name: /重试/ }).click()
   await expect(page.locator('body')).toContainText(latest.code)
+  await expect(page.getByTestId('trial-row')).toBeVisible()
   await expect(page.getByTestId('pick-row')).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText('2026143')
+})
+
+test('没有任何历史时不显示空表或试选，重新读取后显示走势', async ({ page }) => {
+  let empty = true
+  await page.route('**/api/v1/state', route => route.fulfill(response(empty ? {
+    ...state, history_count: 0, history_from: null, history_to: null,
+    pending_issues: [], latest_draw: null, current_issue: null,
+  } : state)))
+  await page.route('**/api/v1/draws?*', route => route.fulfill(response(draws)))
+  await page.goto('/?source=api')
+  await expect(page.getByRole('status')).toContainText('暂无历史数据')
+  await expect(page.getByTestId('grid-scroll')).toHaveCount(0)
+  empty = false
+  await page.getByRole('button', { name: '重新读取' }).click()
+  await expect(page.getByTestId('pick-row')).toHaveAttribute('data-code', current.code)
 })
 
 test('跨过截止但版本未变时也要整组重取，连续冲突最多重试一次', async ({ page }) => {

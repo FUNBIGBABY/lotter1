@@ -18,11 +18,12 @@ function LinkIcon({ size }: { size: number }) {
 
 const instructions: Record<Tool, string> = {
   circle: '点击号码圈选，再点一次取消',
-  line: '依次点选起点和终点，可连到下一期',
+  line: '依次点选起点和终点，可连到试选行',
   erase: '点击圈、线或端点，逐个擦除',
 }
 
 const statusLabel = {
+  temporary: '标记仅在本页保留',
   loading: '读取中',
   ready: '标记自动保存在本机',
   saving: '保存中…',
