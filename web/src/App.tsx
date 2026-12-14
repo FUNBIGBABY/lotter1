@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ChartSpline, CircleHelp, Grid3X3, History, Maximize, Minimize,
+  ChartSpline, CircleHelp, Grid3X3, History, Maximize, Minimize, NotebookPen,
   RefreshCw, ShieldCheck, Tickets, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { DrawDataset, ReadonlyDataset } from './data/draws'
@@ -18,6 +18,7 @@ import { RangeMenu } from './features/RangeMenu'
 import { MarkButton, MarkTools } from './features/MarkTools'
 import { useAnalysis } from './features/useAnalysis'
 import { TrendGrid } from './features/TrendGrid'
+import { AnalysisArchive } from './features/AnalysisArchive'
 
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
@@ -61,7 +62,7 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
   const [focus, setFocus] = useState(false)
-  const [panel, setPanel] = useState<Panel | BookView | null>(null)
+  const [panel, setPanel] = useState<Panel | BookView | 'archive' | null>(null)
   const [trial, setTrial] = useState(() => createHistory())
   const saved = controls?.book.picks ?? []
   const [message, setMessage] = useState('')
@@ -118,8 +119,11 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
         <div className="shell flex items-center">
           <div className="brand flex items-center"><img src="/shicai.svg" alt="" />拾彩</div>
           <nav className="flex items-stretch" aria-label="主导航">
-            <a href="#chart" aria-current="page"><ChartSpline />走势选号</a>
-            <button onClick={() => setPanel('history')}><History />开奖历史</button>
+            <a href="#chart" aria-current="page" aria-label="走势选号"><ChartSpline /><span>走势<span className="nav-extra">选号</span></span></a>
+            <button onClick={() => setPanel('history')} aria-label="开奖历史"><History /><span>开奖<span className="nav-extra">历史</span></span></button>
+            <button onClick={() => setPanel('archive')} aria-label="分析记录" disabled={analysis.status === 'saving' || analysis.status === 'loading'}>
+              <NotebookPen />分析记录
+            </button>
             {bookProps ? <button onClick={() => setPanel({ page: 'tickets' })}><Tickets /><span><span className="nav-prefix">本期</span>号码单</span>
               {saved.length > 0 && <span className="count">{saved.length}</span>}</button> :
               <a href="/" target="_blank" rel="noopener"><Tickets />选号演示</a>}
@@ -175,7 +179,9 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
       </main>
       <footer><ShieldCheck size={14} />{data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
-      {typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
+      {panel === 'archive' ? <AnalysisArchive data={data} close={close}
+        unsaved={analysis.status === 'unavailable' || analysis.status === 'conflict'} /> :
+        typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
       {bookProps && panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
     </div>
   )

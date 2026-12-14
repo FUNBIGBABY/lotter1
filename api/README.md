@@ -37,7 +37,7 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 **查看核对过的历史**　[三个例子](./examples/history.json) 取自 [S02 交叉核对记录](../docs/DRAW_SOURCES.md)。第 2026114 期和第 2026142 期不连续，只有后者与 2026143 相邻并连线。文件中的时间记录本次本机构建和核对，官方发布时间未知。
 
-文件没有已核实的下一期安排。页面可查看历史、切换统计范围、临时试选和标记，不启用预测虚线或号码单。该模式不读写按期保存的草稿和标记，重新读取或离开会清除本页的临时内容。若没有历史行，则只显示空状态和重试入口。完整测量步骤见 [G03](../docs/MOBILE_TRIAL.md#g03)。
+文件没有已核实的下一期安排。页面可查看历史、切换统计范围、临时试选和标记，不启用预测虚线或号码单。临时编辑不会读写按期保存的草稿和标记，重新读取或离开会清除本页的临时内容。可主动打开[分析记录](../README.md#archive)只读查看同一来源的本机记录。若没有历史行，仍可打开列表和重试。完整测量步骤见 [G03](../docs/MOBILE_TRIAL.md#g03)。
 
 ```powershell
 Remove-Item Env:SHICAI_SAMPLE_PHASE,Env:SHICAI_STORE -ErrorAction SilentlyContinue

@@ -326,7 +326,7 @@ dialog p { font-size: 13px; color: #766f68; line-height: 1.8; margin-block: 8px;
   .secondary:hover, .range-button:hover, .icon-button:hover { background: #faf7f4; color: var(--accent-ink); }
   .history-row:hover .fixed-col { color: var(--accent-ink); }
   .history-row:hover .cell:not([data-linked=true]) { background: #fcfaf7; }
-  .picker .cell:hover .digit { box-shadow: 0 0 0 1px var(--color); }
+  .picker button.cell:hover .digit { box-shadow: 0 0 0 1px var(--color); }
   .selected-slots button[data-remove=true]:hover span { display: none; }
   .selected-slots button[data-remove=true]:hover svg { display: block; }
 }
@@ -376,7 +376,7 @@ dialog p { font-size: 13px; color: #766f68; line-height: 1.8; margin-block: 8px;
   .site-head .shell { height: 56px; justify-content: space-between; }
   .brand { font-size: 20px; margin-right: 0; gap: 6px; }
   .brand img { width: 25px; height: 25px; }
-  nav { gap: 16px; }
+  nav { gap: clamp(9px, 2.6vw, 16px); }
   nav a, nav button { font-size: 13px; white-space: nowrap; gap: 3px; }
   nav svg { display: none; }
   .utility { margin-left: 0; }
@@ -431,6 +431,7 @@ dialog p { font-size: 13px; color: #766f68; line-height: 1.8; margin-block: 8px;
 }
 @media (max-width: 379px) {
   :root { --pad: 7px; }
+  .nav-extra { display: none; }
   nav { gap: 10px; }
   .options { gap: 9px; }
   .latest-label { display: none; }

@@ -7,17 +7,21 @@ import { hasResult, type Draw } from '../domain/draw'
 import { HighlightSwitch } from './HighlightSwitch'
 import { eraseTarget, type Point } from '../domain/marks'
 import type { AnalysisControls } from './useAnalysis'
-import { MarkLayer } from './MarkLayer'
+import { MarkLayer, type MarkPlot } from './MarkLayer'
 
-type GridProps = {
+type GridProps = { connected: boolean; zoom: boolean; locate?: Point | null } & ({
   analysis: AnalysisControls
   next: Draw | null
   picker: Picker
-  connected: boolean
   link: boolean
   onLink: () => void
-  zoom: boolean
-}
+} | {
+  analysis: MarkPlot
+  next?: never
+  picker?: never
+  link?: never
+  onLink?: never
+})
 
 const jumps = [
   { col: 0, label: '红 01' }, { col: 8, label: '红 09' },
@@ -96,10 +100,12 @@ function stepGrid(event: KeyboardEvent<HTMLDivElement>) {
   }
 }
 
-export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLink }: GridProps) {
-  const { history, editor, dispatch, visible } = analysis
-  const draft = picker.draft.pick
-  const editing = editor.tool !== null
+export function TrendGrid(props: GridProps) {
+  const { analysis, next = null, picker, connected, link, zoom, onLink, locate } = props
+  const { history, visible } = analysis
+  const editor = props.picker ? props.analysis.editor : null
+  const draft = picker?.draft.pick ?? empty
+  const editing = !!editor?.tool
   const [hover, setHover] = useState<Point | null>(null)
   const outer = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -169,6 +175,23 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
     }
   }, [history])
 
+  // Run only for an explicit endpoint click. Browsing another range should not jump back.
+  useLayoutEffect(() => {
+    if (!locate) return
+    const view = outer.current!
+    const cell = view.querySelector<HTMLElement>('[data-code="' + locate.code + '"] [data-ball="' +
+      locate.color + '-' + locate.n + '"]')
+    if (!cell) return
+    cancelAnimationFrame(pendingJump.current)
+    const rect = view.getBoundingClientRect()
+    const ball = cell.getBoundingClientRect()
+    const head = view.querySelector('.number-head .fixed-col')!.getBoundingClientRect()
+    view.scrollLeft += ball.left + ball.width / 2 - (rect.right + head.right) / 2
+    view.scrollTop += ball.top + ball.height / 2 - (rect.bottom + head.bottom) / 2
+    cell.focus({ preventScroll: true })
+    view.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [locate])
+
   function jumpTo(col: number) {
     const el = outer.current!
     const size = inner.current!.querySelector('.cell')!.getBoundingClientRect().width
@@ -183,11 +206,13 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
   }
 
   function activateCell(event: MouseEvent<HTMLDivElement>) {
+    if (!props.picker) return
+    const { editor, dispatch } = props.analysis
     if (event.detail && drag.current?.moved) return
     const point = locateCell(event.target)
     if (!point) return
     if (!editing) {
-      if (point.code === analysis.target) picker.choose(point.color, point.n)
+      if (point.code === analysis.target) props.picker.choose(point.color, point.n)
       return
     }
     if (editor.hidden) return
@@ -221,7 +246,8 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
         已统计 {hits.verified} / {history.length} 期 · {hits.verified ? '仅计入已核实的开奖' : '暂无已核实的开奖'}
       </div>}
       <div className={'grid-scroll' + (hits ? ' distribution' : '')} ref={outer} data-testid="grid-scroll" tabIndex={0}
-        role="region" aria-label={next ? '双色球历史走势及下一期选号' : '双色球历史走势及临时试选'}
+        role="region" aria-label={!picker ? '第 ' + analysis.target + ' 期分析图' :
+          next ? '双色球历史走势及下一期选号' : '双色球历史走势及临时试选'}
         onPointerDown={e => {
           cancelAnimationFrame(pendingJump.current)
           drag.current = { x: e.clientX, y: e.clientY, moved: false }
@@ -243,17 +269,23 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
               </small>}
             </div>)}
           </div>
-          <div className="plot" onClick={activateCell} onKeyDown={editing ? stepGrid : undefined}
-            onPointerOver={editor.start ? e => {
+          <div className="plot" onClick={picker ? activateCell : undefined} onKeyDown={editing ? stepGrid : undefined}
+            onPointerOver={editor?.start ? e => {
               if (e.pointerType === 'mouse') setHover(locateCell(e.target))
             } : undefined}
             onPointerLeave={() => setHover(null)}>
             {connected && <Connections history={history} next={next} selection={forecast ? draft : empty} />}
-            <MarkLayer analysis={analysis} hover={hover} />
+            <MarkLayer analysis={analysis} start={editor?.start} hover={hover} />
             <div className="history-grid" role="grid" aria-label="各期开奖" aria-readonly={!editing}>
               {history.map(draw => <DrawRow key={draw.code} draw={draw} />)}
             </div>
-            <div className="matrix-row picker" data-code={analysis.target} data-testid={next ? 'pick-row' : 'trial-row'}
+            {!picker ? <div className="matrix-row picker analysis-target" data-code={analysis.target} data-testid="analysis-target">
+              <div className="fixed-col">{analysis.target}<small>目标期</small></div>
+              {columns.map(c => <span key={c.id} className={'cell ' + c.color} data-ball={c.id} tabIndex={-1}
+                aria-label={'目标期' + (c.color === 'red' ? '红球' : '蓝球') + c.label}>
+                <span className="digit">{c.label}</span>
+              </span>)}
+            </div> : <div className="matrix-row picker" data-code={analysis.target} data-testid={next ? 'pick-row' : 'trial-row'}
               data-mode={editing ? 'mark' : picker.mode}>
               <div className="fixed-col"><PenLine size={14} />{next ? '下一期' : '试选'}</div>
               {columns.map(c => {
@@ -269,18 +301,19 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
                     aria-pressed={checked}><span className="digit">{c.label}{locked && <LockBadge />}</span></button>
                 )
               })}
-            </div>
+            </div>}
           </div>
         </div>
       </div>
       <div className="grid-notes">
-        {!editing && !away && <PickerTools picker={picker} />}
+        {picker && !editing && !away && <PickerTools picker={picker} />}
         <div className="legend">
           <span><i className="red" />红球</span><span><i className="blue" />蓝球</span>
           {connected && next && <span><i className="dashed" />{forecast ? '试选连线' : '试选连线暂停'}</span>}
         </div>
         {away ? <button type="button" onClick={() => { outer.current!.scrollTop = outer.current!.scrollHeight }}>
-          <ArrowDownToLine size={14} />回到选号</button> :
+          <ArrowDownToLine size={14} />{picker ? '回到选号' : '回到目标期'}</button> : !picker ?
+          <span className="archive-legend">目标行保留当时的标记</span> :
           <>
             <HighlightSwitch value={link} onChange={onLink} />
             <span className="usage"><MousePointerClick size={15} />
@@ -292,7 +325,7 @@ export function TrendGrid({ analysis, next, picker, connected, link, zoom, onLin
             </span>
           </>}
       </div>
-      {!editing && !away && <PickRules picker={picker} />}
+      {picker && !editing && !away && <PickRules picker={picker} />}
     </>
   )
 }

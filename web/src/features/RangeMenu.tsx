@@ -25,9 +25,19 @@ export function RangeMenu({ draws, range, onChange }: Props) {
     function outside(e: Event) {
       if (!menu.current?.contains(e.target as Node)) setOpen(false)
     }
+    // WebKit may leave focus on the dialog after tapping the menu button.
+    function escape(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+      toggle.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('keydown', escape)
     document.addEventListener('pointerdown', outside)
     document.addEventListener('focusin', outside)
     return () => {
+      document.removeEventListener('keydown', escape)
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('focusin', outside)
     }
@@ -39,11 +49,7 @@ export function RangeMenu({ draws, range, onChange }: Props) {
     toggle.current?.focus()
   }
   return (
-    <div className="range relative" ref={menu} onKeyDown={e => {
-      if (e.key === 'Escape' && open) {
-        e.stopPropagation(); setOpen(false); toggle.current?.focus()
-      }
-    }}>
+    <div className="range relative" ref={menu}>
       <button ref={toggle} type="button" aria-expanded={open} className="range-button" onClick={() => {
         setCustom(false); setValue(range); setOpen(!open)
       }}>

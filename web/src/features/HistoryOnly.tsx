@@ -1,8 +1,11 @@
+import { useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { ReadonlyDataset } from '../data/draws'
+import { AnalysisArchive } from './AnalysisArchive'
 
 export function HistoryOnly({ data, retry }: { data: ReadonlyDataset; retry: () => void }) {
   const { next } = data
+  const [archive, setArchive] = useState(false)
   const source = data.source === 'sample' ? '演示模式' : '历史快照'
   return <main className="shell history-only">
     <header className="flex items-center justify-between">
@@ -20,8 +23,10 @@ export function HistoryOnly({ data, retry }: { data: ReadonlyDataset; retry: () 
         {next ? <>已读取第 {next.code} 期安排。暂无历史数据，无法开启走势选号。</> :
           '暂无历史数据和可确认的当期安排。'}
       </p>
+      <button className="secondary w-full" onClick={() => setArchive(true)}>分析记录</button>
       <a className="secondary w-full mt-3" href="/">用演示数据体验走势选号</a>
     </section>
     <footer>演示数据仅供体验，开奖结果以官方公告为准</footer>
+    {archive && <AnalysisArchive data={data} close={() => setArchive(false)} />}
   </main>
 }

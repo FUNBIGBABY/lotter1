@@ -9,6 +9,7 @@ import './features/marks.css'
 import './features/picker.css'
 import './features/book.css'
 import './features/export.css'
+import './features/archive.css'
 
 const root = createRoot(document.getElementById('root')!)
 

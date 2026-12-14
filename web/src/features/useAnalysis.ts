@@ -57,7 +57,11 @@ export function useAnalysis(draws: readonly Draw[], issue: string | null) {
     const next = queue.current.then(async version => {
       if (version === null) return null
       try {
-        const saved = await writeAnalysis({ target: issue, marks, startCode, endCode, connected, version }, version)
+        const saved = await writeAnalysis({
+          target: issue, marks, startCode, endCode, connected, version,
+          // The live API window moves forward. Keep the original rows, including off-screen endpoints.
+          snapshot: marks.length ? draws : undefined,
+        }, version)
         if (queue.current === next) setStatus('saved')
         return saved
       } catch (error) {
@@ -66,7 +70,7 @@ export function useAnalysis(draws: readonly Draw[], issue: string | null) {
       }
     })
     queue.current = next
-  }, [connected, editor.marks, history, status, issue])
+  }, [connected, editor.marks, history, status, issue, draws])
 
   const visible = useMemo(() => editor.hidden ? [] : projectMarks(editor.marks, history, target),
     [editor.hidden, editor.marks, history, target])
