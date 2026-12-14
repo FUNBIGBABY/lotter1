@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from .draw_calendar import scheduled_check
 from .ingest import Approval, Batch, Calendar, reconcile
-from .models import BEIJING
+from .models import BEIJING, Snapshot
 from .publication import BusyError, exclusive, publish, read_current
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -67,31 +67,72 @@ def synchronize(path: Path, store: Path, *, check: bool = False, scheduled: bool
         return result
 
 
+def pause_result(store: Path, code: str, expected_generation: int, reason: str, *,
+                 check: bool = False, clock=lambda: datetime.now(BEIJING)) -> dict:
+    """Withdraw one published result without changing its revisions or reopening its schedule."""
+    if not code or not expected_generation or not reason or not reason.strip():
+        raise ValueError("暂停须同时给出期号、当前发布版本和依据")
+    with (nullcontext() if check else exclusive(store)):
+        current = read_current(store)
+        if not current or expected_generation != current.generation:
+            raise ValueError("请核对当前发布版本后再暂停")
+        now = clock()
+        if now.utcoffset() is None or now < current.published_at:
+            raise ValueError("暂停时间须带时区且不能早于当前发布版本")
+        record = next((row for row in current.issues if row.code == code), None)
+        if not record or record.result_state != "verified":
+            raise ValueError("只能暂停已发布核实结果的期次")
+
+        # Older sync workers also require manual approval for a conflict.
+        # Move the evidence cutoff forward so pre-pause files cannot restore it.
+        held = record.model_copy(update={
+            "result_state": "review", "review_reason": "conflict", "result_observed_at": now,
+        })
+        candidate = Snapshot(schema_version=1, generation=current.generation + 1, published_at=now,
+                             issues=[held if row.code == code else row for row in current.issues])
+        if not check:
+            publish(store, candidate)
+        return dict(status="would_publish" if check else "published", generation=candidate.generation,
+                    checked_at=now.isoformat(), pause={"code": code, "reason": reason},
+                    events=[{"code": code, "action": "paused", "version": record.active_version}])
+
+
 def arguments(argv):
-    parser = argparse.ArgumentParser(description="拾彩开奖批次校验与发布")
-    parser.add_argument("--input", required=True, type=Path, help="本地 JSON 批次")
+    parser = argparse.ArgumentParser(description="拾彩开奖批次校验与发布", allow_abbrev=False)
+    parser.add_argument("--input", type=Path, help="本地 JSON 批次，暂停时不传")
     parser.add_argument("--store", required=True, type=Path, help="快照发布目录")
     parser.add_argument("--check", action="store_true", help="只校验并预览变更，不写文件")
     parser.add_argument("--scheduled", action="store_true", help="仅在北京时间检查窗口执行")
     parser.add_argument("--extra-day", type=date.fromisoformat, action="append", default=[], help="公告增开日期")
     parser.add_argument("--cancel-day", type=date.fromisoformat, action="append", default=[], help="公告停开日期")
     parser.add_argument("--approve", help="人工复核的期号")
-    parser.add_argument("--expected-generation", type=int, help="复核所依据的当前发布版本")
-    parser.add_argument("--reason", help="复核依据")
+    parser.add_argument("--pause", help="暂停展示和核对指定期的已发布结果，等待人工复核")
+    parser.add_argument("--expected-generation", type=int, help="暂停或复核所依据的当前发布版本")
+    parser.add_argument("--reason", help="暂停或复核依据")
     return parser.parse_args(argv)
+
+
+def run(args) -> dict:
+    if args.pause is not None:
+        if args.input or args.scheduled or args.approve is not None or args.extra_day or args.cancel_day:
+            raise ValueError("暂停须单独执行，不能同时导入、定时、复核或调整日历")
+        return pause_result(args.store, args.pause, args.expected_generation, args.reason, check=args.check)
+    if args.input is None:
+        raise ValueError("导入或复核须指定 --input")
+    approval = None
+    if any(arg is not None for arg in (args.approve, args.expected_generation, args.reason)):
+        if not (args.approve and args.expected_generation and args.reason):
+            raise ValueError("复核须同时给出期号、当前发布版本和依据")
+        approval = Approval(args.approve, args.expected_generation, args.reason)
+    calendar = Calendar(tuple(args.extra_day), tuple(args.cancel_day))
+    return synchronize(args.input, args.store, check=args.check, scheduled=args.scheduled,
+                       calendar=calendar, approval=approval)
 
 
 def main(argv=None) -> int:
     args = arguments(argv)
     try:
-        approval = None
-        if any(arg is not None for arg in (args.approve, args.expected_generation, args.reason)):
-            if not (args.approve and args.expected_generation and args.reason):
-                raise ValueError("复核须同时给出期号、当前发布版本和依据")
-            approval = Approval(args.approve, args.expected_generation, args.reason)
-        calendar = Calendar(tuple(args.extra_day), tuple(args.cancel_day))
-        report = synchronize(args.input, args.store, check=args.check, scheduled=args.scheduled,
-                             calendar=calendar, approval=approval)
+        report = run(args)
         warnings = {"invalid", "review", "awaiting_approval", "unknown_issue", "not_due", "stale"}
         exit_code = 2 if args.check and any(e["action"] in warnings for e in report.get("events", [])) else 0
     except BusyError:

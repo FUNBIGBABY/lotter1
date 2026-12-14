@@ -58,7 +58,7 @@ export function LiveDraws({ initial, retry, trial }: Props) {
         : switching ? '已更新期次，正在保存原期记录。' : '',
   }
 
-  if (trial) session.trial = { ...trial.stage(), advance: () => {
+  if (import.meta.env.MODE !== 'guest' && trial) session.trial = { ...trial.stage(), advance: () => {
     if (trial.advance()) refresh()
   } }
 

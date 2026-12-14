@@ -3,7 +3,7 @@ import { emptyBook, type Book } from '../domain/book'
 import { createHistory } from '../domain/picker'
 import { hasDatabase, transact } from './database'
 import {
-  acknowledgePastDraft, BookConflictError, copyPastDraft, discardPastDraft, readPastBooks,
+  acknowledgePastDraft, BookConflictError, copyPastDraft, discardPastDraft, readLocalSheets, readPastBooks,
 } from './bookStore'
 
 vi.mock('./database', () => ({ hasDatabase: vi.fn(), transact: vi.fn() }))
@@ -70,6 +70,28 @@ afterEach(() => {
 })
 
 describe('跨期草稿与号码单', () => {
+  it('只读页不依赖 API 窗口，不建库，旧记录缺少开奖日期时仍可查看', async () => {
+    setup()
+    vi.mocked(hasDatabase).mockResolvedValueOnce(false)
+    await expect(readLocalSheets()).resolves.toEqual({ books: [], unreadable: 0 })
+    expect(transact).not.toHaveBeenCalled()
+    const { books, unreadable } = await readLocalSheets()
+    expect(unreadable).toBe(0)
+    expect(books.map(b => b.code)).toEqual([code, oldCode])
+    expect(books[1].drawDate).toBeUndefined()
+    expect(books[1].picks).toEqual(picks)
+    expect(transact).toHaveBeenCalledWith(['meta', 'sheets', 'drafts', 'picks'], 'readonly', expect.any(Function), true)
+  })
+
+  it('只读页跳过损坏的单期，其他期仍能读取，常规读取继续严格校验', async () => {
+    const { headers } = setup()
+    headers[0].count++
+    const { books, unreadable } = await readLocalSheets()
+    expect(unreadable).toBe(1)
+    expect(books.map(b => b.code)).toEqual([code])
+    await expect(readPastBooks([oldCode])).rejects.toThrow()
+  })
+
   it('新访客不建库，有记录时按请求顺序返回非空期，不读取收藏', async () => {
     setup()
     vi.mocked(hasDatabase).mockResolvedValueOnce(false)
@@ -78,7 +100,7 @@ describe('跨期草稿与号码单', () => {
     const books = await readPastBooks([code, '2026144', oldCode, oldCode])
     expect(books).toEqual([{ ...target, favorites: [], favoritesVersion: 0, acknowledged: false },
       { ...previous, acknowledged: false }])
-    expect(transact).toHaveBeenCalledExactlyOnceWith(['meta', 'sheets', 'drafts', 'picks'], 'readonly', expect.any(Function))
+    expect(transact).toHaveBeenCalledExactlyOnceWith(['meta', 'sheets', 'drafts', 'picks'], 'readonly', expect.any(Function), false)
   })
 
   it('只标记原草稿已处理，放弃时推进原期草稿版本并保留选注版本', async () => {

@@ -18,7 +18,7 @@ export function AnalysisArchive({ data, close, unsaved }: ArchiveProps) {
   const [content, setContent] = useState<Page | null>(null)
   const [query, setQuery] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const example = target === 'example'
+  const example = import.meta.env.MODE !== 'guest' && target === 'example'
   function open(code: string | null) {
     setContent(null)
     setTarget(code)
@@ -61,7 +61,7 @@ export function AnalysisArchive({ data, close, unsaved }: ArchiveProps) {
         <p>{data.next && data.history.length
           ? '在走势图上圈号或画线，标记会按目标期保存在本机。无需加入号码单。'
           : '有明确目标期时，圈号和画线会按期保存在本机。临时试选的标记仅本页有效。'}</p>
-        {data.history.length >= 2 && <button className="secondary" onClick={() => open('example')}>
+        {import.meta.env.MODE !== 'guest' && data.history.length >= 2 && <button className="secondary" onClick={() => open('example')}>
           查看示例<ArrowUpRight size={15} /></button>}
       </div> : <>
         <div className="archive-lead">

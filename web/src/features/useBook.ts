@@ -74,7 +74,7 @@ export function useBook(dataset: DrawDataset, session?: IssueSession) {
       try {
         const guard = scope === 'sheet' && dataset.source !== 'offline'
           ? await verifyIssue() : undefined
-        const saved = await writeBook(data, scope, guard)
+        const saved = await writeBook(data, scope, guard, dataset.next.date)
         if (scope === 'sheet') setIssueError('')
         if (scope === 'favorites') data.favoritesVersion = saved
         else data.version = saved

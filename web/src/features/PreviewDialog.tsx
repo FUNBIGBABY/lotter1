@@ -9,6 +9,7 @@ export type Panel = 'history' | 'guide'
 const names = { history: '开奖历史', guide: '使用指南' }
 
 type DialogProps = { title: string; close: () => void; children: ReactNode; className?: string }
+const guest = import.meta.env.MODE === 'guest'
 export function Dialog({ title, close, children, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -40,7 +41,8 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
           <p>下期安排待核实，暂不显示预测虚线，也不能加入号码单。点击「试选」行的号码或随机选一注，可以高亮上方同色同号的列。切换统计范围保留选择。</p>
           <p>点「标记」后可以圈号，或依次点击两个号码画线。点「完成」返回选号。临时试选和标记仅保留在本页，刷新或关闭页面后清除。</p>
           <p>想把一组号码留到以后用，可以选满 6 红 1 蓝后，点「常用号码」里的「收藏当前选号」。收藏仅保存在本浏览器，可跨期使用。</p>
-          <p>点「选号演示」可在新页面体验保存和核对号码，演示数据与本页分开。</p>
+          {guest ? <p>点顶部「号码单」可在新页面查看和导出已保存在本机的号码，不会清空当前试选。</p> :
+            <p>点「选号演示」可在新页面体验保存和核对号码，演示数据与本页分开。</p>}
         </>}
         {data.next && <>
           <h3>在图上试选</h3>
@@ -62,8 +64,10 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
           <h3>保存方案图片</h3>
           <p>在号码单点「保存图片」。电脑可直接下载单张 PNG，点眼睛图标可先预览。手机先打开预览，点放大镜查看细节，可下载、尝试长按保存或用系统分享。保存后请到文件或相册里确认。</p>
           <p>图片按顺序列出这一期已确认的号码，不含草稿、收藏名称、标记或核对结果。超过 15 注会分成多张，点左右箭头翻页。可逐张保存，也可点「下载全部 ZIP」一次下载，解压后查看原图。</p>
-          <h3>模拟核对</h3>
-          <p>打开「号码单」并点「模拟核对」，输入一组模拟开奖号码。系统分别核对每注的红球和蓝球。实心球表示命中，未确认的草稿不参与。</p>
+          {!guest && <>
+            <h3>模拟核对</h3>
+            <p>打开「号码单」并点「模拟核对」，输入一组模拟开奖号码。系统分别核对每注的红球和蓝球。实心球表示命中，未确认的草稿不参与。</p>
+          </>}
           <h3>在走势图上做标记</h3>
           <p>点工具栏的「标记」或笔形图标。用「圈号」点任意号码，再点同一格取消。用「画线」先点起点，再点终点，可连到下一期。再点起点可取消未完成的线。</p>
           <p>用「擦除」点圈、端点或线段。多条线共用端点时，优先移除最后画的标记。左右箭头可撤销和恢复，眼睛按钮可隐藏或显示。点「完成」返回选号。</p>
@@ -79,13 +83,14 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
         <h3>回看分析记录</h3>
         <p>有明确目标期时，修改标记会一并保存当时的历史数据、统计范围和视图，无需加入号码单。在「分析记录」中按目标期打开，展开「标记清单」可定位到每个端点。回看只读，切换视图、范围或隐藏标记不会改动原图和当前选号。</p>
         <p>记录仅保存在当前浏览器和数据来源下。清除网站数据会删除记录。擦除当期最后一个标记后，该期不再列出。</p>
-        <h3>关于预览</h3>
-        <p>{data.source === 'offline' ? '当前使用固定样本，包含模拟数据，不代表实时开奖。' :
-          data.source === 'snapshot' ? '历史快照按发布进度更新，开奖结果以官方公告为准。' : '当前使用演示数据，不代表实时开奖。'}
+        <h3>{guest ? '数据与记录' : '关于预览'}</h3>
+        <p>{guest ? '历史快照按核验进度更新，开奖结果以官方公告为准。拾彩只提供记录与核对功能，不提供购票服务。' :
+          data.source === 'offline' ? '当前使用固定样本，包含模拟数据，不代表实时开奖。' :
+            data.source === 'snapshot' ? '历史快照按发布进度更新，开奖结果以官方公告为准。' : '当前使用演示数据，不代表实时开奖。'}
           号码单为个人记录，非彩票凭证。走势图仅供记录和复盘，不能提高中奖概率。</p>
       </div>}
       {panel === 'history' && <div className="dialog-list">
-        <p>共 {data.history.length} 期{data.source === 'snapshot' ? '历史记录' : '演示数据'}，从新到旧排列</p>
+        <p>共 {data.history.length} 期{guest || data.source === 'snapshot' ? '历史记录' : '演示数据'}，从新到旧排列</p>
         {[...data.history].reverse().map(d => <div key={d.code} className="entry">
           <span><strong>{d.code} 期</strong><small>{d.date}</small>{d.gapBefore && <small>与前期不连续</small>}</span>
           {hasResult(d) ? <Numbers pick={d} /> :

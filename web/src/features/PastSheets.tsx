@@ -190,7 +190,7 @@ export function PastSheets({ data, controls, session, onOpenChange }: Props) {
   const draft = book?.draft && <PastDraft key={book.version} code={book.code} draft={book.draft} controls={controls}
     adjacent={book.code === previousCode} disabled={busy || !!error} run={action => void apply(book, action)} />
   const showDraftFirst = !matches || draftFirst
-  const update = session?.trial
+  const update = import.meta.env.MODE !== 'guest' && session?.trial
     ? (session.trial.canUpdateResult ? session.trial : undefined)
     : session && { label: '更新结果', advance: session.refresh }
   const retry = <div className="past-error" role="alert">
@@ -232,7 +232,7 @@ export function PastSheets({ data, controls, session, onOpenChange }: Props) {
           {showDraftFirst && draft}
           {!!book.picks.length && <section className="past-outcome" aria-live="polite">
             <div className="outcome-heading">
-              <strong>{matches ? (data.source === 'sample' ? '模拟开奖号码' : '开奖号码') :
+              <strong>{matches ? (import.meta.env.MODE !== 'guest' && data.source === 'sample' ? '模拟开奖号码' : '开奖号码') :
                 draw.resultState === 'review' ? '核验中，暂停核对' : '开奖后自动核对'}</strong>
               {update && <button onClick={update.advance} disabled={session?.checking || busy}>
                 <RefreshCw size={14} />{update.label}</button>}

@@ -4,6 +4,7 @@ import { newId } from '../domain/book'
 const databaseVersion = 2
 
 function databaseName() {
+  if (import.meta.env.MODE === 'guest') return 'shicai-api-snapshot'
   const root = globalThis.document?.documentElement
   if (root?.hasAttribute('data-mobile-trial')) return 'shicai-mobile-trial'
   if (import.meta.env.DEV && root?.hasAttribute('data-rollover-trial')) return 'shicai-rollover-trial'
@@ -20,7 +21,7 @@ export async function hasDatabase(): Promise<boolean> {
   return databases.some(db => db.name === databaseName())
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+function openDatabase(existingOnly: boolean): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) throw new Error('当前浏览器不支持本机存储')
     const request = indexedDB.open(databaseName(), databaseVersion)
@@ -30,7 +31,10 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('请先关闭其他预览页，再重试'))
     }
     request.onupgradeneeded = event => {
-      if (blocked) return request.transaction!.abort()
+      if (blocked || existingOnly) {
+        if (existingOnly) reject(new Error(event.oldVersion ? '本机数据版本不匹配，未修改原记录。' : '本机还没有号码单。'))
+        return request.transaction!.abort()
+      }
       const db = request.result
       if (event.oldVersion < 1) {
         db.createObjectStore('analyses', { keyPath: 'target' })
@@ -64,8 +68,8 @@ function openDatabase(): Promise<IDBDatabase> {
 // IndexedDB runs requests in order. Read first, then validate and enqueue all writes
 // synchronously in the last read's callback. Success means the transaction committed.
 export async function transact<T>(stores: string[], mode: IDBTransactionMode,
-  read: (tx: IDBTransaction) => { last: IDBRequest; apply: () => T }): Promise<T> {
-  const db = await openDatabase()
+  read: (tx: IDBTransaction) => { last: IDBRequest; apply: () => T }, existingOnly = false): Promise<T> {
+  const db = await openDatabase(existingOnly)
   try {
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(stores, mode)

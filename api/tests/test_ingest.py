@@ -8,7 +8,7 @@ from app.ingest import Approval, Batch, Calendar, reconcile
 from app.publication import read_current
 from app.service import View
 from app.source import configured_feed
-from app.sync import read_input, synchronize
+from app.sync import pause_result, read_input, synchronize
 
 INPUT = Path(__file__).resolve().parents[1] / "examples" / "incoming.json"
 EXAMPLE = json.loads(INPUT.read_text(encoding="utf8"))
@@ -60,6 +60,65 @@ def test_reconfirming_original_keeps_revision_and_late_disputes_do_not_reopen():
     assert View(approved, NOW).history[-1].blue == RESULT["blue"]
     unchanged, events = reconcile(approved, different, NOW, DIGEST)
     assert unchanged is approved and events[0]["action"] == "stale"
+
+
+@pytest.mark.parametrize("correct", [False, True])
+def test_pause_survives_scheduled_import_and_requires_fresh_single_issue_evidence(tmp_path, correct):
+    store = tmp_path / "draws"
+    source = tmp_path / "in.json"
+    first, second = EXAMPLE["results"][-2:]
+    code = first["code"]
+    start = datetime.fromisoformat("2026-12-11T12:00:00+08:00")
+    plans = [
+        dict(plan, schedule_state="verified", schedule_source="test:calendar",
+             selection_from=start_date + "T17:00:00+08:00", cutoff_at=plan["draw_date"] + "T17:00:00+08:00")
+        for plan, start_date in zip(EXAMPLE["issues"][-2:], ["2026-12-08", "2026-12-10"])
+    ]
+    source.write_text(batch(issues=plans, results=[first], observed_at=start.isoformat()).model_dump_json())
+    synchronize(source, store, clock=lambda: start)
+    original = read_current(store)
+    paused_at = start + timedelta(minutes=10)
+    with pytest.raises(ValueError, match="暂停时间"):
+        pause_result(store, code, 1, "核查", clock=lambda: start - timedelta(seconds=1))
+    for unknown_or_pending in ("0000", second["code"]):
+        with pytest.raises(ValueError, match="只能暂停"):
+            pause_result(store, unknown_or_pending, 1, "核查", clock=lambda: paused_at)
+    pause_result(store, code, 1, "核查", clock=lambda: paused_at)
+    paused = read_current(store)
+    assert View(paused, paused_at).current == View(original, start).current
+    assert paused.issues[0].sealed_at == original.issues[0].sealed_at
+    assert paused.issues[0].cutoff_at == original.issues[0].cutoff_at
+    assert paused.issues[0].review_reason == "conflict"
+    stale = synchronize(source, store, scheduled=True, clock=lambda: paused_at)
+    assert stale["status"] == "unchanged" and stale["events"][0]["action"] == "stale"
+
+    # The next draw may publish while the disputed one remains hidden.
+    noon = NOW.replace(hour=12)
+    different = {**first, "blue": 9}
+    source.write_text(batch(issues=[], results=[different, second]).model_dump_json())
+    report = synchronize(source, store, scheduled=True, clock=lambda: noon)
+    assert report["generation"] == 3 and report["events"][0]["action"] == "awaiting_approval"
+    held = read_current(store)
+    assert held.issues[0] == paused.issues[0]
+    assert held.issues[1].result_state == "verified"
+    confirmed = different if correct else first
+    approval = Approval(code, 3, "已核查")
+    source.write_text(batch(issues=[], results=[confirmed], observed_at=start.isoformat()).model_dump_json())
+    with pytest.raises(ValueError, match="复核材料早于"):
+        synchronize(source, store, approval=approval, clock=lambda: noon)
+    source.write_text(batch(issues=[], results=[confirmed]).model_dump_json())
+    with pytest.raises(ValueError, match="当前发布版本"):
+        synchronize(source, store, approval=Approval(code, 2, "已核查"), clock=lambda: noon)
+    with pytest.raises(ValueError, match="定时任务"):
+        synchronize(source, store, approval=approval, scheduled=True, clock=lambda: noon)
+    assert read_current(store) == held
+    synchronize(source, store, approval=approval, clock=lambda: noon)
+    restored = read_current(store)
+    assert restored.generation == 4 and restored.issues[1] == held.issues[1]
+    assert restored.issues[0].revisions[0] == original.issues[0].revisions[0]
+    row = View(restored, noon).history[0]
+    assert row.result_state == "verified" and row.blue == confirmed["blue"]
+    assert row.version == (2 if correct else 1)
 
 
 def test_verified_window_uses_server_time_and_does_not_reopen():

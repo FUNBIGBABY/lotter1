@@ -114,8 +114,6 @@ h1 { font-size: 25px; font-weight: 700; letter-spacing: .015em; line-height: 1.3
 @media (prefers-reduced-motion: no-preference) {
   .draw-status button[aria-busy=true] svg { animation: checking-issue 1s linear infinite; }
 }
-[data-rollover-trial] .draw-status button { background: #c94e24; color: white; padding-inline: 12px; }
-[data-rollover-trial] .draw-status .trial-example { background: #fff0e6; color: var(--accent-ink); }
 .draw-source { margin-left: auto; }
 .draw-source, .draw-status time { color: #746b65; }
 .issue-notice {

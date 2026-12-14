@@ -18,7 +18,8 @@ async function connect() {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 10000)
   try {
-    const trial = import.meta.env.DEV && new URLSearchParams(location.search).get('source') === 'rollover'
+    const trial = import.meta.env.DEV && import.meta.env.MODE !== 'guest' &&
+      new URLSearchParams(location.search).get('source') === 'rollover'
       ? await import('./data/rolloverTrial') : undefined
     if (trial) document.documentElement.dataset.rolloverTrial = ''
     const data = await loadDraws(controller.signal)
@@ -33,14 +34,18 @@ async function connect() {
       <h1>拾彩 · 开奖数据</h1>
       <p role="alert" className="my-4">{error instanceof DrawFailure ? error.message :
         '未能连接开奖服务，请检查本机服务和网络后重试。'}</p>
-      <button className="primary" onClick={connect}>重试</button>
+      <div className="flex flex-wrap gap-3">
+        <button className="primary" onClick={connect}>重试</button>
+        {import.meta.env.MODE === 'guest' && <a className="secondary" href="/readonly.html">查看本机号码单</a>}
+      </div>
     </main>)
   } finally {
     clearTimeout(timeout)
   }
 }
 
-if (import.meta.env.DEV && ['api', 'rollover'].includes(new URLSearchParams(location.search).get('source') ?? '')) {
+if (import.meta.env.MODE === 'guest' ||
+    (import.meta.env.DEV && ['api', 'rollover'].includes(new URLSearchParams(location.search).get('source') ?? ''))) {
   void connect()
 } else {
   root.render(<StrictMode><App data={{

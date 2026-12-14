@@ -42,7 +42,7 @@ describe('确认号码单前核实当期', () => {
     const advance = respond({ generation: 4 }, 600)
     const guard = await checkSheetWindow(data)
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/state',
-      { cache: 'no-store', credentials: 'omit', signal: expect.any(AbortSignal) })
+      { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: expect.any(AbortSignal) })
     advance(399)
     expect(guard).not.toThrow()
     advance(1)

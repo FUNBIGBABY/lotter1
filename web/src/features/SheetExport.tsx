@@ -30,7 +30,7 @@ function download(blob: Blob, filename: string) {
 
 type ButtonProps = {
   sheet: Sheet
-  next: Draw
+  next: Pick<Draw, 'code' | 'date'>
   demo: boolean
   disabled: boolean
   preview: (sheet: ExportSheet) => void

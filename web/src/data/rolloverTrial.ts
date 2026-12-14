@@ -2,6 +2,7 @@
 // write paths as the API without changing the local service or the system clock.
 import { createPreviewClock, events } from '../../../fixtures/preview-clock'
 import scenarios from '../../../fixtures/scenarios.json'
+import './rolloverTrial.css'
 import { hasResult, type Draw } from '../domain/draw'
 import type { components } from './api.generated'
 

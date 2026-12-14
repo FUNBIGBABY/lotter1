@@ -51,12 +51,13 @@ function draw(row: Issue, serverNow: number): Draw {
 }
 
 async function request<T>(url: string, signal: AbortSignal): Promise<T> {
-  if (import.meta.env.DEV && globalThis.document?.documentElement.hasAttribute('data-rollover-trial')) {
+  if (import.meta.env.DEV && import.meta.env.MODE !== 'guest' &&
+    globalThis.document?.documentElement.hasAttribute('data-rollover-trial')) {
     const { trialRequest } = await import('./rolloverTrial')
     signal.throwIfAborted()
     return trialRequest(url) as T
   }
-  const res = await fetch(url, { signal, cache: 'no-store', credentials: 'omit' })
+  const res = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' })
   if (!res.ok) {
     const failure: Api['Failure'] | null = await res.json().catch(() => null)
     if (res.status === 409 && failure?.error?.code === 'STALE_GENERATION') throw new Changed()
@@ -67,8 +68,12 @@ async function request<T>(url: string, signal: AbortSignal): Promise<T> {
 
 function currentIssue(state: Api['State']) {
   const { source, generation, current_issue: current } = state
+  if (import.meta.env.MODE === 'guest' && source !== 'snapshot') {
+    throw new DrawFailure('开奖数据来源未通过核验，已暂停加载。请稍后重试。')
+  }
   const now = instant(state.server_now)
-  check((source === 'sample' || source === 'snapshot') && Number.isSafeInteger(generation) && generation > 0)
+  check((source === 'snapshot' || (import.meta.env.MODE !== 'guest' && source === 'sample')) &&
+    Number.isSafeInteger(generation) && generation > 0)
   if (current === null) return null
   const next = draw(current, now)
   const cutoff = instant(current.cutoff_at)

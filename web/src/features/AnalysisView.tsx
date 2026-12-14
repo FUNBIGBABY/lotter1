@@ -54,7 +54,8 @@ export function AnalysisView({ record, available, example, back }: ViewProps) {
     <div className="archive-meta">
       <button type="button" className="archive-back" onClick={back}><ArrowLeft size={15} />返回列表</button>
       <span className="archive-readonly">只读</span>
-      <span className="archive-context">{example ? '示例不会保存到本机' : record.snapshot ? '标记时的历史数据' : '旧版记录'}
+      <span className="archive-context">{import.meta.env.MODE !== 'guest' && example ? '示例不会保存到本机' :
+        record.snapshot ? '标记时的历史数据' : '旧版记录'}
         <span> · {record.startCode} – {record.endCode}</span>
       </span>
       {!!rows.length && <button type="button" className="archive-restore" onClick={restore}>

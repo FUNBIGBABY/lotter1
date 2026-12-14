@@ -82,7 +82,7 @@ function header(ctx: Context, sheet: ExportPage, logo: HTMLImageElement | null) 
   text(ctx, '拾彩', logo ? 140 : 66, 82, 50, 700, '#39241b')
   rounded(ctx, 268, 61, 3, 38, 1, '#e6c9af')
   text(ctx, '双色球号码单', 297, 83, 36, 600, '#714334')
-  if (sheet.demo) {
+  if (import.meta.env.MODE !== 'guest' && sheet.demo) {
     rounded(ctx, 532, 55, 100, 51, 25, '#ffe2c9')
     text(ctx, '演示', 582, 82, 28, 600, '#a74a20', 'center')
   }

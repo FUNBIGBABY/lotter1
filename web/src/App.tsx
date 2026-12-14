@@ -24,6 +24,7 @@ import { AnalysisArchive } from './features/AnalysisArchive'
 import type { IssueSession } from './features/LiveDraws'
 import { PastSheets } from './features/PastSheets'
 
+const guest = import.meta.env.MODE === 'guest'
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
@@ -41,10 +42,10 @@ function DrawStatus({ data, session, refresh, fillExample }: AppProps & { refres
       数据版本 {data.generation}
     </span>
     {data.next && data.cutoffAt && <time dateTime={data.cutoffAt} className="cutoff-time">
-      {data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
+      {guest ? '选号记录截止' : data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
     </time>}
-    {fillExample && <button className="trial-example" onClick={fillExample}>填入示例</button>}
-    {session?.trial ? <button disabled={session.checking || session.locked} onClick={session.trial.advance}>
+    {!guest && fillExample && <button className="trial-example" onClick={fillExample}>填入示例</button>}
+    {!guest && session?.trial ? <button disabled={session.checking || session.locked} onClick={session.trial.advance}>
       <RefreshCw size={14} />{session.trial.label}
     </button> : (data.next || !session?.proceed) && <button onClick={refresh}
       aria-busy={session?.checking} title={data.serverNow ? '上次核实时间 ' + beijingTime.format(new Date(data.serverNow)) : undefined}>
@@ -134,7 +135,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   }
 
   const bookProps = controls && next ? { controls, show: setPanel, review, next, demo: data.source !== 'snapshot' } : null
-  const example = session?.trial?.example
+  const example = guest ? undefined : session?.trial?.example
   const fillExample = example && controls && !controls.blocked && !controls.locked &&
     !saved.length && !picker.started && !picker.hasRules ? () => review(example) : undefined
   const close = () => setPanel(null)
@@ -151,11 +152,14 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             </button>
             {bookProps ? <button onClick={() => setPanel({ page: 'tickets' })}><Tickets /><span><span className="nav-prefix">本期</span>号码单</span>
               {saved.length > 0 && <span className="count">{saved.length}</span>}</button> :
+              guest ? <a href="/readonly.html" target="_blank" rel="noopener" aria-label="本机号码单">
+                <Tickets /><span><span className="nav-prefix">本机</span>号码单</span></a> :
               <a href="/" target="_blank" rel="noopener"><Tickets />选号演示</a>}
           </nav>
           <div className="utility ml-auto flex items-center">
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
-            <span className="demo"><i />{session?.trial ? '跨期演练' : data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
+            <span className="demo"><i />{guest ? '历史快照' :
+              session?.trial ? '跨期演练' : data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
           </div>
         </div>
       </header>
@@ -175,6 +179,8 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           <DrawStatus data={data} session={session} refresh={refresh} fillExample={fillExample} />
           {session?.message && <div className="issue-notice" data-testid="issue-notice" role="alert">
             <span>{session.message}</span>
+            {guest && next && !session.proceed &&
+              <a href="/readonly.html" target="_blank" rel="noopener" className="shrink-0 font-semibold underline underline-offset-4">本机号码单</a>}
             {session.proceed && <button onClick={session.proceed}>继续切期</button>}
           </div>}
           <PastSheets data={data} controls={controls} session={session} onOpenChange={setPastOpen} />
@@ -211,7 +217,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           addTicket={addTicket} openFavorites={() => setPanel('trialFavorites')} />
         {bookProps && <BookShelf {...bookProps} />}
       </main>
-      <footer><ShieldCheck size={14} />{data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
+      <footer><ShieldCheck size={14} />{guest || data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
       {panel === 'archive' ? <AnalysisArchive data={data} close={close}
         unsaved={analysis.status === 'unavailable' || analysis.status === 'conflict'} /> :

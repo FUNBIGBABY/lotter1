@@ -17,6 +17,7 @@ type Header = Stamp & {
   picksVersion: number
   draftId: string | null
   acknowledgedDraftId?: string
+  drawDate?: string
 }
 type StoredDraft = Stamp & { code: string; data: NonNullable<Book['draft']> }
 type Row<T> = Stamp & { position: number; data: T }
@@ -110,15 +111,25 @@ function nextStamp(version: number, expected: number): Stamp {
   return { schemaVersion: 1, version: version + 1, updatedAt: Date.now() }
 }
 
-export type PastBook = Book & { acknowledged: boolean }
+export type PastBook = Book & { acknowledged: boolean; drawDate?: string }
+type LocalSheets = { books: PastBook[]; unreadable: number }
 
 // A history window can contain 100 codes. Use three bounded scans, even when
 // only a few issues have records. Keep the caller's order, including gaps.
 export async function readPastBooks(codes: readonly string[]): Promise<PastBook[]> {
   if (!codes.length || !await hasDatabase()) return []
-  const requested = new Set(codes)
-  const sorted = [...requested].sort()
-  const range = IDBKeyRange.bound(sorted[0], sorted[sorted.length - 1])
+  return (await loadSheets(new Set(codes))).books
+}
+
+// Recovery needs no schedule or API. Never create or migrate a database in this view.
+export async function readLocalSheets(): Promise<LocalSheets> {
+  if (!await hasDatabase()) return { books: [], unreadable: 0 }
+  return loadSheets(null)
+}
+
+function loadSheets(requested: Set<string> | null): Promise<LocalSheets> {
+  const sorted = requested && [...requested].sort()
+  const range = sorted ? IDBKeyRange.bound(sorted[0], sorted[sorted.length - 1]) : undefined
   return transact(['meta', 'sheets', 'drafts', 'picks'], 'readonly', tx => {
     const visitor = tx.objectStore('meta').get('visitor')
     const headers = tx.objectStore('sheets').getAll(range)
@@ -136,21 +147,27 @@ export async function readPastBooks(codes: readonly string[]): Promise<PastBook[
           sheets.set(code, sheet)
           return sheet
         }
-        for (const header of headers.result) if (requested.has(header.code)) sheetFor(header.code).header = header
-        for (const row of drafts.result) if (requested.has(row.code)) sheetFor(row.code).drafts.push(row)
-        for (const row of picks.result) if (requested.has(row.code)) sheetFor(row.code).picks.push(row)
+        for (const header of headers.result) if (!requested || requested.has(header.code)) sheetFor(header.code).header = header
+        for (const row of drafts.result) if (!requested || requested.has(row.code)) sheetFor(row.code).drafts.push(row)
+        for (const row of picks.result) if (!requested || requested.has(row.code)) sheetFor(row.code).picks.push(row)
         const books: PastBook[] = []
-        for (const code of requested) {
+        let unreadable = 0
+        for (const code of requested ?? [...sheets.keys()].sort().reverse()) {
           const sheet = sheets.get(code)
           if (!sheet) continue
-          const book = decodeSheet(code, library, sheet)
-          const acknowledged = !!book.draft && sheet.header?.acknowledgedDraftId === book.draft.id
-          if (book.draft || book.picks.length) books.push({ ...book, acknowledged })
+          try {
+            const book = decodeSheet(code, library, sheet)
+            const acknowledged = !!book.draft && sheet.header?.acknowledgedDraftId === book.draft.id
+            if (book.draft || book.picks.length) books.push({ ...book, acknowledged, drawDate: sheet.header?.drawDate })
+          } catch (error) {
+            if (requested) throw error
+            unreadable++
+          }
         }
-        return books
+        return { books, unreadable }
       },
     }
-  })
+  }, requested === null)
 }
 
 // Check the expected version of each draft in the same transaction that
@@ -199,6 +216,7 @@ export function discardPastDraft(book: Book): Promise<number> {
     tx.objectStore('drafts').delete(draft.id)
     tx.objectStore('sheets').put({
       ...stamp, code: book.code, draftId: null, count: header.count, picksVersion: header.picksVersion,
+      drawDate: header.drawDate,
     })
     return stamp.version
   })
@@ -230,6 +248,7 @@ export async function copyPastDraft(previous: Book, target: Book, guard: () => v
         drafts.add({ ...stamp, code: target.code, data: draft })
         sheets.put({
           ...stamp, code: target.code, draftId: draft.id,
+          drawDate: current.saved?.drawDate,
           count: current.saved?.count ?? 0, picksVersion: current.saved?.picksVersion ?? 0,
         })
         sheets.put({ ...old.saved, acknowledgedDraftId: old.draft.id })
@@ -273,7 +292,7 @@ export function writeFavorites(book: Library) {
 // Draft changes advance the issue version without rewriting the confirmed entries.
 // Sheet changes atomically replace the ordered entries and consume only this draft.
 export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorites',
-  checkWindow?: () => void): Promise<number> {
+  checkWindow?: () => void, drawDate?: string): Promise<number> {
   validateBook(book)
   if (scope === 'favorites') return writeFavorites(book)
   const { code, draft } = book
@@ -307,6 +326,7 @@ export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorite
         }
         sheets.put({
           ...stamp, code, draftId: draft?.id ?? null,
+          drawDate: picks && drawDate ? drawDate : current?.drawDate,
           count: picks ? book.picks.length : count,
           picksVersion: picks ? stamp.version : picksVersion,
         })

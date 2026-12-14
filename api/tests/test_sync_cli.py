@@ -9,8 +9,9 @@ import httpx
 import pytest
 
 from app.main import create_app
-from app.publication import read_current
+from app.publication import exclusive, read_current
 from app.source import store_feed
+from app.sync import main
 
 API = Path(__file__).resolve().parents[1]
 ISSUE = {"code": "2026143", "sort_key": 1, "previous_code": None, "draw_date": "2026-12-13"}
@@ -58,6 +59,48 @@ def test_check_then_invalid_result_and_two_identical_deliveries(tmp_path):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_pause_cli_hides_only_the_target_and_uses_the_publication_lock(tmp_path, capsys):
+    store = tmp_path / "draws"
+    sync(store, json.loads((API / "examples/incoming.json").read_text(encoding="utf8")))
+    args = ["--store", str(store), "--pause", ISSUE["code"], "--expected-generation", "1", "--reason", "核查公告"]
+
+    def invoke(*flags, exit_code=0):
+        assert main([*args, *flags]) == exit_code
+        return json.loads(capsys.readouterr().out)
+
+    original = read_current(store)
+    assert invoke("--check")["status"] == "would_publish"
+    assert read_current(store) == original
+    with exclusive(store):
+        assert invoke(exit_code=3)["status"] == "busy"
+    for flags in (["--scheduled"], ["--approve", ISSUE["code"]], ["--input", "batch.json"],
+                  ["--reason", "  "], ["--extra-day", "2026-12-13"]):
+        assert invoke(*flags, exit_code=1)["status"] == "error"
+    assert read_current(store) == original
+    report = invoke()
+    assert (report["status"], report["generation"]) == ("published", 2)
+    assert report["pause"] == {"code": ISSUE["code"], "reason": "核查公告"}
+    assert report["events"] == [{"action": "paused", "code": ISSUE["code"], "version": 1}]
+    held = read_current(store)
+    assert held.issues[:-1] == original.issues[:-1]
+    assert held.issues[-1].revisions == original.issues[-1].revisions
+    assert invoke(exit_code=1)["status"] == "error"  # stale generation
+    assert read_current(store) == held
+
+    transport = httpx.ASGITransport(app=create_app(store_feed(store)))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        state = (await http.get("/api/v1/state")).json()
+        assert state["latest_draw"]["code"] == "2026142"
+        query = {"from": ISSUE["code"], "to": ISSUE["code"], "generation": 1}
+        assert (await http.get("/api/v1/draws", params=query)).status_code == 409
+        query["generation"] = 2
+        row, = (await http.get("/api/v1/draws", params=query)).json()["draws"]
+        assert state["pending_issues"] == [row]
+        assert row["result_state"] == "review" and row["reds"] == []
+        assert row["blue"] is row["version"] is row["result_checked_at"] is None
 
 
 @pytest.mark.anyio

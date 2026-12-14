@@ -27,9 +27,10 @@ type Props = {
   show: (view: BookView) => void
   review: (item: Entry | Favorite) => void
 }
+const guest = import.meta.env.MODE === 'guest'
 const titles = {
   tickets: '本期号码单', favorites: '常用号码', edit: '编辑选注', favorite: '收藏号码',
-  editFavorite: '编辑常用号码', check: '模拟核对', export: '图片预览',
+  editFavorite: '编辑常用号码', check: guest ? '' : '模拟核对', export: '图片预览',
 }
 const origins = { manual: '手选', random: '随机', mixed: '混合' }
 const format = (ticket: Ticket) => ticket.reds.map(digits).join(' ') + ' + ' + digits(ticket.blue)
@@ -79,7 +80,7 @@ function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: 
 function BookLinks({ controls, show, next, demo }: Props) {
   return <div className="book-links">
     <button onClick={() => show({ page: 'favorites' })}><Star size={16} />常用号码</button>
-    {!!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
+    {!guest && !!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
       <FlaskConical size={15} />模拟核对
     </button>}
     <ExportButtons sheet={controls.book} next={next} demo={demo} disabled={controls.blocked}
@@ -230,7 +231,7 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
     <SheetPreview sheet={view.sheet} back={back} />
   </Dialog>
   return <Dialog className="book-dialog" title={titles[view.page]} close={close}>
-    {view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
+    {!guest && view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
         {controls.readonly && (view.page === 'tickets' || view.page === 'edit') &&
