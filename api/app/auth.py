@@ -12,6 +12,7 @@ from fastapi import APIRouter, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
+from .account_rollout import TRIAL_EMAILS, AccountRoute, Stage
 from .auth_store import CODE_TTL, RESEND_SECONDS, SESSION_TTL, AuthError, AuthStore, Grant
 from .models import Model
 
@@ -19,6 +20,8 @@ TOKEN = r"^[A-Za-z0-9_-]{43}$"
 CSRF = r"^[0-9a-f]{64}$"
 CsrfHeader = Annotated[str, Header(alias="X-CSRF-Token", description="当前浏览器 GET /session 返回的 csrf")]
 ERRORS = {
+    "ACCOUNT_PAUSED": (503, "当前账号功能暂未开放，本机记录仍可使用。"),
+    "TRIAL_ONLY": (403, "仅可使用本机试用名单中的邮箱。"),
     "INVALID_EMAIL": (422, "请检查邮箱地址。"),
     "INVALID_QUERY": (422, "请检查输入后重试。"),
     "SESSION_CHANGED": (403, "登录状态已变化，请重新确认。"),
@@ -59,6 +62,7 @@ class RegistrationRequired(Model):
 
 class SessionStatus(Model):
     request_id: UUID
+    stage: Stage
     email: str | None
     csrf: str = Field(pattern=CSRF)
 
@@ -96,6 +100,18 @@ def masked(email: str) -> str:
     return email[:1] + "***@" + email.rsplit("@", 1)[1]
 
 
+def check_trial(request: Request, email: str) -> None:
+    if request.app.state.account_rollout is not None and email not in TRIAL_EMAILS:
+        raise AuthError("TRIAL_ONLY")
+
+
+def check_csrf(request: Request, csrf: str | None, *expected: str) -> None:
+    if (not csrf or not re.fullmatch(CSRF, csrf)
+            or request.headers.getlist("x-csrf-token") != [csrf]
+            or not any(hmac.compare_digest(value, csrf) for value in expected)):
+        raise AuthError("SESSION_CHANGED")
+
+
 class AuthService:
     def __init__(self, *, store: AuthStore, deliver: Callable[[str, str], None],
                  secret: bytes, origin: str):
@@ -106,50 +122,94 @@ class AuthService:
             raise ValueError("账号服务需要指定可信同源地址和独立密钥")
         self.store, self.deliver = store, deliver
         self.origin, self.host, self._secret = origin, parsed.netloc, secret
-        prefix = f"shicai-trial-{parsed.port}-" if trial else "__Host-shicai-"
+        self.legacy_prefix = f"shicai-trial-{parsed.port}-" if trial else None
+        prefix = f"shicai-trial-v2-{parsed.port}-" if trial else "__Host-shicai-"
         self.session_name, self.guest_name = prefix + "session", prefix + "guest"
-        self.options = dict(secure=not trial, httponly=True, samesite="lax",
-                            path="/api/v1" if trial else "/")
+        self.options = dict(secure=not trial, httponly=True, samesite="lax")
+        # Some local WebKit builds send cookies even on credentials: omit.
+        # Exclude public draws and replay by path. HTTPS __Host- requires /.
+        self.guest_paths = ("/api/v1/session", "/api/v1/auth") if trial else ("/",)
+        self.session_paths = (*self.guest_paths, "/api/v1/me") if trial else ("/",)
+
+    def retire_legacy_cookies(self, request: Request, response: Response) -> None:
+        if self.legacy_prefix:
+            for suffix in ("guest", "session"):
+                name = self.legacy_prefix + suffix
+                if name in request.cookies:
+                    response.delete_cookie(name, path="/api/v1", **self.options)
 
     def _csrf(self, scope: str, token: str) -> str:
         return hmac.digest(self._secret, f"csrf:{scope}:{token}".encode(), "sha256").hex()
 
-    def inspect(self, request: Request, csrf: str | None = None, *, account: bool = False):
+    def _browser(self, request: Request, *, account: bool = False) -> str:
+        if request.app.state.account_rollout is not None:
+            # Check again on the worker, after body parsing and any queue wait.
+            request.app.state.account_rollout.check()
         if request.query_params and not account:
             raise AuthError("INVALID_QUERY")
         if (request.headers.getlist("host") != [self.host]
                 or request.method != "GET" and request.headers.getlist("origin") != [self.origin]):
             raise AuthError("SESSION_CHANGED")
         token = request.cookies.get(self.session_name, "")
-        user = self.store.session(token) if re.fullmatch(TOKEN, token) else None
+        return token if re.fullmatch(TOKEN, token) else ""
+
+    def inspect(self, request: Request, csrf: str | None = None, *, account: bool = False):
+        token = self._browser(request, account=account)
+        user = self.store.session(token) if token else None
+        if token and request.app.state.account_rollout is not None:
+            # A stage change can start while waiting on the identity store.
+            # Don't start a second transaction with the old permissions.
+            request.app.state.account_rollout.check()
         # Private reads must bind to the same session as the tab. A different
         # tab may have changed the cookie even if the masked emails match.
         if account and not user:
             raise AuthError("SESSION_CHANGED")
+        if user and (account or request.method != "DELETE"):
+            check_trial(request, user.email)
         if account or request.method != "GET":
             guest = request.cookies.get(self.guest_name, "")
-            expected = self._csrf("user", token) if user else self._csrf("guest", guest)
-            if (not user and not re.fullmatch(TOKEN, guest)
-                    or not csrf or not re.fullmatch(CSRF, csrf)
-                    or request.headers.getlist("x-csrf-token") != [csrf]
-                    or not hmac.compare_digest(expected, csrf)):
+            if not user and not re.fullmatch(TOKEN, guest):
                 raise AuthError("SESSION_CHANGED")
+            check_csrf(request, csrf, self._csrf("user", token) if user else self._csrf("guest", guest))
             if user and not account and request.method != "DELETE":
                 raise AlreadyLoggedIn()
         return user, token
+
+    def paused(self, request: Request, response: Response) -> SessionStatus:
+        # No store lookup or account identity while paused. A different
+        # CSRF scope permits logout only and stays bound to this cookie.
+        token = self._browser(request)
+        if not token:
+            return self.guest(request, response)
+        return SessionStatus(request_id=request.state.request_id, stage="off", email=None,
+                             csrf=self._csrf("logout", token))
+
+    def revoke(self, request: Request, csrf: str) -> None:
+        if request.state.account_stage == "off" and (token := self._browser(request)):
+            check_csrf(request, csrf, self._csrf("logout", token), self._csrf("user", token))
+            self.store.logout(token)
+        else:
+            user, token = self.inspect(request, csrf)
+            if user:
+                self.store.logout(token)
 
     def guest(self, request: Request, response: Response, *, rotate=False) -> SessionStatus:
         nonce = request.cookies.get(self.guest_name, "")
         if rotate or not re.fullmatch(TOKEN, nonce):
             nonce = secrets.token_urlsafe(32)
-            response.set_cookie(self.guest_name, nonce, **self.options)
-        return SessionStatus(request_id=request.state.request_id, email=None, csrf=self._csrf("guest", nonce))
+            for path in self.guest_paths:
+                response.set_cookie(self.guest_name, nonce, path=path, **self.options)
+        return SessionStatus(request_id=request.state.request_id, stage=request.state.account_stage,
+                             email=None, csrf=self._csrf("guest", nonce))
 
     def login(self, request: Request, response: Response, grant: Grant) -> SessionStatus:
+        check_trial(request, grant.email)
         if not grant.token or not re.fullmatch(TOKEN, grant.token):
             raise AuthError("AUTH_UNAVAILABLE")
-        response.set_cookie(self.session_name, grant.token, max_age=SESSION_TTL, **self.options)
-        return SessionStatus(request_id=request.state.request_id, email=masked(grant.email),
+        for path in self.session_paths:
+            response.set_cookie(self.session_name, grant.token, path=path, max_age=SESSION_TTL, **self.options)
+        return SessionStatus(request_id=request.state.request_id, stage=request.state.account_stage,
+                             email=masked(grant.email),
                              csrf=self._csrf("user", grant.token))
 
 
@@ -178,17 +238,21 @@ def add_auth_routes(app: FastAPI, service: AuthService | None) -> None:
         return service
 
     app.add_exception_handler(AuthError, auth_failure)
-    router = APIRouter(prefix="/api/v1", responses={
+    router = APIRouter(prefix="/api/v1", route_class=AccountRoute, responses={
         status: {"model": AuthFailure} for status in (400, 403, 409, 422, 429, 503)
     })
 
     @router.get("/session", operation_id="getSession", summary="核实会话并取得本次操作凭据")
     def session(request: Request, response: Response) -> SessionStatus:
         auth = configured()
+        auth.retire_legacy_cookies(request, response)
+        if request.state.account_stage == "off":
+            return auth.paused(request, response)
         user, token = auth.inspect(request)
         if not user:
             return auth.guest(request, response)
-        return SessionStatus(request_id=request.state.request_id, email=masked(user.email),
+        return SessionStatus(request_id=request.state.request_id, stage=request.state.account_stage,
+                             email=masked(user.email),
                              csrf=auth._csrf("user", token))
 
     @router.post("/auth/code", operation_id="sendCode", summary="获取邮箱验证码")
@@ -196,6 +260,7 @@ def add_auth_routes(app: FastAPI, service: AuthService | None) -> None:
         auth = configured()
         auth.inspect(request, x_csrf_token)
         email = normalize_email(body.email)
+        check_trial(request, email)
         challenge, code = auth.store.issue(email)
         try:
             auth.deliver(email, code)
@@ -212,6 +277,7 @@ def add_auth_routes(app: FastAPI, service: AuthService | None) -> None:
         auth.inspect(request, x_csrf_token)
         grant = auth.store.verify(UUID(body.challenge_id), body.code)
         if grant.registration_token:
+            check_trial(request, grant.email)
             return RegistrationRequired(request_id=request.state.request_id,
                                         registration_token=grant.registration_token)
         return auth.login(request, response, grant)
@@ -226,10 +292,9 @@ def add_auth_routes(app: FastAPI, service: AuthService | None) -> None:
     @router.delete("/session", operation_id="logout", summary="撤销当前设备的会话")
     def logout(request: Request, response: Response, x_csrf_token: CsrfHeader) -> SessionStatus:
         auth = configured()
-        user, token = auth.inspect(request, x_csrf_token)
-        if user:
-            auth.store.logout(token)
-        response.delete_cookie(auth.session_name, **auth.options)
+        auth.revoke(request, x_csrf_token)
+        for path in auth.session_paths:
+            response.delete_cookie(auth.session_name, path=path, **auth.options)
         return auth.guest(request, response, rotate=True)
 
     app.include_router(router)

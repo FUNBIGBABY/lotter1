@@ -815,6 +815,11 @@ export interface components {
              * Format: uuid
              */
             request_id: string;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "off" | "login" | "import" | "write";
         };
         /** SheetHistory */
         SheetHistory: {

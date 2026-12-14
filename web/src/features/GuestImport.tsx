@@ -115,8 +115,8 @@ function PreviewOptions({ preview: { plan, local, issue }, choices, onChange }: 
   </>
 }
 
-export function GuestImport({ automatic, email, csrf, sync, issue, guard, close }: Props & {
-  automatic: boolean; email: string; csrf: string
+export function GuestImport({ automatic, importOnly, email, csrf, sync, issue, guard, close }: Props & {
+  automatic: boolean; importOnly: boolean; email: string; csrf: string
 }) {
   const snapshot = useSyncExternalStore(sync.subscribe, sync.getSnapshot)
   const [attempt, setAttempt] = useState(0)
@@ -142,7 +142,8 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
       if (automatic && !attempt) await sync.flush()
       else await sync.refresh()
       signal.throwIfAborted()
-      const { items, cursor, status } = sync.getSnapshot()
+      const { items, cursor, status, pending } = sync.getSnapshot()
+      if (importOnly && pending) throw new AccountError('账号有待同步的修改，请在恢复写入并完成同步后重新预览。')
       if (cursor === undefined || status !== 'ready') {
         throw new AccountError('请先联网并完成账号同步，再重新预览。')
       }
@@ -158,7 +159,7 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
       if (!signal.aborted) setError(reason instanceof AccountError ? reason.message : '无法完整读取本机记录，请检查浏览器存储。')
     })
     return () => controller.abort()
-  }, [attempt, sync, csrf, automatic])
+  }, [attempt, sync, csrf, automatic, importOnly])
 
   const selected = preview && chooseRecords(preview.plan, choices)
   const count = selected ? countRecords(selected) : 0
@@ -219,7 +220,7 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
   return <Dialog title="导入本机记录" className="import-dialog" close={close} busy={busy}>
     <div className="import-body" key={receipt ? 'receipt' : pending ? 'pending' : 'preview'}>
       <div className="import-destination"><Cloud size={17} />导入到 <strong>{email}</strong></div>
-      {receipt ? <ImportReceipt {...receipt} /> : pending ? <>
+      {receipt ? <ImportReceipt {...receipt} importOnly={importOnly} /> : pending ? <>
         <p role="alert">{busy ? '正在核对上次导入…' : error || '上次导入未收到完整回执。'}</p>
         <p>重试只发送上次确认的内容。已处理的记录不会重复写入，截止后不会补录选号或草稿。</p>
         <p className="import-footnote">{sync.imports.volatile ? '重试信息仅在此页面可用，请勿刷新。' :

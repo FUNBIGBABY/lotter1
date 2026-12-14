@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHistory, type Draft } from '../domain/picker'
-import { PendingSync } from './pendingSync'
+import { discardAccountJournals, hasPendingSync, PendingSync } from './pendingSync'
 import type { Edit, Values } from './syncApi'
 import { historyRemoved, slot, SyncReplica } from './syncReplica'
 
@@ -152,6 +152,42 @@ it('recovers a lost response after reload with the original id and never restore
   await second.flush()
   expect(writes()[2].body.base_version).toBe(2)
   expect(writes()[2].body.request_id).not.toBe(original.body.request_id)
+})
+
+it('finishes encrypting on pause and holds edits through import mode until a fresh write-stage pull', async () => {
+  network.mockResolvedValueOnce(page(0, [], true))
+  const replica = await open()
+  window.dispatchEvent(new Event('offline'))
+  replica.set('draft', code, draft(4))
+  listeners.pop()!()
+  // Stop before Web Crypto completes. Neither suspension nor later clicks
+  // from the unmounted account workspace may clear the original edit.
+  replica.set('draft', code, draft(5))
+  await vi.waitFor(() => expect(hasPendingSync()).toBe(true))
+  expect((await new PendingSync(csrf).read())[0].value).toEqual(draft(4))
+
+  network.mockResolvedValueOnce(page(1, [star(1, favorite)]))
+  const stop = replica.start('import')
+  await replica.flush()
+  replica.set('draft', code, draft(6))
+  expect(replica.getSnapshot()).toMatchObject({ cursor: 1, pending: 1 })
+  expect(writes()).toHaveLength(0)
+  stop()
+  network.mockResolvedValueOnce(page(1, [])).mockResolvedValueOnce(accepted(2, scratch(2, draft(4))))
+  listeners.push(replica.start('write'))
+  await replica.flush()
+  expect(network.mock.calls.at(-2)?.[0]).toBe(changes + '?after=1')
+  expect(writes()).toMatchObject([{ body: { base_version: 0, value: draft(4) } }])
+  expect(hasPendingSync()).toBe(false)
+})
+
+it('drops both encrypted journals on paused logout without touching guest storage', async () => {
+  storage.set('guest', 'local')
+  await new PendingSync(csrf).save([draft(3)])
+  await new PendingSync(csrf, 'import').save([favorite])
+  expect(storage.size).toBe(3)
+  discardAccountJournals()
+  expect([...storage.entries()]).toEqual([['guest', 'local']])
 })
 
 it('cannot read or submit the previous session’s pending data after switching accounts', async () => {

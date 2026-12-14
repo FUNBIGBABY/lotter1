@@ -2,9 +2,11 @@ import type { components } from './api.generated'
 import { AccountError, accountRequest } from './accountRequest'
 
 type Api = components['schemas']
-export type AuthSession = Pick<Api['SessionStatus'], 'email' | 'csrf'>
+export type AuthSession = Pick<Api['SessionStatus'], 'email' | 'csrf' | 'stage'>
 
 const messages = {
+  ACCOUNT_PAUSED: '账号功能正在调整，请稍后重试。本机记录不受影响。',
+  TRIAL_ONLY: '请使用本机试用名单中的邮箱。',
   INVALID_EMAIL: '请检查邮箱地址。',
   INVALID_QUERY: '请检查输入后重试。',
   CODE_INVALID: '验证码有误，请检查后重试。',
@@ -33,11 +35,12 @@ function request<T>(path: string, signal?: AbortSignal, csrf?: string, input?: I
 }
 
 function sessionOf(value: Api['SessionStatus'], signedIn?: boolean): AuthSession {
-  const { email, csrf } = value
-  if (typeof csrf !== 'string' || !/^[a-f0-9]{64}$/.test(csrf) ||
+  const { email, csrf, stage } = value
+  if (!['off', 'login', 'import', 'write'].includes(stage) || (stage === 'off' && email !== null) ||
+      typeof csrf !== 'string' || !/^[a-f0-9]{64}$/.test(csrf) ||
       (email !== null && (typeof email !== 'string' || !/^.\*\*\*@[^@\s]+$/.test(email))) ||
       (signedIn !== undefined && signedIn !== (email !== null))) throw new AuthFailure('AUTH_UNAVAILABLE')
-  return { email, csrf }
+  return { email, csrf, stage }
 }
 
 export async function getSession(signal?: AbortSignal) {

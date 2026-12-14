@@ -1,6 +1,17 @@
 // Only unsent operations survive a refresh in the same tab. The decryption
 // key is derived from the live session, never written to browser storage.
 const encode = new TextEncoder()
+const keys = { pending: 'shicai-pending-v1', import: 'shicai-import-v1' }
+
+// Logout must work even after reloading a paused tab without a decryption key.
+export function hasPendingSync() {
+  try { return !!sessionStorage.getItem(keys.pending) } catch { return false }
+}
+export function discardAccountJournals() {
+  try {
+    for (const key of Object.values(keys)) sessionStorage.removeItem(key)
+  } catch { /* Storage may be disabled. */ }
+}
 const bytes = (text: string) => Uint8Array.from(atob(text), s => s.charCodeAt(0))
 function base64(data: Uint8Array) {
   let text = ''
@@ -12,7 +23,7 @@ export class PendingSync {
   private key?: Promise<CryptoKey>
   private generation = 0
   constructor(private readonly csrf: string, private readonly scope: 'pending' | 'import' = 'pending') {}
-  private get storageKey() { return 'shicai-' + this.scope + '-v1' }
+  private get storageKey() { return keys[this.scope] }
   private sessionKey() {
     return this.key ??= crypto.subtle.digest('SHA-256', encode.encode('shicai-' + this.scope + ':' + this.csrf))
       .then(raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']))

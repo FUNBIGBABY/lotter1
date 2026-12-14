@@ -7,6 +7,8 @@ import { savePersonal, checkReconnect, checkArchive, synced } from './check-sync
 import { checkImports } from './check-imports.mjs'
 import { checkRetry } from './check-retry.mjs'
 import { checkDeletion } from './check-deletion.mjs'
+import { checkRollout } from './check-rollout.mjs'
+import { checkBoundaries } from './check-boundaries.mjs'
 
 const [engine, origin, inbox, suite = '--sheets'] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -18,7 +20,14 @@ async function fixture(action) {
   process.stdout.write(action + '\n')
   expect((await replies.next()).value).toBe('ok')
 }
-const checks = { '--retry': checkRetry, '--imports': checkImports, '--sheets': checkSheets, '--deletion': checkDeletion }
+const checks = {
+  '--sheets': checkSheets,
+  '--imports': checkImports,
+  '--retry': checkRetry,
+  '--deletion': checkDeletion,
+  '--rollout': checkRollout,
+  '--boundaries': checkBoundaries,
+}
 if (!Object.hasOwn(checks, suite)) throw new Error('Unknown account exercise')
 const output = 'test-results/' + suite.slice(2) + '-' + engine + '/'
 await mkdir(output, { recursive: true })
@@ -36,7 +45,7 @@ const ready = async p => {
   await expect(button(p, '加入账号号码单')).toBeEnabled()
   await expect(p.locator('.selection')).not.toHaveAttribute('inert', '')
 }
-async function device(width) {
+async function device(width, issue = '2026142') {
   const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: width < 500, hasTouch: width < 500 })
   context.setDefaultTimeout(10000)
   context.on('page', page => page.on('pageerror', e => errors.push(e.name)))
@@ -49,7 +58,7 @@ async function device(width) {
   })
   const p = await context.newPage()
   await p.goto(origin)
-  await expect(row(p)).toHaveAttribute('data-code', '2026142')
+  if (issue) await expect(row(p)).toHaveAttribute('data-code', issue)
   return p
 }
 async function signIn(p, address, isNew) {
@@ -264,7 +273,7 @@ async function checkSheets() {
 }
 
 try {
-  await checks[suite]({ device, signIn, login, logout, ready, fixture, shot })
+  await checks[suite]({ device, signIn, login, logout, ready, fixture, shot, refresh })
   expect(errors).toEqual([])
   process.stdout.write('done\n')
 } finally {

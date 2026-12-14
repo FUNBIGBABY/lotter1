@@ -6,7 +6,8 @@ const csrf = 'f'.repeat(64)
 const challenge = crypto.randomUUID()
 const proof = 'x'.repeat(43)
 const address = 'pick+1@example.invalid'
-const loggedIn = { email: 'p***@example.invalid', csrf }
+const loggedIn = { email: 'p***@example.invalid', csrf, stage: 'write' }
+const guest = { email: null, csrf, stage: 'login' }
 
 function reply(data: unknown, status = 200) {
   const id = crypto.randomUUID()
@@ -21,14 +22,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 it('keeps signup explicit and sends only the fields of each step', async () => {
-  fetchMock.mockResolvedValueOnce(reply({ email: null, csrf }))
+  fetchMock.mockResolvedValueOnce(reply(guest))
     .mockResolvedValueOnce(reply({ challenge_id: challenge, expires_in: 300, resend_in: 60 }))
     .mockResolvedValueOnce(reply({ registration_token: proof }))
-  expect(await getSession()).toEqual({ email: null, csrf })
+  expect(await getSession()).toEqual(guest)
   expect(await sendCode(address, csrf)).toEqual({ challengeId: challenge, expiresIn: 300, resendIn: 60 })
   expect(await verifyCode(challenge, '023456', csrf)).toEqual({ registrationToken: proof })
   expect(fetchMock).toHaveBeenCalledTimes(3)
-  fetchMock.mockResolvedValueOnce(reply(loggedIn)).mockResolvedValueOnce(reply({ email: null, csrf }))
+  fetchMock.mockResolvedValueOnce(reply(loggedIn)).mockResolvedValueOnce(reply(guest))
   expect(await register(proof, csrf)).toEqual(loggedIn)
   expect((await logout(csrf)).email).toBeNull()
   expect(fetchMock.mock.calls.map(([url, config]) => {
@@ -63,10 +64,36 @@ it('rejects responses with lost request identity, wrong cache policy or unmasked
   missing.headers.delete('X-Request-ID')
   const cached = reply(loggedIn)
   cached.headers.set('Cache-Control', 'public')
-  for (const value of [missing, cached, reply({ email: address, csrf }), reply({ email: null, csrf: '' })]) {
+  for (const value of [missing, cached, reply({ ...guest, email: address }), reply({ ...guest, csrf: '' })]) {
     fetchMock.mockResolvedValueOnce(value)
     await expect(getSession()).rejects.toBeInstanceOf(AuthFailure)
   }
+})
+
+it('requires an explicit known stage and never accepts an identity while paused', async () => {
+  for (const wrong of [{ email: null, csrf }, { ...guest, stage: 'all' }, { ...loggedIn, stage: 'off' }]) {
+    fetchMock.mockResolvedValueOnce(reply(wrong))
+    await expect(getSession()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' })
+  }
+  for (const valid of [{ ...guest, stage: 'off' }, { ...loggedIn, stage: 'import' }]) {
+    fetchMock.mockResolvedValueOnce(reply(valid))
+    expect(await getSession()).toEqual(valid)
+  }
+})
+
+it('signals a pause on rejected actions without recursively rechecking a paused session read', async () => {
+  const events = Object.assign(new EventTarget(), { setTimeout, clearTimeout })
+  vi.stubGlobal('window', events)
+  const paused = vi.fn()
+  events.addEventListener('shicai-account-paused', paused)
+  const response = () => reply({ error: { code: 'ACCOUNT_PAUSED' } }, 503)
+  fetchMock.mockResolvedValueOnce(response()).mockResolvedValueOnce(response())
+    .mockResolvedValueOnce(reply({ error: { code: 'TRIAL_ONLY', message: address } }, 403))
+  await expect(sendCode(address, csrf)).rejects.toMatchObject({ code: 'ACCOUNT_PAUSED' })
+  expect(paused).toHaveBeenCalledOnce()
+  await expect(getSession()).rejects.toMatchObject({ code: 'ACCOUNT_PAUSED' })
+  await expect(sendCode(address, csrf)).rejects.toMatchObject({ code: 'TRIAL_ONLY', message: '请使用本机试用名单中的邮箱。' })
+  expect(paused).toHaveBeenCalledOnce()
 })
 
 it('ignores a late response after cancellation', async () => {

@@ -14,12 +14,13 @@ from unittest.mock import patch
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
+from app.account_rollout import AccountRollout, OPERATIONS, Stage
 from app.auth import AuthService, masked
 from app.auth_store import AuthStore
 from app.db_draws import read_snapshot, write_snapshot
-from app.guest import follow_release
 from app.main import create_app
 from app.models import BEIJING, Snapshot
 from app.sheet_store import SheetStore
@@ -29,29 +30,43 @@ from tests.native_postgres import API, Cluster, temporary_postgres
 WEB = API.parent / "web"
 
 
-def publish_trial(cluster: Cluster, *, cutoff: bool = False):
+def publish_trial(cluster: Cluster, *, cutoff: bool = False, reveal: bool = False):
     """Install the sample or move its adjacent windows together in the real trial database."""
     with cluster.connect("shicai_sync") as conn, conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(1936222563, 2)")
-        if cutoff:
+        if cutoff or reveal:
             # Finish in-flight confirmations before choosing the new boundary.
             conn.execute("SELECT code FROM shicai.issue WHERE schedule_state='verified' ORDER BY sort_key FOR UPDATE")
         now = conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(BEIJING)
-        if cutoff:
+        if cutoff or reveal:
             sample = read_snapshot(conn)
             if sample is None:
                 raise RuntimeError("Trial schedule has not been initialized")
             current, upcoming = sample.issues[-2:]
-            if current.cutoff_at <= now:
+            if reveal:
+                if current.cutoff_at > now:
+                    raise ValueError("Close the trial issue before publishing its result")
+                if current.result_state == "verified":
+                    return
+                # The natural cutoff can also elapse without a console command.
+                current.sealed_at = current.sealed_at or current.cutoff_at
+                result = sample_feed("published").read().issues[-2]
+                current.revisions = result.revisions
+                current.revisions[0].checked_at = now
+                current.result_state = result.result_state
+                current.active_version = result.active_version
+            elif current.cutoff_at <= now:
                 return
-            current.cutoff_at = current.sealed_at = upcoming.selection_from = now
-            current.schedule_checked_at = upcoming.schedule_checked_at = now
+            else:
+                current.cutoff_at = current.sealed_at = upcoming.selection_from = now
+                current.schedule_checked_at = upcoming.schedule_checked_at = now
             sample.generation += 1
         else:
             sample = sample_feed("before").read()
-            # Move every date by whole days. The original 48-hour selection
-            # window will have between 1 and 25 hours left when the trial starts.
-            shift = timedelta(days=(now + timedelta(hours=1) - sample.issues[-2].cutoff_at).days + 1)
+            # Keep the target on today's Beijing date so even a late-evening
+            # rehearsal can publish it immediately after a manual cutoff.
+            current, upcoming = sample.issues[-2:]
+            shift = now.date() - current.draw_date
             for issue in sample.issues:
                 issue.draw_date += shift
                 for field in ("selection_from", "cutoff_at", "schedule_checked_at",
@@ -60,6 +75,7 @@ def publish_trial(cluster: Cluster, *, cutoff: bool = False):
                         setattr(issue, field, stamp + shift)
                 for revision in issue.revisions:
                     revision.checked_at += shift
+            current.cutoff_at = upcoming.selection_from = now + timedelta(hours=2)
         sample.published_at = now
         write_snapshot(conn, sample)
 
@@ -76,11 +92,11 @@ def trial_feed(cluster: Cluster) -> Feed:
     return Feed("sample", read, lambda: datetime.now(BEIJING))
 
 
-def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, suite: str):
+def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, suite: str, rollout: AccountRollout):
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
     script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
-    if suite in ("imports", "retry", "deletion"):
+    if suite in ("imports", "retry", "deletion", "rollout", "boundaries"):
         args.append("--" + suite)
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -96,6 +112,10 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
                         """)
                 elif action == "cutoff":
                     publish_trial(cluster, cutoff=True)
+                elif action == "reveal" and suite == "boundaries":
+                    publish_trial(cluster, reveal=True)
+                elif action in OPERATIONS and suite == "rollout":
+                    rollout.set_stage(action)
                 elif action == "queue-cutoff" and suite == "sheets":
                     # Hold the account lock before the browser starts its final
                     # edit. Publish the cutoff only when the edit is queued.
@@ -141,9 +161,17 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "imports": (2, 0, 1, 2, 1, 1, 1),
             "retry": (2, 0, 1, 1, 2, 2, 1),
             "deletion": (2, 0, 2, 2, 2, 3, 0),
+            "rollout": (2, 0, 1, 1, 2, 1, 2),
+            "boundaries": (1, 0, 2, 1, 0, 2, 6),
         }[suite]
         if counts != expected:
-            raise RuntimeError("Unexpected session or private data remaining after the trial")
+            raise RuntimeError(f"Unexpected trial counts: {counts} (expected {expected})")
+        if suite in ("rollout", "boundaries"):
+            marks, receipts = conn.execute("""
+                SELECT (SELECT count(*) FROM shicai.mark), (SELECT count(*) FROM shicai.import_receipt)
+            """).fetchone()
+            if marks != 2 or receipts != (4 if suite == "rollout" else 0):
+                raise RuntimeError(f"Unexpected trial marks or receipts: {marks}, {receipts}")
         if suite == "retry":
             receipts = conn.execute("""
                 SELECT (SELECT count(*) FROM shicai.mark),
@@ -165,7 +193,11 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if deleted != (2, 2, 1, 4, 3, 10):
                 raise RuntimeError("Unexpected deletion events, remaining marks or retained import keys")
-    if suite == "deletion":
+    if suite == "boundaries":
+        print(f"{browser} OK: A13/A18, 2 sheets, 6 picks, 1 draft, 2 analyses, 2 marks")
+    elif suite == "rollout":
+        print(f"{browser} OK: staged access and recovery, 2 accounts, 0 sessions, 2 picks, 4 imports")
+    elif suite == "deletion":
         print(f"{browser} OK: A22/A28/A29, 2 deleted sheets, 0 picks, 2 drafts, 2 favorites, 3 analyses, 4 marks")
     elif suite == "retry":
         print(f"{browser} OK: A27, 2 accounts, 0 sessions, 1 pick, 1 draft, 2 favorites, 2 analyses, 4 marks")
@@ -178,9 +210,10 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
 
 
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
-        check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None):
+        check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None,
+        check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off"):
     suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
-              "retry": check_retry, "deletion": check_deletion}
+              "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout, "boundaries": check_boundaries}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
     public = WEB / "dist-sync"
     if not (public / "index.html").is_file() or public.is_symlink():
@@ -205,7 +238,19 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
         auth = AuthService(store=AuthStore(cluster.dsn("shicai_auth"), secret),
                            deliver=deliver, secret=secret, origin=origin)
         sheets = SheetStore(cluster.dsn("shicai_app"), secrets.token_bytes(32))
-        app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, check_entry=follow_release(None))
+        rollout = AccountRollout("write" if browser and not check_rollout else stage)
+        app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, rollout=rollout)
+        if check_boundaries:
+            # Verify the browser omits credentials on the wire, independently
+            # of the replay handlers (which never inspect account identity).
+            @app.middleware("http")
+            async def require_anonymous_replay(request, call_next):
+                if request.url.path.startswith("/api/v1/replay/") and any(
+                    key in request.headers for key in ("cookie", "x-csrf-token", "authorization")
+                ):
+                    return Response(status_code=403)
+                return await call_next(request)
+
         app.mount("/", StaticFiles(directory=public, html=True, follow_symlink=False))
         server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False, log_level="warning"))
         worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -217,15 +262,28 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
                     raise RuntimeError("Preview did not start")
                 time.sleep(0.05)
             if browser and suite:
-                browser_check(browser, cluster, origin, inbox, suite=suite)
+                browser_check(browser, cluster, origin, inbox, suite=suite, rollout=rollout)
             else:
                 print(f"Local preview: {origin}/\nSimulated inbox: {inbox}\n"
-                      "Type cutoff and press Enter to close 2026142. Ctrl+C to stop and discard.", flush=True)
+                      f"Account stage: {rollout.stage}. Type off, login, import or write, then refocus the page.\n"
+                      "Type cutoff to close 2026142, then reveal to publish it. Ctrl+C to stop and discard.", flush=True)
                 while worker.is_alive():
                     try:
-                        if input().strip() == "cutoff":
+                        action = input().strip()
+                        if action in OPERATIONS:
+                            rollout.set_stage(action)
+                            print(f"Account stage: {rollout.stage}. Refocus the page.", flush=True)
+                        elif action == "cutoff":
                             publish_trial(cluster, cutoff=True)
                             print("2026142 closed. Refresh the page to select 2026143.", flush=True)
+                        elif action == "reveal":
+                            try:
+                                publish_trial(cluster, reveal=True)
+                                print("2026142 published. Refresh to try replay.", flush=True)
+                            except ValueError as error:
+                                print(error, flush=True)
+                        else:
+                            print(f"Account stage: {rollout.stage}. Use off, login, import, write, cutoff or reveal.", flush=True)
                     except EOFError:
                         while worker.is_alive():
                             worker.join(timeout=1)
@@ -242,9 +300,12 @@ if __name__ == "__main__":
     parser.add_argument("--pg-bin", required=True, type=Path)
     parser.add_argument("--port", type=int, default=5188)
     checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--stage", choices=OPERATIONS, default="off", help="Initial interactive trial stage")
     checks.add_argument("--check", choices=("chrome", "webkit"), help="Run the A16 browser checks and exit")
     checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Check account sheets and sync")
     checks.add_argument("--check-imports", choices=("chrome", "webkit"), help="Check guest preview and draft conflicts")
     checks.add_argument("--check-retry", choices=("chrome", "webkit"), help="Check per-item receipts and interrupted imports")
     checks.add_argument("--check-deletion", choices=("chrome", "webkit"), help="Check history deletion across devices")
+    checks.add_argument("--check-rollout", choices=("chrome", "webkit"), help="Check staged access and recovery")
+    checks.add_argument("--check-boundaries", choices=("chrome", "webkit"), help="Check account replay and cutoff")
     run(**vars(parser.parse_args()))

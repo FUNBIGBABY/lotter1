@@ -10,6 +10,7 @@
   background: #fff6ef;
 }
 .account-entry:hover { background: #ffebdd; }
+.account-entry[data-stage=off] { color: #795640; border-color: #ead8c8; }
 .sheet-destinations,
 .sheet-destinations [role=group] {
   display: flex;
@@ -78,6 +79,7 @@
 .account-header button { margin: -4px -6px -4px auto; width: 40px; height: 40px; }
 .account-dialog p { display: flex; align-items: flex-start; gap: 8px; line-height: 1.65; color: #6a5d54; }
 .account-dialog p svg { color: #aa613b; margin-top: 2px; }
+.account-dialog p + p { margin-top: 8px; }
 .account-dialog .account-switch-note { font-size: 12px; margin-top: 18px; }
 .account-switch-note + .account-actions { margin-top: 10px; }
 .account-dialog label { display: block; margin: 20px 0 7px; font-weight: 600; }

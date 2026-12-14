@@ -90,7 +90,14 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
     setState(previous => ({ sheet: previous.sheet, loading: true }))
     try {
       const sheet = await getSheet(code, token, request.signal)
-      if (!request.signal.aborted) setState({ sheet })
+      if (request.signal.aborted) return
+      const pending = sync?.pendingSheet
+      if (pending && pending.code === code && !sheet.closed) {
+        setState({ sheet, pending, problem: '上次号码单操作尚未确认。可按原请求重试，不会重复写入。' })
+      } else {
+        if (sync) sync.pendingSheet = undefined
+        setState({ sheet })
+      }
     } catch {
       if (!request.signal.aborted) setState(previous => ({
         sheet: previous.sheet, problem: '未能读取最新号码单，请检查网络后重试。', blocked: true,
@@ -163,12 +170,14 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
       }
     }
     const { change } = operation
+    sync.pendingSheet = { code, change }
     const request = new AbortController()
     active.current = request
     setState({ sheet, saving: true })
     try {
       const result = await writeSheet(code, csrf, change, request.signal)
       if (request.signal.aborted) return '登录状态已变化'
+      sync.pendingSheet = undefined
       // A replay may return a newer sheet. Never reconstruct it from the old request.
       const deleted = change.action === 'remove' && result.sheet.version === sheet.version + 1
         ? sheet.picks.find(entry => entry.id === change.id) : undefined
@@ -184,6 +193,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
         setState({ sheet, pending: operation, problem: message })
         return message
       }
+      sync.pendingSheet = undefined
       if (error.code === 'ISSUE_CLOSED' || error.code === 'SCHEDULE_UNKNOWN') session?.refresh()
       if (error.code === 'DRAFT_CONFLICT') void sync.refresh()
       setState({ sheet, problem: error.message, blocked: !['DUPLICATE_PICK', 'INVALID_PICK'].includes(error.code) })

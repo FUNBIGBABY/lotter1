@@ -22,6 +22,9 @@ export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | '
         response.headers.get('Cache-Control') !== 'no-store') throw failure()
     if (!response.ok) {
       const { code, retry_after: retry } = body.error ?? {}
+      if (code === 'ACCOUNT_PAUSED' && path !== 'session') {
+        window.dispatchEvent(new Event('shicai-account-paused'))
+      }
       throw failure(typeof code === 'string' ? code : undefined,
         Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined)
     }

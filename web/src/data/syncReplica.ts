@@ -1,7 +1,7 @@
 import { newId } from '../domain/book'
 import { PendingSync } from './pendingSync'
 import { ImportSession } from './importSession'
-import type { HistoryDeletion } from './sheetApi'
+import type { HistoryDeletion, SheetChange } from './sheetApi'
 import { getChanges, SyncError, writeChange, type Change, type Edit, type Entity, type Values } from './syncApi'
 
 export type Pending = Omit<Edit, 'request_id'> & {
@@ -26,6 +26,9 @@ export class SyncReplica {
   private queue = new Map<string, Pending>()
   private journal: PendingSync
   readonly imports: ImportSession
+  // A formal pick needs explicit retry. Keep at most the current issue's
+  // unacknowledged request in this tab, separate from the automatic queue.
+  pendingSheet?: { code: string; change: SheetChange }
   private cursor?: number
   private deletionGeneration = 0
   private offline = false
@@ -35,6 +38,7 @@ export class SyncReplica {
   private controller?: AbortController
   private pull = false
   private restored = false
+  private mode?: 'write' | 'import'
   private snapshot = this.build()
   constructor(private readonly csrf: string) {
     this.journal = new PendingSync(csrf)
@@ -63,35 +67,32 @@ export class SyncReplica {
     this.snapshot = this.build()
     for (const fn of this.listeners) fn()
   }
-  start() {
+  start(mode: 'write' | 'import' = 'write') {
+    this.mode = mode
     const controller = new AbortController()
     this.controller = controller
     const visible = () => { if (!document.hidden) void this.refresh() }
     const offline = () => { this.offline = true; this.publish() }
-    const leave = (event: BeforeUnloadEvent) => {
-      if (!this.queue.size) return
-      event.preventDefault()
-      event.returnValue = true
-    }
     const timer = window.setInterval(visible, 30000)
     window.addEventListener('online', this.refresh)
     window.addEventListener('offline', offline)
-    window.addEventListener('beforeunload', leave)
     document.addEventListener('visibilitychange', visible)
     void this.refresh()
     return () => {
       controller.abort()
       this.controller = undefined
       this.active = undefined
-      this.journal.cancel()
+      // Let an in-progress encrypted save finish on suspension. Only an
+      // actual logout or identity change may invalidate it via forget().
+      this.mode = undefined
       window.clearInterval(timer)
       window.removeEventListener('online', this.refresh)
       window.removeEventListener('offline', offline)
-      window.removeEventListener('beforeunload', leave)
       document.removeEventListener('visibilitychange', visible)
     }
   }
   forget() {
+    this.pendingSheet = undefined
     this.journal.clear()
     this.imports.clear()
   }
@@ -102,6 +103,7 @@ export class SyncReplica {
     return this.flush()
   }
   set<K extends Entity>(entity: K, key: string, value: Values[K] | null) {
+    if (this.mode !== 'write') return
     const id = slot(entity, key)
     const previous = this.queue.get(id)
     if (!previous?.flight && value === null && !this.rows.get(id)?.value) {
@@ -116,6 +118,7 @@ export class SyncReplica {
     void this.flush()
   }
   resolve(change: Pending, keep: boolean) {
+    if (this.mode !== 'write') return
     const id = idOf(change)
     if (this.queue.get(id) !== change || !change.conflict || (keep && change.conflict === 'ANALYSIS_DELETED')) return
     this.queue.delete(id)
@@ -159,7 +162,9 @@ export class SyncReplica {
     this.active = job
     return job
   }
-  private next() { return [...this.queue.values()].find(item => !item.conflict) }
+  private next() {
+    if (this.mode === 'write') return [...this.queue.values()].find(item => !item.conflict)
+  }
   private async read(signal: AbortSignal) {
     const generation = this.deletionGeneration
     let cursor = this.cursor

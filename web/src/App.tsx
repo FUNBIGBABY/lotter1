@@ -236,13 +236,17 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             session?.replay?.(code, {
               source: data.source, connected: analysis.connected,
               startCode: analysis.history[0].code, endCode: analysis.history.at(-1)!.code,
-              temporary: !next && unsaved
+              // A temporary selection can contain an account favorite. On
+              // return the new workspace renders before session verification.
+              temporary: !next && !(account && identity) && unsaved
                 ? { lastCode: history.at(-1)!.code, draft: trial, marks: editor.marks } : undefined,
             })
           }}>
             {session?.replay ? <p>选择想回到的那一期。你可以先看往期走势、试选一注，再揭晓当期号码。</p>
               : <p role="alert">历史回放暂不可用，请关闭窗口返回当期。</p>}
-            {!next && unsaved && <p>当前临时试选和标记只保留在本页。刷新页面或期次变化后无法恢复。</p>}
+            {!next && unsaved && <p>{account && identity
+              ? '进入回放会清除本页的临时试选和标记，已保存的账号记录不受影响。'
+              : '当前临时试选和标记只保留在本页。刷新页面或期次变化后无法恢复。'}</p>}
             <label className="flex items-center gap-4">目标期
               <select className="min-w-0 flex-1 rounded-lg border border-stone-200 p-3" name="target" required>
                 {history.filter(hasResult).reverse().map(d =>

@@ -30,7 +30,7 @@ function label(row: ReturnType<typeof importRows>[number]) {
   }
 }
 
-export function ImportReceipt({ input, result }: { input: Batch; result?: Receipt }) {
+export function ImportReceipt({ input, result, importOnly }: { input: Batch; result?: Receipt; importOnly?: boolean }) {
   const [limit, setLimit] = useState(pageSize)
   const [skippedOnly, setSkippedOnly] = useState(false)
   const rows = useMemo(() => importRows(input).map((row, i) => ({ row, status: result?.items[i].status })), [input, result])
@@ -43,8 +43,8 @@ export function ImportReceipt({ input, result }: { input: Batch; result?: Receip
       {!!result.skipped && <span>未新增 {result.skipped} 项</span>}
     </div> : <div className="import-summary"><RefreshCw size={18} /><strong>等待确认 {rows.length} 项记录</strong></div>}
     {result?.replayed && <p>已取回上次的导入结果。没有重复写入，之后删除的记录也不会恢复。</p>}
-    {copy && <p>可在「我的账号」的「导入的草稿」中查看副本。</p>}
-    {result && <p>本机原件已保留。切到账号模式可查看同步结果。</p>}
+    {copy && !importOnly && <p>可在「我的账号」的「导入的草稿」中查看副本。</p>}
+    {result && <p>本机原件已保留。{importOnly ? '开放写入后可在账号模式查看。' : '切到账号模式可查看同步结果。'}</p>}
     {!!result?.skipped && result.imported > 0 && <label className="import-filter">
       <input type="checkbox" checked={skippedOnly} onChange={e => {
         setSkippedOnly(e.target.checked)

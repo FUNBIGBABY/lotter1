@@ -1,8 +1,8 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
-2026-12-14 · U03–U08 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03–U09 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
-**试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。建议使用 `alice@example.invalid` 等测试地址。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
+**试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。限用 `alice@example.invalid`、`anna@example.invalid`、`bob@example.invalid`、`cancel@example.invalid`、`discard@example.invalid` 五个模拟邮箱。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
 ## 启动
 
@@ -16,12 +16,32 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 ```
 
 1. 打开 [本机试用页](http://127.0.0.1:5188/)，先选几颗球。若端口已占用，可启动时指定 `--port`，以终端给出的链接为准。
-2. 选择右上角「登录」，输入测试邮箱，点击「获取验证码」。用文本编辑器打开终端所示的 `inbox.txt`。每次发送会替换其中的上一封模拟邮件，需要重新打开文件查看新码。文件在网站目录外，网页没有读信接口。
+2. 默认暂停账号服务。想逐步试用时按[开放与恢复演练](#rollout)操作。直接体验全部功能可在启动终端输入 `write` 并回车，或在启动命令中加 `--stage write`。回到网页，选择右上角「登录」，输入测试邮箱，点击「获取验证码」。用文本编辑器打开终端所示的 `inbox.txt`。每次发送会替换其中的上一封模拟邮件，需要重新打开文件查看新码。文件在网站目录外，网页没有读信接口。
 3. 粘贴六位验证码。首次验证后需要明确确认建号。也可取消，继续使用本机选号。已有账号验证后直接登录。点击「账号」可核对脱敏地址、退出或切换账号。切换会先退出当前设备的会话。
 4. 有本机记录时，先按[导入预览](#import)选择，或点「暂不导入」。刚登录时如果有未完成的本机草稿，仍停留在本机模式。切到「账号号码单」后选球、收藏或画线，无需确认成注即可同步这些记录。用另一浏览器登录同一账号，刷新后继续选号。切换到「本机号码单」可找回原来的游客记录。切换位置不会搬移记录。
 5. 点「加入账号号码单」确认一注，再选几颗球作为草稿。在运行服务的终端输入 `cutoff` 并回车，网页点「核实期次」进入 2026143 期。「账号历史」可查看 2026142 期正式注并保存图片。「账号往期草稿」可查看未确认号码、复制号码或放弃原稿。本机记录可通过「本机上期号码单」查看。试用日期与真实开奖无关。
 6. 在「账号历史」中打开已截止的号码单，按[删除步骤](#deletion)分别验证取消、保留分析和同时删除。可在另一台模拟设备上先打开详情，联网同步后核对列表与标记。
 7. 按 Ctrl+C 关闭服务。请勿将此工具用于正式登录。模拟收件箱仅供单人使用，临时目录中包括测试数据库和凭据。不要分享、提交或公开整个目录。
+
+<a id="rollout"></a>
+## U09 开放与恢复演练
+
+用同一次启动的临时数据库完成演练。只在启动终端输入下列命令，每条命令回车后等待终端确认，再将页面切回前台。网站没有切换阶段的接口，网址和浏览器设置也不能改变权限。页面在重新获得焦点、恢复联网、回到前台和打开账号面板时核实会话，前台每 30 秒复查一次。
+
+| 终端命令 | 允许的操作 | 页面核对 |
+| --- | --- | --- |
+| `off`（默认） | 仅核实状态、退出登录 | 只显示本机记录。先保存一注、留一份草稿、收藏一组号码并圈出一个球。点击「暂停」看不到邮箱 |
+| `login` | 另开放名单内邮箱的验证码、建号和登录 | 以 `alice@example.invalid` 登录，核对脱敏地址。没有导入、账号历史或同步入口。原本机记录不变 |
+| `import` | 另开放经会话校验的个人读取和确认导入 | 从「我的账号」打开「导入本机记录」。核对四项，勾选并确认后查看回执。此时新选号码仍保存在本机 |
+| `write` | 开放账号号码单、草稿、收藏、分析和按期删除 | 进入账号模式。用另一浏览器登录相同账号，核对导入结果和新增记录 |
+
+**暂停与恢复**　在账号模式下模拟断网并改动草稿。保持标签页打开，在终端输入 `login`，恢复联网后确认账号选注与收藏已隐藏。输入 `off` 再刷新，本机原件仍可用。随后输入 `write`，原会话有效时重新拉取账号版本并继续同步。已发送但未收到确认的草稿沿用原请求编号，冲突仍需手选。导入需要手动重试。可以在暂停面板点「退出登录」，此时会清除本页待同步内容并撤销会话，恢复服务不会自动登录。若浏览器不允许保存加密记录，请勿刷新或关闭有待同步修改的标签页。
+
+**截止与回放**　试用初始以北京当日为第 2026142 期样本日期，启动两小时后自动到达模拟截止。可提前在终端输入 `cutoff`。原期只读，等待开奖时仍能从「账号历史」导出图片并在第 2026143 期选号。输入 `reveal` 发布第 2026142 期样本结果，再核实期次并进入「历史回放」。回放只取目标之前的历史，揭晓前不显示答案或账号记录。退出后重新核实期次和登录状态。
+
+暂无当期且在账号模式时，临时试选可能包含私有收藏。进入回放前需确认清空临时试选和标记，取消则继续留在原页。游客临时试选仍按原规则保留在当前页面。
+
+**回退边界**　切换开始即拒绝新的账号请求，等待在途请求结束才确认切换。已进入事务的写入可能在确认前提交，恢复后先核对回执与账号记录。临时停用不撤销登录，不删除数据库。Ctrl+C 停止试用会销毁临时库，不能用于演练恢复。该开关只控制本机单进程，未提供多进程或生产切换能力。
 
 ## 本轮暂定规则
 
@@ -40,13 +60,17 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 | 同源接口 | 输入和结果 |
 | --- | --- |
-| `GET /api/v1/session` | 返回脱敏邮箱或 null，以及当前身份的 `csrf`。匿名状态使用独立的随机浏览器标识 |
+| `GET /api/v1/session` | 返回 `stage`、脱敏邮箱或 null，以及当前身份的 `csrf`。暂停时邮箱固定为 null，有会话时只返回退出专用的凭据。匿名状态使用独立的随机浏览器标识 |
 | `POST /api/v1/auth/code` | 只传 `email`。返回 `challenge_id`、有效期和重发间隔，发码时不显示是否建过号 |
 | `POST /api/v1/auth/verify` | `challenge_id` 和六位字符串 `code`。已有账号得到登录会话，新邮箱得到 `registration_token` |
 | `POST /api/v1/auth/register` | 仅传一次性 `registration_token`。成功后会话写入 Cookie |
 | `DELETE /api/v1/session` | 撤销当前设备的会话，清除会话 Cookie 并更新匿名操作凭据 |
 
 所有写操作核对 Host、Origin 和当前身份的 `X-CSRF-Token`。账号状态变更后使用最新返回的 `csrf`。会话令牌只通过 HttpOnly Cookie 传递。HTTPS 模式使用 Secure、SameSite=Lax、主机专属 Cookie。试用仅允许明确指定端口的 `http://127.0.0.1` 使用非 Secure Cookie。不要与不受信任的本机服务共用浏览器环境。实现参考 OWASP 的 [CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) 和 [会话管理](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
+
+[阶段检查](./app/account_rollout.py)依据服务端匹配的操作执行。阶段未开放返回 `503 ACCOUNT_PAUSED`，有效但不在试用名单内的邮箱返回 `403 TRIAL_ONLY`。前端收到暂停信号即收起个人内容并重新核实，普通断网仍沿用离线处理。会话和登录成功响应都带阶段，匿名建号确认凭据不表示登录成功。
+
+本机试用将会话 Cookie 限定到 `/api/v1/session`、`/api/v1/auth` 和 `/api/v1/me`，匿名凭据仅覆盖前两项。首次核实会话时清理同端口旧版的宽路径 Cookie，退出清除所有会话路径。回放仍请求省略凭据。Windows WebKit 本机验证发现仅靠请求选项仍可能附带 Cookie，因此回放验收同时检查服务器实际收到的请求头。正式 HTTPS 的主机专属 Cookie 配置没有变更，需独立验收。
 
 数据库仅保存验证码、建号凭据和会话令牌的分用途 HMAC 校验值。邮箱键用于查找账号和限制重发。网络投递不持有数据库连接。发码时分批清理过期会话和过期一小时以上的验证码记录。响应禁止缓存，错误不回显原始请求。日志和浏览器存储不写入验证码或建号凭据。更换服务端密钥会使此前签发的凭据失效。
 
@@ -67,7 +91,7 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 从账号草稿确认新注时另传 `draft_version`。服务核对同一期的草稿版本、号码和来源，将新增选注和清空对应草稿放进同一个事务。回执重试不会清空后来写入的草稿。
 
-收到 `VERSION_CONFLICT` 时保留试选，重新载入后旧编辑框失效。响应丢失时点「重试原操作」复用请求 ID。服务返回原受理时间、当时的同步版本及当前号码单，已移除的号码不会重新出现。正式注待重试操作仅在当前页面保留，关闭页面后可重新登录查看最新号码单或历史。
+收到 `VERSION_CONFLICT` 时保留试选，重新载入后旧编辑框失效。响应丢失时点「重试原操作」复用请求 ID。服务返回原受理时间、当时的同步版本及当前号码单，已移除的号码不会重新出现。正式注待重试操作只保留在当前页面内存。同一会话停用后恢复写入时，如原期仍开放，先加载最新号码单，再提供「重试原操作」，不会自动重新提交。跨期、刷新或关闭页面后请核对最新号码单或历史。
 
 <a id="deletion"></a>
 
@@ -163,12 +187,16 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-imports chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-retry chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-deletion chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-rollout chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-boundaries chrome
 $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-browsers).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-imports webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-retry webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-deletion webkit
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-rollout webkit
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-boundaries webkit
 ```
 
 - [隔离库验收](./tests/rehearse_auth.py)覆盖并发发码、重复验证与建号、等待行锁期间过期、旧码失效、错误上限、限量清理、单设备退出及权限隔离。
@@ -183,4 +211,6 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - [A27 浏览器验收](../web/scripts/check-retry.mjs)用同一手机视口切换两个脱敏显示相同的账号。丢失响应后重试取回 5 项成功回执。另一账号首次送达已跨期，3 项成功、2 项截止。手机端验证回执回看和筛选，双端核对同步结果和记忆状态。结束时共两个账号、零个有效会话、一注、一份草稿、两组收藏、两份账号分析和四个标记。
 - [删除隔离库](./tests/rehearse_history_deletion.py)覆盖截止与封存、事务回滚、并发修改、旧游标、重放导入和离线写入。聊天使用无账号服务读写权限的独立会话与消息样本，I07 接入 AI 后复验真实会话。
 - [A22、A28、A29 浏览器验收](../web/scripts/check-deletion.mjs)在手机和电脑视口验证取消、两种删除范围、重试原删除、旧设备恢复联网、旧页补录失败以及重试原导入。两个账号的第 2026142 期均无选注，账号分析合计保留 3 份、4 个标记。
+- [阶段与恢复](../web/scripts/check-rollout.mjs)验证测试账号分步开放、正式注丢响应后恢复手动重试、离线修改、退回登录、暂停后刷新、按原请求恢复、服务端主动拒绝旧页、暂停退出及相同脱敏地址换号隔离。另在无当期时用账号收藏试选，进入回放后暂停账号，返回游客页看不到该试选和临时标记。检查本机原件、两组收藏、两注、两处标记、四条导入回执和零个有效会话。
+- [A13、A18 账号回归](../web/scripts/check-boundaries.mjs)验证五注跨截止后的增改删拒绝、导出逐球一致、下一期先保存、历史回放范围与次数、回放图片标识和退出后草稿恢复。回放请求在浏览器与服务端双向检查，结果不应携带账号身份。
 - **仍待验证**　真实邮箱服务和送达率、中国大陆手机切换邮箱、实际 HTTPS 代理和 Cookie 配置、公开发信前的来源限流与发送预算、密钥保管、隐私说明及线上容量。接入前需在真实环境另行验收。

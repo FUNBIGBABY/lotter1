@@ -8,6 +8,7 @@ from fastapi import APIRouter, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, Field, model_validator
 
+from .account_rollout import AccountRoute
 from .auth import AuthError, AuthFailure, AuthProblem, AuthService, CsrfHeader
 from .models import Blue, Code, Model, Red, Revision
 from .sheet_store import SheetError, SheetStore
@@ -129,7 +130,7 @@ def account(auth: AuthService | None, sheets: SheetStore | None, request: Reques
 
 def add_sheet_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore | None) -> None:
     app.add_exception_handler(SheetError, sheet_failure)
-    router = APIRouter(prefix="/api/v1/me", responses={
+    router = APIRouter(prefix="/api/v1/me", route_class=AccountRoute, responses={
         status: {"model": AuthFailure} for status in (403, 404, 409, 422, 500, 503)
     })
 

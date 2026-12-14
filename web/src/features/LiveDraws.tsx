@@ -46,6 +46,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const [hold, setHold] = useState<Hold>(null)
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null)
   const [identity, setIdentity] = useState<AccountIdentity | null>(null)
+  const accountPending = useRef<(() => boolean) | null>(null)
   const watcher = useRef<ReturnType<typeof watchIssues> | null>(null)
 
   useEffect(() => {
@@ -91,7 +92,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   }
   if (replay && data.canReplay && !switching) session.replay = (code, current) => {
     if (hold === 'saving') return
-    if (hold === 'unsaved' && !current.temporary &&
+    if (((hold === 'unsaved' && !current.temporary) || accountPending.current?.()) &&
       !window.confirm('本期还有未保存的更改，继续会丢失这些更改。仍要进入回放吗？')) return
     // Cancel even a stalled heartbeat before giving control to the replay reader.
     watcher.current?.stop()
@@ -116,6 +117,6 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
       : <HistoryOnly data={data} retry={retry} />}
     {AccountAccess && <Suspense fallback={null}><AccountAccess anchor={anchor} onRecheck={refresh}
       issue={session.readonly ? undefined : data.next?.code} guard={session.guard}
-      onSession={setIdentity} /></Suspense>}
+      onSession={setIdentity} leaveGuard={accountPending} /></Suspense>}
   </>
 }

@@ -80,7 +80,8 @@ def headers(csrf):
 
 async def session(http, email=None):
     result = body(await http.get("session"))
-    assert set(result) == {"email", "csrf"} and result["email"] == email and result["csrf"]
+    assert set(result) == {"stage", "email", "csrf"} and result["email"] == email and result["csrf"]
+    assert result["stage"] == "write"
     return result["csrf"]
 
 
@@ -122,7 +123,8 @@ async def test_expiry_resend_and_explicit_signup_across_cutoff(http, store, deli
     created = await http.post("auth/register", headers=headers(csrf), json={"registration_token": signup})
     store.register.assert_called_once_with(signup)
     result = body(created)
-    assert set(result) == {"email", "csrf"} and result["email"] == MASKED
+    assert set(result) == {"stage", "email", "csrf"} and result["email"] == MASKED
+    assert result["stage"] == "write"
     assert token not in created.text and signup not in created.text
     identity = Identity(user_id=uuid4(), email=EMAIL)
     store.session.side_effect = lambda candidate: identity if candidate == token else None
@@ -270,15 +272,18 @@ def test_trial_cannot_relax_https_outside_explicit_loopback(store, deliver, orig
         AuthService(store=store, deliver=deliver, origin=origin, secret=secrets.token_bytes(32))
 
 
-async def test_trial_guest_cookies_use_api_path_and_distinct_names_per_port(store, deliver):
+async def test_trial_guest_cookies_exclude_public_paths_and_use_distinct_names_per_port(store, deliver):
     cookies = []
     for port in (5184, 5185):
         origin = f"http://127.0.0.1:{port}"
         service = AuthService(store=store, deliver=deliver, origin=origin, secret=secrets.token_bytes(32))
         app = create_app(sample_feed(), auth=service)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin + "/api/v1/") as client:
+            for suffix in ("guest", "session"):
+                client.cookies.set(f"shicai-trial-{port}-{suffix}", "old", domain="127.0.0.1", path="/api/v1")
             await session(client)
-            cookie, = client.cookies.jar
-            assert cookie.path == "/api/v1" and not cookie.domain_specified
-            cookies.append(cookie.name)
+            jar = list(client.cookies.jar)
+            assert {c.path for c in jar} == {"/api/v1/session", "/api/v1/auth"}
+            assert all(c.name == service.guest_name and not c.domain_specified for c in jar)
+            cookies.append(service.guest_name)
     assert cookies[0] != cookies[1]

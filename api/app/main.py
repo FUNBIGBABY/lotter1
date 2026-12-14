@@ -14,12 +14,14 @@ from .service import ApiError, View
 from .source import Feed, configured_feed
 
 if TYPE_CHECKING:
+    from .account_rollout import AccountRollout
     from .auth import AuthService
     from .sheet_store import SheetStore
 
 
 def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None,
-               auth: "AuthService | None" = None, sheets: "SheetStore | None" = None) -> FastAPI:
+               auth: "AuthService | None" = None, sheets: "SheetStore | None" = None,
+               rollout: "AccountRollout | None" = None) -> FastAPI:
     if sheets is not None and auth is None:
         raise ValueError("账号号码单需要登录服务")
     source = feed or configured_feed()
@@ -37,6 +39,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
 
     api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None,
                   lifespan=lifespan)
+    api.state.account_rollout = rollout
     if auth is not None:
         from .auth import add_auth_routes
         add_auth_routes(api, auth)

@@ -7,6 +7,7 @@ from fastapi import APIRouter, FastAPI, Query, Request
 from pydantic import Field, model_validator
 
 from . import guest_import, sync_store
+from .account_rollout import AccountRoute
 from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .guest_import import ImportInput, ImportResult
 from .models import Code, Model, Revision
@@ -71,7 +72,7 @@ class SyncReceipt(Model):
 
 
 def add_sync_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore | None) -> None:
-    router = APIRouter(prefix="/api/v1/me", responses={
+    router = APIRouter(prefix="/api/v1/me", route_class=AccountRoute, responses={
         status: {"model": AuthFailure} for status in (403, 409, 422, 500, 503)
     })
 
