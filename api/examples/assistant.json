@@ -1,0 +1,13 @@
+{
+  "issue": "2026142",
+  "generation": 1,
+  "from_issue": "2026132",
+  "to_issue": "2026141",
+  "draft_version": 5,
+  "action": "complete",
+  "draft": {
+    "pick": { "reds": [8, 16], "blue": null },
+    "locked": { "reds": [8], "blue": null },
+    "excluded": { "reds": [3, 13], "blues": [8] }
+  }
+}

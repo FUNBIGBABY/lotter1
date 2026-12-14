@@ -29,6 +29,13 @@ class Exclusions(Model):
     blues: Annotated[list[Blue], AfterValidator(ordered)] = Field(max_length=15)
 
 
+def check_selection(pick: Selection, locked: Selection, excluded: Exclusions) -> None:
+    if not set(locked.reds).issubset(pick.reds) or (locked.blue is not None and locked.blue != pick.blue):
+        raise ValueError("锁定号码必须已选中")
+    if set(excluded.reds).intersection(pick.reds) or pick.blue in excluded.blues:
+        raise ValueError("不能排除已选中的号码")
+
+
 class SyncDraft(Model):
     origin: Literal["manual", "mixed", "random"]
     pick: Selection
@@ -40,10 +47,7 @@ class SyncDraft(Model):
         pick, locked, excluded = self.pick, self.locked, self.excluded
         if not (pick.reds or pick.blue or excluded.reds or excluded.blues):
             raise ValueError("空草稿应使用删除操作")
-        if not set(locked.reds).issubset(pick.reds) or (locked.blue is not None and locked.blue != pick.blue):
-            raise ValueError("锁定号码必须已选中")
-        if set(excluded.reds).intersection(pick.reds) or pick.blue in excluded.blues:
-            raise ValueError("不能排除已选中的号码")
+        check_selection(pick, locked, excluded)
         return self
 
 

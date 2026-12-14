@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Annotated
@@ -15,13 +16,15 @@ from .source import Feed, configured_feed
 
 if TYPE_CHECKING:
     from .account_rollout import AccountRollout
+    from .assistant_runtime import AssistantRuntime
     from .auth import AuthService
     from .sheet_store import SheetStore
 
 
 def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None,
                auth: "AuthService | None" = None, sheets: "SheetStore | None" = None,
-               rollout: "AccountRollout | None" = None) -> FastAPI:
+               rollout: "AccountRollout | None" = None,
+               assistant: "AssistantRuntime | None" = None) -> FastAPI:
     if sheets is not None and auth is None:
         raise ValueError("账号号码单需要登录服务")
     source = feed or configured_feed()
@@ -31,6 +34,8 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         try:
             yield
         finally:
+            if assistant is not None:
+                await assistant.close()
             source.close()
             if sheets is not None:
                 sheets.close()
@@ -56,12 +61,20 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     @api.middleware("http")
     async def headers(request: Request, call_next):
         request.state.request_id = uuid4()
+        suggestion = assistant is not None and request.url.path == SUGGEST_PATH
+        if suggestion:
+            started = time.monotonic()
         try:
             response = await call_next(request)
         except Exception:
-            # Exceptions from mail and account providers can contain credentials.
-            logging.getLogger(__name__).error("Request %s failed", request.state.request_id, exc_info=auth is None)
+            # Provider exceptions can contain credentials or private instructions.
+            logging.getLogger(__name__).error("Request %s failed", request.state.request_id,
+                                             exc_info=auth is None and not suggestion)
             response = problem(request, ApiError(500, "INTERNAL_ERROR", "期次服务暂不可用", True))
+        if suggestion:
+            logging.getLogger("app.assistant_http").info(
+                "request_id=%s status=%d elapsed_ms=%d", request.state.request_id,
+                response.status_code, int((time.monotonic() - started) * 1000))
         response.headers["X-Request-ID"] = str(request.state.request_id)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -90,6 +103,10 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         except (OSError, ValueError) as exc:
             raise ApiError(503, "SNAPSHOT_UNAVAILABLE", "开奖数据暂不可用，请稍后重试", True) from exc
         return View(snapshot, source.now()), replay_enabled
+
+    if assistant is not None:
+        from .assistant_http import SUGGEST_PATH, add_assistant_routes
+        add_assistant_routes(api, assistant, load, source.source)
 
     errors = {422: {"model": Failure, "description": "参数错误"},
               500: {"model": Failure, "description": "服务异常"},

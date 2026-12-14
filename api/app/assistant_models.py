@@ -1,0 +1,210 @@
+"""Structured local suggestions. Only server-computed facts reach the client."""
+
+import asyncio
+from dataclasses import dataclass
+from typing import Annotated, Literal, Self
+
+from pydantic import Field, ValidationError, field_validator, model_validator
+
+from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
+from .service import ApiError, View
+from .sync_models import Exclusions, Reds, Selection, check_selection
+
+Action = Literal["complete", "suggest", "analyze"]
+Count = Annotated[int, Field(ge=0, le=MAX_HISTORY)]
+
+
+class SuggestionDraft(Model):
+    pick: Selection
+    locked: Selection
+    excluded: Exclusions
+
+    @model_validator(mode="after")
+    def check_rules(self) -> Self:
+        check_selection(self.pick, self.locked, self.excluded)
+        return self
+
+
+class SuggestionInput(Model):
+    issue: Code
+    generation: Revision
+    from_issue: Code
+    to_issue: Code
+    draft_version: int = Field(ge=0, le=2**53 - 1)
+    action: Action
+    draft: SuggestionDraft | None
+    message: str = Field(default="", max_length=256, repr=False)
+
+    @field_validator("message")
+    @classmethod
+    def valid_message(cls, text: str) -> str:
+        if "\0" in text:
+            raise ValueError("指令包含无效字符")
+        text.encode("utf-8")
+        return text.strip()
+
+
+class DrawFrequencies(Model):
+    sample_size: Count
+    red_counts: list[Count] = Field(min_length=33, max_length=33)
+    blue_counts: list[Count] = Field(min_length=16, max_length=16)
+
+
+class Candidate(Model):
+    reds: Reds = Field(min_length=6, max_length=6)
+    blue: Blue
+
+
+class ModelReply(Model):
+    statistics: DrawFrequencies
+    candidate: Candidate | None
+
+
+class SuggestionResult(ResponseBase):
+    issue: Code
+    from_issue: Code
+    to_issue: Code
+    draft_version: int
+    action: Action
+    simulated: Literal[True]
+    statistics: DrawFrequencies
+    candidate: Candidate | None
+    explanation: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SuggestionContext:
+    """Only the constraints and aggregate counts needed by the adapter.
+
+    No references to the editable draft, request, session, feed or database.
+    The adapter receives its own copy of statistics for serialization.
+    """
+
+    action: Action
+    message: str
+    required_reds: tuple[int, ...]
+    required_blue: int | None
+    excluded_reds: tuple[int, ...]
+    excluded_blues: tuple[int, ...]
+    sample_size: int
+    red_counts: tuple[int, ...]
+    blue_counts: tuple[int, ...]
+
+    def frequencies(self) -> DrawFrequencies:
+        return DrawFrequencies(sample_size=self.sample_size,
+                               red_counts=list(self.red_counts), blue_counts=list(self.blue_counts))
+
+
+def check_current(view: View, data: SuggestionInput) -> None:
+    if view.generation != data.generation:
+        raise ApiError(409, "STALE_GENERATION", "开奖数据已更新，请重新读取期次", True)
+    if view.current is None or view.current.code != data.issue:
+        raise ApiError(409, "STALE_ISSUE", "可选期次已变化，请核实当前期次", True)
+
+
+def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
+    check_current(view, data)
+    rows = view.select(data.from_issue, data.to_issue, data.generation)
+    red_counts, blue_counts = [0] * 33, [0] * 16
+    sample_size = 0
+    for row in rows:
+        if row.result_state != "verified":
+            continue
+        sample_size += 1
+        for red in row.reds:
+            red_counts[red - 1] += 1
+        blue_counts[row.blue - 1] += 1
+
+    if not sample_size and data.action == "analyze":
+        raise ApiError(409, "NO_VERIFIED_DRAWS", "所选范围暂无已核实的开奖，请调整范围")
+    draft = data.draft if data.action != "analyze" else None
+    required = None
+    if draft:
+        required = draft.pick if data.action == "complete" else draft.locked
+    return SuggestionContext(
+        action=data.action, message=data.message,
+        required_reds=tuple(required.reds) if required else (),
+        required_blue=required.blue if required else None,
+        excluded_reds=tuple(draft.excluded.reds) if draft else (),
+        excluded_blues=tuple(draft.excluded.blues) if draft else (),
+        sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
+    )
+
+
+def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | None:
+    # Validate the complete answer before exposing any of it. Never accept
+    # model prose, links, instructions or model-supplied operation metadata.
+    invalid = ApiError(502, "INVALID_SUGGESTION", "未能核实模拟结果，请重试或继续手选", True)
+    # Pydantic instances can be constructed without validation. Accept
+    # only the decoded JSON objects here, including the nested objects.
+    if (type(raw) is not dict or type(raw.get("statistics")) is not dict or
+            (raw.get("candidate") is not None and type(raw["candidate"]) is not dict)):
+        raise invalid
+    try:
+        result = ModelReply.model_validate(raw)
+    except ValidationError:
+        raise invalid from None
+    if result.statistics != context.frequencies():
+        raise invalid
+    candidate = result.candidate
+    if context.action == "analyze":
+        if candidate is not None:
+            raise invalid
+        return None
+    if (candidate is None or not set(context.required_reds).issubset(candidate.reds)
+            or (context.required_blue is not None and candidate.blue != context.required_blue)
+            or set(context.excluded_reds).intersection(candidate.reds)
+            or candidate.blue in context.excluded_blues):
+        raise invalid
+    return candidate
+
+
+def explain(context: SuggestionContext) -> str:
+    if context.action == "analyze":
+        red = context.red_counts.index(max(context.red_counts))
+        blue = context.blue_counts.index(max(context.blue_counts))
+        detail = (f"所选范围内有 {context.sample_size} 期已核实开奖。"
+                  f"红球 {red + 1:02} 开出 {context.red_counts[red]} 次，"
+                  f"蓝球 {blue + 1:02} 开出 {context.blue_counts[blue]} 次。")
+    else:
+        kept = "已选号码" if context.action == "complete" else "锁定号码"
+        detail = f"模拟组合保留{kept}，避开排除号码。"
+    return detail + "开奖具有随机性，历史次数不代表未来概率。"
+
+
+class MockAdapter:
+    """A deterministic fixture, never an external service or prediction."""
+
+    scenarios = ("ok", "invalid", "miscount", "unavailable", "timeout")
+
+    def __init__(self, scenario: str = "ok"):
+        if scenario not in self.scenarios:
+            raise ValueError("无效的模拟场景")
+        self.scenario = scenario
+
+    async def generate(self, context: SuggestionContext) -> dict:
+        if self.scenario == "timeout":
+            await asyncio.Event().wait()
+        if self.scenario == "unavailable":
+            raise RuntimeError("Simulated provider failure")
+
+        counts = context.frequencies().model_dump()
+        candidate = None
+        if context.action != "analyze":
+            reds = set(context.required_reds)
+            # Spread the example across the chart, then fill any remaining
+            # slots in numeric order. Never rank balls by historical results.
+            for n in (*range(3, 34, 5), *range(1, 34)):
+                if len(reds) == 6:
+                    break
+                if n not in context.excluded_reds:
+                    reds.add(n)
+            blue = context.required_blue or next(
+                n for n in (8, *range(1, 17)) if n not in context.excluded_blues
+            )
+            candidate = {"reds": sorted(reds), "blue": blue}
+        if self.scenario == "invalid":
+            candidate = {"reds": [1, 1, 3, 4, 5, 6], "blue": 17}
+        if self.scenario == "miscount":
+            counts["red_counts"][0] += 1
+        return {"statistics": counts, "candidate": candidate}

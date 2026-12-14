@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/assistant/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按当前期次和公开历史生成本机模拟建议 */
+        post: operations["suggestNumbers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/code": {
         parameters: {
             query?: never;
@@ -406,6 +423,13 @@ export interface components {
             /** Retryable */
             retryable: boolean;
         };
+        /** Candidate */
+        Candidate: {
+            /** Blue */
+            blue: number;
+            /** Reds */
+            reds: number[];
+        };
         /** CodeSent */
         CodeSent: {
             /**
@@ -434,6 +458,15 @@ export interface components {
              */
             request_id: string;
             value: components["schemas"]["SyncDraft"] | null;
+        };
+        /** DrawFrequencies */
+        DrawFrequencies: {
+            /** Blue Counts */
+            blue_counts: number[];
+            /** Red Counts */
+            red_counts: number[];
+            /** Sample Size */
+            sample_size: number;
         };
         /** Draws */
         Draws: {
@@ -717,7 +750,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS";
             /** Message */
             message: string;
             /** Retryable */
@@ -915,6 +948,73 @@ export interface components {
              */
             source: "sample" | "snapshot";
         };
+        /** SuggestionDraft */
+        SuggestionDraft: {
+            excluded: components["schemas"]["Exclusions"];
+            locked: components["schemas"]["Selection"];
+            pick: components["schemas"]["Selection"];
+        };
+        /** SuggestionInput */
+        SuggestionInput: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "complete" | "suggest" | "analyze";
+            draft: components["schemas"]["SuggestionDraft"] | null;
+            /** Draft Version */
+            draft_version: number;
+            /** From Issue */
+            from_issue: string;
+            /** Generation */
+            generation: number;
+            /** Issue */
+            issue: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** To Issue */
+            to_issue: string;
+        };
+        /** SuggestionResult */
+        SuggestionResult: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "complete" | "suggest" | "analyze";
+            candidate: components["schemas"]["Candidate"] | null;
+            /** Draft Version */
+            draft_version: number;
+            /** Explanation */
+            explanation: string;
+            /** From Issue */
+            from_issue: string;
+            /** Generation */
+            generation: number;
+            /** Issue */
+            issue: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /**
+             * Simulated
+             * @constant
+             */
+            simulated: true;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "sample" | "snapshot";
+            statistics: components["schemas"]["DrawFrequencies"];
+            /** To Issue */
+            to_issue: string;
+        };
         /** SyncAnalysis */
         SyncAnalysis: {
             /** Connected */
@@ -1069,6 +1169,102 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    suggestNumbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Gateway Timeout */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+        };
+    };
     sendCode: {
         parameters: {
             query?: never;

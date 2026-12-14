@@ -1,6 +1,6 @@
 # 拾彩数据库与本机存储设计
 
-2026-12-14 · v0.2　[技术架构](./ARCHITECTURE.md) · [开发任务](./DEVELOPMENT_PLAN.md) · [PRD](./PRD.md#history) · [第 3 批迁移与复验](../api/migrations/README.md) · [原始建表样本](./sql/schema.sql)
+2026-12-14 · v0.2　[技术架构](./ARCHITECTURE.md) · [开发任务](./DEVELOPMENT_PLAN.md) · [PRD](./PRD.md#history) · [第 3、4 批迁移与复验](../api/migrations/README.md) · [原始建表样本](./sql/schema.sql)
 
 **三个问题决定数据放在哪里。** 开奖数据由全站共享，游客数据由当前浏览器保存，账号数据由服务端按用户隔离。第 1、2 批无需运行数据库。第 3 批开始使用 PostgreSQL，先接管期次，再开放个人写入。下文中的 SQL 名称与样本一致，所有编号对应 PRD v0.6。
 
@@ -95,7 +95,7 @@ erDiagram
     APP_USER ||--o{ PREFERENCE : confirms
 ```
 
-图中仅画核心业务关系。完整的 19 张表设计样本见 [schema.sql](./sql/schema.sql)。第 3 批的 15 张业务表以 [0001_core.sql](../api/migrations/versions/0001_core.sql)、[授权策略](../api/migrations/versions/0001_access.sql)、[发布标识迁移](../api/migrations/versions/0002_handover.py)、[建号凭据迁移](../api/migrations/versions/0003_auth.py)和[导入回执迁移](../api/migrations/versions/0004_imports.py)为准。后 4 张及记忆开关供第 4 批使用。U01 额外保留期次的 `result_observed_at`、`review_reason` 和旧快照中可缺省的来源摘要与修订原因，沿用原始期号字符串。
+图中仅画核心业务关系。完整的 19 张表设计样本见 [schema.sql](./sql/schema.sql)。第 3 批的 15 张业务表以 [0001_core.sql](../api/migrations/versions/0001_core.sql)、[授权策略](../api/migrations/versions/0001_access.sql)、[发布标识迁移](../api/migrations/versions/0002_handover.py)、[建号凭据迁移](../api/migrations/versions/0003_auth.py)和[导入回执迁移](../api/migrations/versions/0004_imports.py)为准。第 4 批增加四张表及记忆开关，以 [0005_batch4](../api/migrations/versions/0005_batch4.py) 及[对应 SQL](../api/migrations/versions/0005_batch4.sql) 为准。U01 额外保留期次的 `result_observed_at`、`review_reason` 和旧快照中可缺省的来源摘要与修订原因，沿用原始期号字符串。
 
 | 表 | 键与高频查询 | 业务含义 |
 | --- | --- | --- |
@@ -141,6 +141,10 @@ G07 游客版只在当前工作区内存复用核对结果。每项按本机数�
 
 ### 5.4 AI 的授权与计次
 
+**[I01 已验证](../api/migrations/README.md#batch4)**　新增普通会话、消息、偏好与计次表。普通会话和消息按账号隔离，非空号码卡片须标明期号。新旧用户的记忆默认关闭，版本为 0。关闭时应用无法读写偏好，普通会话与选注独立。计次表按事务内的主体摘要隔离，无会话正文或原始身份字段。模拟建议不读写上述表。
+
+以下事务规则由 I02、I04–I06 分步实现。
+
 普通会话、正式选注、长期偏好独立提交。偏好变更必须由用户明确表达，在写入前重新检查身份、记忆开关和 `memory_version`。关闭记忆时立即停止读取和写入，旧数据清理规则待 Q04。临时会话仅在内存中维护当次授权，默认关闭，结束、撤回、登出时失效。每次请求检查账号总开关，临时路径没有偏好写入口。
 
 外部调用前按固定顺序短暂串行检查总预算和本窗口额度，原子写入 `reserved`。可用 PostgreSQL 事务级锁实现，调用模型前提交并释放连接。相同请求只预占一次，已完成的临时请求不重建正文。失败按 Q01 处理，外部计费结果不明时标为 `uncertain` 待核实，避免重复调用。游客使用随机标识的带密钥摘要做限流，不能保证等同于自然人数。
@@ -156,3 +160,5 @@ G07 游客版只在当前工作区内存复用核对结果。每项按本机数�
 U02 已完成隔离库对账，[U03–U09](../api/ACCOUNT.md) 已使用模拟邮件和隔离库验证身份、会话、正式注并发写入、按期历史、增量同步、过期游标、导入冲突、逐项回执、重复请求、按期删除与同步、分阶段停用与恢复。聊天隔离使用[独立测试数据](../api/tests/rehearse_history_deletion.py)，待 I07 接入后复测。正式环境还需验证所用资源、完整恢复所需时间及备份后的删除事件。
 
 [U09 演练](../api/ACCOUNT.md#rollout)仍使用 `0004_imports`。开关只在临时服务进程中保存，不增加数据库表或后台任务。暂停时不清空会话、个人版本和回执。显式退出仍撤销对应会话。恢复后核对相同请求编号的写入结果，避免重复落库。该演练与备份恢复分开，停止试用会销毁临时实例。
+
+[I01 隔离库演练](../api/tests/rehearse_batch4.py)核对了升级和空表回退前后的 15 张原表。新增数据或非默认记忆设置会阻止降级。PostgreSQL 16.2 拒绝 28 组不合法数据，备份恢复后 19 张表共 235 行样本数据的摘要、版本及权限一致。

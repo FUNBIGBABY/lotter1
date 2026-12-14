@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from .assistant_models import MockAdapter
+from .assistant_runtime import AssistantRuntime
 from .auth import add_auth_routes
 from .main import create_app
 from .sheets import add_sheet_routes
@@ -13,7 +15,7 @@ PATH = Path(__file__).resolve().parents[1] / "openapi.json"
 
 def schema_text() -> str:
     # Describe all supported endpoints without enabling login in a guest server.
-    api = create_app()
+    api = create_app(assistant=AssistantRuntime(MockAdapter()))
     add_auth_routes(api, None)
     add_sheet_routes(api, None, None)
     add_sync_routes(api, None, None)

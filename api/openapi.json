@@ -240,6 +240,34 @@
         "title": "AuthProblem",
         "type": "object"
       },
+      "Candidate": {
+        "additionalProperties": false,
+        "properties": {
+          "blue": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Blue",
+            "type": "integer"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "title": "Reds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reds",
+          "blue"
+        ],
+        "title": "Candidate",
+        "type": "object"
+      },
       "CodeSent": {
         "additionalProperties": false,
         "properties": {
@@ -303,6 +331,46 @@
           "value"
         ],
         "title": "DraftInput",
+        "type": "object"
+      },
+      "DrawFrequencies": {
+        "additionalProperties": false,
+        "properties": {
+          "blue_counts": {
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 16,
+            "minItems": 16,
+            "title": "Blue Counts",
+            "type": "array"
+          },
+          "red_counts": {
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 33,
+            "minItems": 33,
+            "title": "Red Counts",
+            "type": "array"
+          },
+          "sample_size": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Sample Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sample_size",
+          "red_counts",
+          "blue_counts"
+        ],
+        "title": "DrawFrequencies",
         "type": "object"
       },
       "Draws": {
@@ -1056,7 +1124,14 @@
               "SNAPSHOT_UNAVAILABLE",
               "NOT_FOUND",
               "METHOD_NOT_ALLOWED",
-              "INTERNAL_ERROR"
+              "INTERNAL_ERROR",
+              "ASSISTANT_DISABLED",
+              "ASSISTANT_BUSY",
+              "ASSISTANT_TIMEOUT",
+              "ASSISTANT_UNAVAILABLE",
+              "INVALID_SUGGESTION",
+              "STALE_ISSUE",
+              "NO_VERIFIED_DRAWS"
             ],
             "title": "Code",
             "type": "string"
@@ -1577,6 +1652,185 @@
         "title": "State",
         "type": "object"
       },
+      "SuggestionDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded": {
+            "$ref": "#/components/schemas/Exclusions"
+          },
+          "locked": {
+            "$ref": "#/components/schemas/Selection"
+          },
+          "pick": {
+            "$ref": "#/components/schemas/Selection"
+          }
+        },
+        "required": [
+          "pick",
+          "locked",
+          "excluded"
+        ],
+        "title": "SuggestionDraft",
+        "type": "object"
+      },
+      "SuggestionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "complete",
+              "suggest",
+              "analyze"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestionDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Draft Version",
+            "type": "integer"
+          },
+          "from_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "From Issue",
+            "type": "string"
+          },
+          "generation": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "issue": {
+            "pattern": "^[0-9]+$",
+            "title": "Issue",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Message",
+            "type": "string"
+          },
+          "to_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "To Issue",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue",
+          "generation",
+          "from_issue",
+          "to_issue",
+          "draft_version",
+          "action",
+          "draft"
+        ],
+        "title": "SuggestionInput",
+        "type": "object"
+      },
+      "SuggestionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "complete",
+              "suggest",
+              "analyze"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Candidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_version": {
+            "title": "Draft Version",
+            "type": "integer"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "from_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "From Issue",
+            "type": "string"
+          },
+          "generation": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "issue": {
+            "pattern": "^[0-9]+$",
+            "title": "Issue",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "simulated": {
+            "const": true,
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "sample",
+              "snapshot"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "statistics": {
+            "$ref": "#/components/schemas/DrawFrequencies"
+          },
+          "to_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "To Issue",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "source",
+          "generation",
+          "issue",
+          "from_issue",
+          "to_issue",
+          "draft_version",
+          "action",
+          "simulated",
+          "statistics",
+          "candidate",
+          "explanation"
+        ],
+        "title": "SuggestionResult",
+        "type": "object"
+      },
       "SyncAnalysis": {
         "additionalProperties": false,
         "properties": {
@@ -2005,6 +2259,114 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/assistant/suggest": {
+      "post": {
+        "operationId": "suggestNumbers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "按当前期次和公开历史生成本机模拟建议"
+      }
+    },
     "/api/v1/auth/code": {
       "post": {
         "operationId": "sendCode",
