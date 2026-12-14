@@ -53,6 +53,25 @@ test('空单提示先确认，五注直接下载 PNG，序号和球号保持原�
   await expect(row.locator('[aria-pressed=true] .digit')).toHaveText(['33'])
 })
 
+test('图标加载失败、缺少圆角绘制能力且直存被阻止时，可以从预览取回图片', async ({ page }) => {
+  await page.route('**/shicai.svg', route => route.abort())
+  await page.goto('/')
+  await button(page, '随机一注').click()
+  await button(page, '加入号码单').click()
+  await expect(page.getByTestId('saved-ticket')).toHaveCount(1)
+  await page.evaluate(() => {
+    Object.defineProperty(CanvasRenderingContext2D.prototype, 'roundRect', { value: undefined })
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      HTMLAnchorElement.prototype.click = click
+      throw new Error('direct download blocked')
+    }
+  })
+  await button(page, '保存图片').click()
+  await expect(preview(page)).toHaveJSProperty('naturalWidth', 1080)
+  await downloadPNG(page, () => button(page, '下载图片').click())
+})
+
 test('预览生成失败后可重新生成，保留原注', async ({ page }) => {
   await page.goto('/')
   await button(page, '随机一注').click()
@@ -94,18 +113,54 @@ test('16 注分成两张，跨页序号连续，窄屏和横屏都能下载当�
   await expect(preview(page)).not.toHaveAttribute('alt', /第16注/)
   await page.setViewportSize({ width: 320, height: 700 })
   await expect(save).toBeInViewport()
+  const viewport = dialog.getByRole('region', { name: '号码单图片' })
+  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await button(dialog, '放大图片').click()
+  expect(await viewport.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+  expect(await viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+  await button(dialog, '适应宽度').click()
+  expect(await viewport.evaluate(el => el.scrollWidth === el.clientWidth)).toBe(true)
+  expect(await viewport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+
+  // Hold a real encode in flight while cancelling, then fail the next batch.
+  // Neither path may deliver a partial archive or break the current PNG.
+  const downloads: string[] = []
+  page.on('download', file => downloads.push(file.suggestedFilename()))
+  const encoder = await page.evaluateHandle(() => {
+    const original = HTMLCanvasElement.prototype.toBlob
+    let release: () => void
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      release = () => original.call(this, cb, 'image/png')
+    }
+    return () => {
+      release()
+      HTMLCanvasElement.prototype.toBlob = cb => {
+        HTMLCanvasElement.prototype.toBlob = original
+        cb(null)
+      }
+    }
+  })
+  await button(dialog, '下载全部 ZIP').click()
+  await button(dialog, '取消打包').click()
+  await encoder.evaluate(release => release())
+  await expect(dialog).toContainText('已取消打包')
+  await button(dialog, '下载全部 ZIP').click()
+  await expect(dialog).toContainText('打包下载失败')
+  await expect(preview(page)).toBeVisible()
   const tall = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第01页-共02页.png')
   await next.click()
   await expect(next).toBeDisabled()
   await expect(preview(page)).toHaveAttribute('alt', /第16注.*蓝球 16/)
   await page.setViewportSize({ width: 844, height: 390 })
   await expect(save).toBeInViewport()
+  await expect.poll(() => viewport.evaluate(el => el.clientHeight)).toBeGreaterThan(300)
   const short = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第02页-共02页.png')
   expect(short).toBeLessThan(tall)
   await prev.click()
   await expect(preview(page)).toHaveJSProperty('naturalHeight', tall)
   await button(dialog, '返回号码单').click()
   await expect(dialog.getByTestId('ticket-entry')).toHaveCount(16)
+  expect(downloads).toHaveLength(2)
 })
 
 test.describe('手机保存图片', () => {

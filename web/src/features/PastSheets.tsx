@@ -245,7 +245,8 @@ export function PastSheets({ data, controls, session, onOpenChange }: Props) {
           <div className="past-summary">
             <div><strong>{matches ? '已核对' : '已确认'} {book.picks.length} 注 · 只读</strong>
               <small>开奖日 {draw.date}{matches && ' · 实心球命中'}</small></div>
-            {!!book.picks.length && <ExportButtons sheet={book} next={draw} disabled={busy || !!error} preview={setPreview} />}
+            {!!book.picks.length && <ExportButtons sheet={book} next={draw} demo={data.source !== 'snapshot'}
+              disabled={busy || !!error} preview={setPreview} />}
           </div>
           {book.picks.map((pick, index) => matches ?
             <CheckedTicket key={pick.id} pick={pick} index={index} hits={matches[index]} past /> :

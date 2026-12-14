@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
+import { verifyOfflineArchive } from './verifyOfflineArchive'
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
@@ -156,8 +157,8 @@ test('P09 手机从看图、画线、存五注到下载图片和模拟核对，�
   await expect(selected).toHaveText(['02', '07'])
 })
 
-test('离线试用记录可恢复和下载，清空不动草稿，普通演示页不读取试用数据', async ({ page }, info) => {
-  test.setTimeout(60_000)
+test('离线试用包独立预览和下载 31 注，兼容旧反馈且不修改草稿，普通演示页不读取试用数据', async ({ page }, info) => {
+  test.setTimeout(120_000)
   // Build fresh files in the test output so a clean checkout works without touching dist.
   const outDir = info.outputPath('offline')
   const { build } = await import('vite')
@@ -175,13 +176,45 @@ test('离线试用记录可恢复和下载，清空不动草稿，普通演示�
   expect(Math.abs(badge!.y - title!.y)).toBeLessThan(10)
   await red.tap()
   await expect(page.getByTestId('book-status')).toContainText('已保存')
+  await page.evaluate(() => localStorage.setItem('shicai-mobile-notes-v1', JSON.stringify({
+    device: '旧设备记录', steps: [{ status: '通过', note: '横屏可见' }],
+  })))
+  await page.reload()
   await page.locator('#trial-start').tap()
   await expect(page.locator('#trial-device')).toBeInViewport()
+  await expect(page.locator('#trial-device')).toHaveValue('旧设备记录')
+  await expect(page.getByLabel('走势与转屏反馈')).toHaveValue('横屏可见')
+  await expect(page.locator('#trial-image-progress')).toHaveText('已记录 0 / 10')
+  await expect(page.locator('#trial-platform option')).toHaveText(
+    ['未填写', 'iOS Safari', 'Android Chrome', '其他真机浏览器', '电脑模拟'])
+  const samples = page.locator('#trial-samples')
+  const dialog = page.getByRole('dialog')
+  const image = page.getByTestId('export-preview')
+  await samples.getByRole('button', { name: '试空单' }).tap()
+  await expect(samples.getByRole('status')).toContainText('请先加入至少一注号码')
+  await expect(dialog).toHaveCount(0)
+  for (const count of [1, 5, 31]) {
+    await samples.getByRole('button', { name: '预览 ' + count + ' 注', exact: true }).tap()
+    await expect(image).toHaveJSProperty('naturalWidth', 1080)
+    await expect(image).toHaveAttribute('alt', new RegExp('共 ' + count + ' 注'))
+    await expect(image).not.toHaveAttribute('alt', /33/)
+    if (count === 31) await verifyOfflineArchive(page)
+    await dialog.getByRole('button', { name: '关闭' }).tap()
+    await expect(dialog).toHaveCount(0)
+    await expect(red).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('saved-ticket')).toHaveCount(0)
+  }
+  await expect(page.locator('#trial-image-progress')).toHaveText('已记录 0 / 10')
   await page.locator('#trial-device').fill('触控模拟')
-  await page.getByLabel('通过', { exact: true }).first().check()
-  await page.getByLabel('走势与转屏反馈').fill('横屏可见')
+  await page.locator('#trial-platform').selectOption({ label: '电脑模拟' })
+  await page.locator('#trial-long').selectOption({ label: '通过' })
+  await page.locator('#trial-abort').selectOption({ label: '不适用' })
+  await page.locator('#trial-share').selectOption({ label: '不支持' })
+  await page.locator('#trial-zip').selectOption({ label: '文件' })
+  await page.locator('#trial-image-note').fill('核对首尾和页码')
   await page.reload()
   await expect(page.locator('#trial-progress')).toHaveText('已测 1 / 5')
+  await expect(page.locator('#trial-image-progress')).toHaveText('已记录 4 / 10')
   await expect(red).toHaveAttribute('aria-pressed', 'true')
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#trial-download').tap()])
   expect(download.suggestedFilename()).toBe('拾彩手机试用报告.md')
@@ -189,14 +222,24 @@ test('离线试用记录可恢复和下载，清空不动草稿，普通演示�
   expect(report).toContain('触控模拟')
   expect(report).toContain('走势与转屏 · 通过')
   expect(report).toContain('横屏可见')
+  expect(report).toContain('试用环境 · 电脑模拟')
+  expect(report).toContain('31 注分张与顺序 · 通过')
+  expect(report).toContain('取消系统分享 · 不适用')
+  expect(report).toContain('系统分享 · 不支持')
+  expect(report).toContain('下载全部 ZIP · 文件')
+  expect(report).toContain('核对首尾和页码')
   expect(report).not.toMatch(/2026143|红球|red-5/)
   await page.locator('#trial-clear').tap()
   await page.locator('#trial-reset').tap()
   await page.reload()
   await expect(page.locator('#trial-progress')).toHaveText('已测 0 / 5')
+  await expect(page.locator('#trial-image-progress')).toHaveText('已记录 0 / 10')
+  await expect(page.locator('#trial-image-note')).toHaveValue('')
   await expect(red).toHaveAttribute('aria-pressed', 'true')
   await page.goto(file('shicai'))
   await expect(page.locator('#mobile-trial')).toHaveCount(0)
+  await expect(samples).toHaveCount(0)
+  expect(await readFile(join(outDir, 'shicai.html'), 'utf8')).not.toContain('trial-samples')
   await expect(page.getByTestId('book-status')).toHaveText('自动保存至本机')
   await expect(red).toHaveAttribute('aria-pressed', 'false')
 })

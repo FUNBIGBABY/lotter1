@@ -33,7 +33,8 @@ function circle(ctx: Context, x: number, y: number, radius: number, color: strin
 function rounded(ctx: Context, x: number, y: number, w: number, h: number, r: number, color: string) {
   ctx.fillStyle = color
   ctx.beginPath()
-  ctx.roundRect(x, y, w, h, r)
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r)
+  else ctx.rect(x, y, w, h)
   ctx.fill()
 }
 
@@ -75,14 +76,16 @@ function landscape(ctx: Context) {
   ctx.stroke(new Path2D('M660 101 Q673 101 682 110 Q686 95 701 90 M724 74 Q732 74 738 80 Q741 70 751 67'))
 }
 
-function header(ctx: Context, sheet: ExportPage, logo: HTMLImageElement) {
+function header(ctx: Context, sheet: ExportPage, logo: HTMLImageElement | null) {
   landscape(ctx)
-  ctx.drawImage(logo, 66, 48, 62, 62)
-  text(ctx, '拾彩', 140, 82, 50, 700, '#39241b')
+  if (logo) ctx.drawImage(logo, 66, 48, 62, 62)
+  text(ctx, '拾彩', logo ? 140 : 66, 82, 50, 700, '#39241b')
   rounded(ctx, 268, 61, 3, 38, 1, '#e6c9af')
   text(ctx, '双色球号码单', 297, 83, 36, 600, '#714334')
-  rounded(ctx, 532, 55, 100, 51, 25, '#ffe2c9')
-  text(ctx, '演示', 582, 82, 28, 600, '#a74a20', 'center')
+  if (sheet.demo) {
+    rounded(ctx, 532, 55, 100, 51, 25, '#ffe2c9')
+    text(ctx, '演示', 582, 82, 28, 600, '#a74a20', 'center')
+  }
   text(ctx, '第 ' + sheet.code + ' 期', 66, 171, 69, 700, '#34231c', 'left', 600)
   text(ctx, '开奖日期 ' + sheet.date, 70, 243, 32, 500, '#705244')
   rounded(ctx, 405, 228, 3, 28, 1, '#dfc5ad')
@@ -96,7 +99,7 @@ function ball(ctx: Context, x: number, y: number, n: number, blue = false) {
   text(ctx, digits(n), x, y + 3, 50, 700, '#ffffff', 'center')
 }
 
-function draw(ctx: Context, page: ExportPage, logo: HTMLImageElement) {
+function draw(ctx: Context, page: ExportPage, logo: HTMLImageElement | null) {
   const bottom = firstRow + page.picks.length * rowHeight
   ctx.fillStyle = '#fff0e0'
   ctx.fillRect(0, 0, width, ctx.canvas.height)
@@ -124,12 +127,18 @@ function draw(ctx: Context, page: ExportPage, logo: HTMLImageElement) {
   }
 }
 
+// Reuse the page's logo if loaded. A decorative asset should never hold up
+// local export during an outage, including on older browsers without decode().
+function loadedLogo() {
+  const image = document.querySelector<HTMLImageElement>('.brand img')
+  if (!image?.complete || !image.naturalWidth) return null
+  return image.src.startsWith('data:image/') || new URL(image.src).origin === location.origin ? image : null
+}
+
 // Fixed physical pixels keep the saved file independent of zoom and screen size.
 // Render one page at a time, releasing the backing store even if encoding fails.
 export async function renderSheet(page: ExportPage): Promise<Blob> {
-  const logo = new Image(62, 62)
-  logo.src = '/shicai.svg'
-  await logo.decode()
+  const logo = loadedLogo()
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = firstRow + page.picks.length * rowHeight + 124

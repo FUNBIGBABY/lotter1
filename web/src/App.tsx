@@ -133,7 +133,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
     retry?.()
   }
 
-  const bookProps = controls && next ? { controls, show: setPanel, review, next } : null
+  const bookProps = controls && next ? { controls, show: setPanel, review, next, demo: data.source !== 'snapshot' } : null
   const example = session?.trial?.example
   const fillExample = example && controls && !controls.blocked && !controls.locked &&
     !saved.length && !picker.started && !picker.hasRules ? () => review(example) : undefined

@@ -17,7 +17,9 @@ body:has(.focused) #trial-start { display: none; }
   font-size: 14px;
 }
 #mobile-trial summary { font-size: 17px; font-weight: 700; cursor: pointer; }
-#trial-progress { float: right; color: #ae441d; font-size: 14px; line-height: 28px; }
+#mobile-trial h3, #mobile-trial h4 { font-weight: 650; margin-top: 20px; }
+#mobile-trial h3 { font-size: 16px; padding-top: 15px; border-top: 1px solid #eee8e0; }
+#trial-progress, #trial-image-progress { float: right; color: #ae441d; font-size: 13px; line-height: 26px; }
 #mobile-trial p { color: #716556; font-size: 13px; margin: 6px 0 12px; }
 #mobile-trial p:empty { display: none; }
 #mobile-trial fieldset { min-width: 0; padding: 0; margin: 18px 0 0; }
@@ -33,6 +35,33 @@ body:has(.focused) #trial-start { display: none; }
 }
 #mobile-trial textarea { vertical-align: top; resize: vertical; }
 #mobile-trial textarea:focus, #trial-device:focus { outline: 2px solid #ef815a; }
+#mobile-trial .trial-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 46px;
+  margin-top: 4px;
+}
+#mobile-trial select {
+  border: 1px solid #e3d9cf;
+  border-radius: 9px;
+  background: #fffaf6;
+  padding: 6px 5px;
+  min-height: 42px;
+  font-size: 16px;
+  min-width: 106px;
+}
+#mobile-trial .trial-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 540px) {
+  #mobile-trial .trial-examples { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+#mobile-trial .trial-examples button { min-height: 42px; padding-inline: 4px; }
+#trial-samples [role=status] { color: #b7491e; }
 #mobile-trial .trial-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
 #mobile-trial .trial-choices label {
   display: flex;

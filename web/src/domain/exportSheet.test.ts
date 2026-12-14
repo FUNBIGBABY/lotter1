@@ -20,9 +20,9 @@ describe('方案图片', () => {
     const result = exportSheet(book, previewNext)
     book.picks[0].reds[0] = 2
     book.picks.reverse()
-    expect(result).toStrictEqual({ code, date, picks })
+    expect(result).toStrictEqual({ code, date, picks, demo: true })
     expect(exportPage(result, 1)).toStrictEqual({
-      code, date, picks, total: 5, offset: 0, page: 1, pages: 1, filename: '拾彩-双色球-2026143.png',
+      code, date, picks, demo: true, total: 5, offset: 0, page: 1, pages: 1, filename: '拾彩-双色球-2026143.png',
     })
   })
 
@@ -47,9 +47,10 @@ describe('方案图片', () => {
     const picks = Array.from({ length: 31 }, (_, i) => ({
       reds: [1, 5, 8, 15, 23, 30 + Math.floor(i / 16)], blue: i % 16 + 1,
     }))
-    const long = exportSheet({ code, picks }, previewNext)
+    const long = exportSheet({ code, picks }, previewNext, false)
     expect(pageSize).toBe(15)
     const pages = [1, 2, 3].map(n => exportPage(long, n))
+    expect(pages.every(p => !p.demo)).toBe(true)
     expect(pages.map(p => p.offset)).toEqual([0, 15, 30])
     expect(pages.flatMap(p => p.picks)).toEqual(picks)
     expect(pages[2]).toMatchObject({

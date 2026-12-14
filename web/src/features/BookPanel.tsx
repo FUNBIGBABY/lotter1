@@ -22,6 +22,7 @@ export type BookView = { page: 'tickets' | 'favorites' | 'check' }
   | { page: 'export'; sheet: ExportSheet } | FormView
 type Props = {
   next: Draw
+  demo: boolean
   controls: BookControls
   show: (view: BookView) => void
   review: (item: Entry | Favorite) => void
@@ -75,13 +76,13 @@ function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: 
   </>
 }
 
-function BookLinks({ controls, show, next }: Props) {
+function BookLinks({ controls, show, next, demo }: Props) {
   return <div className="book-links">
     <button onClick={() => show({ page: 'favorites' })}><Star size={16} />常用号码</button>
     {!!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
       <FlaskConical size={15} />模拟核对
     </button>}
-    <ExportButtons sheet={controls.book} next={next} disabled={controls.blocked}
+    <ExportButtons sheet={controls.book} next={next} demo={demo} disabled={controls.blocked}
       preview={sheet => show({ page: 'export', sheet })} />
   </div>
 }

@@ -1,20 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, ChevronLeft, ChevronRight, Download, Eye, ImageDown, RefreshCw, Share2,
+  ArrowLeft, ChevronLeft, ChevronRight, Download, Eye, FileArchive, ImageDown, RefreshCw, Share2, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { Draw } from '../domain/draw'
 import { digits } from '../domain/chart'
 import { exportPage, exportSheet, pageSize, type ExportPage, type ExportSheet } from '../domain/exportSheet'
 import type { Sheet } from '../domain/tickets'
 import { renderSheet } from './sheetImage'
+import { packSheets } from './sheetArchive'
 
 const previewMedia = '(pointer: coarse), (max-width: 710px)'
 const renderError = '图片生成失败，请重试。号码单已保留。'
 
 // Keep the download URL alive briefly even if the preview is closed right away.
 function download(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
+  if (!('download' in link)) throw new Error('浏览器不支持直接下载')
+  const url = URL.createObjectURL(blob)
   link.href = url
   link.download = filename
   document.body.append(link)
@@ -29,15 +31,18 @@ function download(blob: Blob, filename: string) {
 type ButtonProps = {
   sheet: Sheet
   next: Draw
+  demo: boolean
   disabled: boolean
   preview: (sheet: ExportSheet) => void
 }
 
-export function ExportButtons({ sheet, next, disabled, preview }: ButtonProps) {
+export function ExportButtons({ sheet, next, demo, disabled, preview }: ButtonProps) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const multiple = sheet.picks.length > pageSize
+  const pending = useRef<AbortController | null>(null)
 
+  useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => { setMessage('') }, [sheet.picks])
   useEffect(() => {
     if (!message) return
@@ -48,20 +53,29 @@ export function ExportButtons({ sheet, next, disabled, preview }: ButtonProps) {
   async function save(showPreview: boolean) {
     let copy: ExportSheet
     try {
-      copy = exportSheet(sheet, next)
+      copy = exportSheet(sheet, next, demo)
     } catch (error) {
       return setMessage(error instanceof Error ? error.message : renderError)
     }
     setMessage('')
     if (showPreview || multiple || window.matchMedia(previewMedia).matches) return preview(copy)
+    const job = new AbortController()
+    pending.current = job
     setBusy(true)
     try {
       const page = exportPage(copy, 1)
-      download(await renderSheet(page), page.filename)
+      const png = await renderSheet(page)
+      if (job.signal.aborted) return
+      try {
+        download(png, page.filename)
+      } catch {
+        preview(copy)
+      }
     } catch {
-      setMessage(renderError)
+      if (!job.signal.aborted) setMessage(renderError)
     } finally {
-      setBusy(false)
+      pending.current = null
+      if (!job.signal.aborted) setBusy(false)
     }
   }
 
@@ -92,12 +106,20 @@ function description(page: ExportPage) {
 
 type ImageData = { blob: Blob; url: string; files: File[] | null }
 
-function ImagePanel({ page }: { page: ExportPage }) {
+function ImagePanel({ page, enlarged }: { page: ExportPage; enlarged: boolean }) {
   const [image, setImage] = useState<ImageData | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [notice, setNotice] = useState('')
+  const viewport = useRef<HTMLDivElement>(null)
+  const position = useRef(0)
+
+  // Keep the same part of a long page in view when switching zoom levels.
+  useLayoutEffect(() => {
+    const box = viewport.current
+    if (box) box.scrollTop = position.current * (box.scrollHeight - box.clientHeight)
+  }, [enlarged])
 
   useEffect(() => {
     let active = true
@@ -139,7 +161,7 @@ function ImagePanel({ page }: { page: ExportPage }) {
     try {
       await navigator.share({ files: image.files })
     } catch (error) {
-      setNotice(error instanceof Error && error.name === 'AbortError'
+      setNotice(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError'
         ? '已取消分享，图片仍可下载。' : '分享失败，请尝试下载或长按图片。')
     } finally {
       setSharing(false)
@@ -155,19 +177,23 @@ function ImagePanel({ page }: { page: ExportPage }) {
   if (!image) return <div role="status" className="export-placeholder">正在生成图片…</div>
 
   return <>
-    <div className="export-viewport" tabIndex={0} role="region" aria-label="号码单图片">
+    <div className="export-viewport" tabIndex={0} role="region" aria-label="号码单图片" data-enlarged={enlarged}
+      ref={viewport} onScroll={({ currentTarget: box }) => {
+        const distance = box.scrollHeight - box.clientHeight
+        position.current = distance > 0 ? box.scrollTop / distance : 0
+      }}>
       <img data-testid="export-preview" src={image.url} alt={description(page)} onError={() => setFailed(true)} />
     </div>
     <div className="export-footer">
       <p aria-live="polite">
-        {notice || <>
+        {notice || (enlarged ? '已放大，可滑动查看完整图片。' : <>
           <span className="touch-guide">{image.files ? '可长按图片，或在系统分享中选择保存位置。' : '可尝试长按图片保存，或下载到文件。'}</span>
           <span className="desktop-guide">高清 PNG · 仅包含已确认的号码</span>
-        </>}
+        </>)}
       </p>
       <div>
         {image.files && <button type="button" className="secondary" disabled={sharing} onClick={share}>
-          <Share2 size={17} />系统分享
+          <Share2 size={17} />{page.pages > 1 ? '分享当前图片' : '系统分享'}
         </button>}
         <button type="button" className="primary" onClick={save}>
           <Download size={17} />{page.pages === 1 ? '下载图片' : '下载当前图片'}
@@ -177,12 +203,64 @@ function ImagePanel({ page }: { page: ExportPage }) {
   </>
 }
 
-export function SheetPreview({ sheet, back }: { sheet: ExportSheet; back: () => void }) {
+function AllPages({ sheet, page }: { sheet: ExportSheet; page: ExportPage }) {
+  const job = useRef<AbortController | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [notice, setNotice] = useState('')
+  useEffect(() => () => job.current?.abort(), [sheet])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 5000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  async function downloadAll() {
+    if (job.current) {
+      job.current.abort()
+      setNotice('已取消打包')
+      setProgress(0)
+      job.current = null
+      return
+    }
+    const controller = new AbortController()
+    job.current = controller
+    setNotice('')
+    try {
+      const archive = await packSheets(sheet, controller.signal, setProgress)
+      if (controller.signal.aborted) return
+      download(archive, '拾彩-双色球-' + sheet.code + '-共' + page.pages + '张.zip')
+      setNotice('已请求下载全部 ' + page.pages + ' 张图片')
+    } catch {
+      if (!controller.signal.aborted) setNotice('打包下载失败，可逐张保存')
+    } finally {
+      if (job.current === controller) {
+        setProgress(0)
+        job.current = null
+      }
+    }
+  }
+
+  const first = page.offset + 1
+  const last = page.offset + page.picks.length
+  return <div className="export-batch">
+    <span role="status">{progress ? '打包中 ' + progress + ' / ' + page.pages + ' 张' :
+      notice || <>第 {first === last ? first : first + '–' + last} 注 · 共 {page.total} 注</>}</span>
+    <button type="button" onClick={downloadAll}>
+      {progress ? <><X size={15} />取消打包</> : <><FileArchive size={15} />下载全部 ZIP</>}
+    </button>
+  </div>
+}
+
+export function SheetPreview({ sheet, back, backLabel = '返回号码单' }: {
+  sheet: ExportSheet; back: () => void; backLabel?: string
+}) {
   const [number, setNumber] = useState(1)
+  const [enlarged, setEnlarged] = useState(false)
   const page = useMemo(() => exportPage(sheet, number), [sheet, number])
+  const zoomLabel = enlarged ? '适应宽度' : '放大图片'
   return <>
     <div className="export-controls">
-      <button type="button" onClick={back}><ArrowLeft size={15} />返回号码单</button>
+      <button type="button" onClick={back}><ArrowLeft size={15} />{backLabel}</button>
       {page.pages > 1 ? <div>
         <button type="button" aria-label="上一张" disabled={number === 1}
           onClick={() => setNumber(number - 1)}><ChevronLeft size={18} /></button>
@@ -190,7 +268,12 @@ export function SheetPreview({ sheet, back }: { sheet: ExportSheet; back: () => 
         <button type="button" aria-label="下一张" disabled={number === page.pages}
           onClick={() => setNumber(number + 1)}><ChevronRight size={18} /></button>
       </div> : <span>第 {page.code} 期 · 共 {page.total} 注</span>}
+      <button type="button" className="export-zoom" aria-label={zoomLabel} title={zoomLabel}
+        onClick={() => setEnlarged(!enlarged)}>
+        {enlarged ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
+      </button>
     </div>
-    <ImagePanel key={number} page={page} />
+    <ImagePanel key={number} page={page} enlarged={enlarged} />
+    {page.pages > 1 && <AllPages sheet={sheet} page={page} />}
   </>
 }

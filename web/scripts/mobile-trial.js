@@ -7,10 +7,29 @@ const tasks = [
   ['模拟核对', '从号码单进入模拟核对，输入 01 03 05 15 21 22 + 08。第一注应中三个红球和蓝球。把模拟蓝球换成 09 再核对，红球命中数应不变。'],
 ]
 const options = ['未测', '通过', '有问题']
+const optional = [...options, '不适用']
+const locations = ['未测', '相册', '文件', '下载目录', '其他位置', '有问题', '不支持']
+const checks = [
+  ['empty', '空单提示', options], ['one', '一注可读', options],
+  ['five', '仅含五注', options], ['long', '31 注分张与顺序', options],
+  ['abort', '取消系统分享', optional], ['fallback', '没有分享时仍能保存', optional],
+]
+const routes = [
+  ['png', '下载图片', locations], ['press', '长按保存', locations],
+  ['share', '系统分享', locations], ['zip', '下载全部 ZIP', locations],
+]
+const images = [...checks, ...routes]
 const key = 'shicai-mobile-notes-v1'
 const el = id => document.getElementById('trial-' + id)
 const form = document.querySelector('#mobile-trial form')
 el('start').onclick = () => { document.getElementById('mobile-trial').open = true }
+
+for (const [id, rows] of [['checks', checks], ['locations', routes]]) {
+  el(id).innerHTML = rows.map(([name, title, choices]) => `
+    <label class="trial-line">${title}<select id="trial-${name}">
+      ${choices.map(value => `<option>${value}</option>`).join('')}
+    </select></label>`).join('')
+}
 
 el('tasks').innerHTML = tasks.map(([title, action], i) => `
   <fieldset>
@@ -25,6 +44,9 @@ el('tasks').innerHTML = tasks.map(([title, action], i) => `
 const fields = [...form.querySelectorAll('fieldset')]
 const read = () => ({
   device: el('device').value.trim(),
+  platform: el('platform').value,
+  images: Object.fromEntries(images.map(([name]) => [name, el(name).value])),
+  imageNote: el('image-note').value.trim(),
   steps: fields.map((field, i) => ({
     status: form.elements.namedItem('step' + i).value,
     note: field.querySelector('textarea').value.trim(),
@@ -34,6 +56,8 @@ const read = () => ({
 function progress(data) {
   const done = data.steps.filter(s => s.status !== '未测').length
   el('progress').textContent = '已测 ' + done + ' / ' + tasks.length
+  const recorded = Object.values(data.images).filter(value => value !== '未测').length
+  el('image-progress').textContent = '已记录 ' + recorded + ' / ' + images.length
   el('result').textContent = ''
   el('manual').value = ''
   el('manual').hidden = true
@@ -44,6 +68,11 @@ try {
   const saved = JSON.parse(localStorage.getItem(key))
   if (saved) {
     if (typeof saved.device === 'string') el('device').value = saved.device
+    if ([...el('platform').options].some(o => o.value === saved.platform)) el('platform').value = saved.platform
+    for (const [name, , choices] of images) {
+      if (choices.includes(saved.images?.[name])) el(name).value = saved.images[name]
+    }
+    if (typeof saved.imageNote === 'string') el('image-note').value = saved.imageNote
     fields.forEach((field, i) => {
       const step = saved.steps?.[i]
       if (options.includes(step?.status)) form.elements.namedItem('step' + i).value = step.status
@@ -80,15 +109,23 @@ el('reset').onclick = () => {
   progress(read())
 }
 
+function feedback(note) {
+  return note ? '\n\n    ' + note.replaceAll('\n', '\n    ') : ''
+}
+
 function report() {
-  const { device, steps } = read()
+  const { device, steps, platform, images: answers, imageNote } = read()
   const sections = steps.map(({ status, note }, i) => {
-    const feedback = note ? '\n\n    ' + note.replaceAll('\n', '\n    ') : ''
-    return '## ' + (i + 1) + '. ' + tasks[i][0] + ' · ' + status + feedback
+    return '## ' + (i + 1) + '. ' + tasks[i][0] + ' · ' + status + feedback(note)
   })
+  const lines = rows => rows.map(([name, title]) => '- ' + title + ' · ' + answers[name]).join('\n')
   return ['# 拾彩手机试用报告', '设备与浏览器\n\n    ' + (device || '未填写'),
+    '试用环境 · ' + platform,
     '导出时窗口尺寸 ' + innerWidth + ' × ' + innerHeight + ' CSS 像素',
-    el('progress').textContent, ...sections].join('\n\n') + '\n'
+    el('progress').textContent, ...sections,
+    '## G08 图片保存 · ' + el('image-progress').textContent, lines(checks),
+    '### 实际打开图片的位置', lines(routes), '### 图片保存反馈' + feedback(imageNote),
+  ].join('\n\n') + '\n'
 }
 
 el('download').onclick = () => {
