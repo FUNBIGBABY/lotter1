@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createHistory } from '../domain/picker'
-import { chooseRecords, compareRecords, countRecords, draftCopies, importRecords, type Choices } from './guestImport'
+import { chooseRecords, compareRecords, countRecords, draftCopies, type Choices } from './guestImport'
+import { ImportSession } from './importSession'
+import { PendingSync } from './pendingSync'
 import type { GuestRecords } from './guestRecords'
 import { copyIssue, type Change } from './syncApi'
 import { slot } from './syncReplica'
@@ -80,7 +82,9 @@ it('does not confuse a different issue or a malformed copy id with the current p
 function mockServer(data: object, status = 200) {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }))
   const trace = id()
-  const network = vi.fn().mockResolvedValue(Response.json({ request_id: trace, ...data }, {
+  const network = vi.fn().mockImplementation(async (_, init) => Response.json({
+    request_id: trace, operation_id: JSON.parse(init.body).request_id, replayed: false, ...data,
+  }, {
     status, headers: { 'X-Request-ID': trace, 'Cache-Control': 'no-store' },
   }))
   vi.stubGlobal('fetch', network)
@@ -88,13 +92,15 @@ function mockServer(data: object, status = 200) {
 }
 
 function confirm(choices: Choices = all) {
-  return importRecords('token', local.sourceId!, 3,
+  return new ImportSession('token').confirm(local.sourceId!, 3,
     chooseRecords(compareRecords(local, rows(), issue, []), choices), new AbortController().signal)
 }
 
 it('posts only approved fields to the bound account with the reviewed version', async () => {
-  const network = mockServer({ revision: 4, imported: 1, skipped: 0 })
-  await expect(confirm({ ...none, analyses: true })).resolves.toEqual({ imported: 1, skipped: 0 })
+  const items = [{ kind: 'mark', local_id: analysis.value.marks[0].id, status: 'imported' }]
+  const network = mockServer({ revision: 4, imported: 1, skipped: 0, items })
+  const { input, result } = await confirm({ ...none, analyses: true })
+  expect(result).toMatchObject({ imported: 1, skipped: 0, items, operation_id: input.request_id })
   expect(network).toHaveBeenCalledOnce()
   const [url, init] = network.mock.calls[0]
   expect(url).toBe('/api/v1/me/imports')
@@ -105,12 +111,137 @@ it('posts only approved fields to the bound account with the reviewed version', 
   })
 })
 
+const items = [
+  { kind: 'pick', local_id: pick.id, status: 'imported' },
+  { kind: 'draft', local_id: draft.id, status: 'imported' },
+  { kind: 'favorite', local_id: favorite.id, status: 'imported' },
+  { kind: 'mark', local_id: analysis.value.marks[0].id, status: 'imported' },
+]
+const receipt = { revision: 4, imported: 4, skipped: 0, items }
+
 it.each([
   { revision: 4, imported: 3, skipped: 0 }, { revision: 3, imported: 4, skipped: 0 },
   { revision: 4, imported: -1, skipped: 5 }, { revision: 4, imported: 3.5, skipped: 0.5 },
-])('does not report unconfirmed receipt counts as a successful import %#', async data => {
-  mockServer(data)
+  { revision: 5 }, { operation_id: id() }, { replayed: 'false' },
+  { items: null }, { items: items.slice(1) }, { items: [...items].reverse() },
+  { items: [{ ...items[0], kind: 'mark' }, ...items.slice(1)] },
+  { items: [{ ...items[0], local_id: id() }, ...items.slice(1)] },
+  { items: [{ ...items[0], status: 'duplicate' }, ...items.slice(1)] },
+  { items: [{ ...items[0], status: 'bad' }, ...items.slice(1)], imported: 3, skipped: 1 },
+])('rejects inconsistent or unrelated receipts %#', async data => {
+  mockServer({ ...receipt, ...data })
   await expect(confirm()).rejects.toThrow('无法确认')
+})
+
+function tab() {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
+  return storage
+}
+
+const selected = () => structuredClone(chooseRecords(compareRecords(local, rows(), issue, []), all))
+const signal = () => new AbortController().signal
+
+it('validates each mark independently and accepts mixed outcomes', async () => {
+  const records = selected()
+  const second = { ...analysis.value.marks[0], id: id(), a: { ...analysis.value.marks[0].a, n: 7 } }
+  records.analyses[0].value.marks.push(second)
+  expect(countRecords(records)).toBe(5)
+  const mixed = { imported: 2, skipped: 3, revision: 4, items: [
+    ...items.slice(0, 3).map(item => ({ ...item, status: item.kind === 'favorite' ? 'duplicate' : 'closed' })),
+    items[3], { kind: 'mark', local_id: second.id, status: 'imported' },
+  ] }
+  mockServer(mixed)
+  const session = new ImportSession('token')
+  const { result } = await session.confirm(local.sourceId!, 3, records, signal())
+  expect(result).toMatchObject(mixed)
+  expect(session.pending).toBeUndefined()
+  expect(session.last?.result).toBe(result)
+  session.clear()
+  expect(session.last).toBeUndefined()
+})
+
+it('can confirm zero changes at the original cursor', async () => {
+  const same = { imported: 0, skipped: 4, revision: 0, items: items.map(i => ({ ...i, status: 'duplicate' })) }
+  mockServer(same)
+  const session = new ImportSession('token')
+  expect((await session.confirm(local.sourceId!, 0, selected(), signal())).result).toMatchObject(same)
+})
+
+it('retries only the approved snapshot after refresh without disturbing queued sync edits', async () => {
+  const storage = tab()
+  const edits = new PendingSync('token')
+  await edits.save([favorite])
+  const network = mockServer({ ...receipt, replayed: true }).mockRejectedValueOnce(new TypeError('offline'))
+  const records = selected()
+  const session = new ImportSession('token')
+  await expect(session.confirm(local.sourceId!, 3, records, signal())).rejects.toThrow('无法确认')
+  const raw = network.mock.calls[0][1].body
+  records.favorites[0].value.name = '新名称'
+  const sealed = storage.get('shicai-import-v1')!
+  expect(sealed).toBeTruthy()
+  for (const field of [local.sourceId!, favorite.value.name, session.pending!.request_id]) {
+    expect(sealed).not.toContain(field)
+  }
+  const refreshed = new ImportSession('token')
+  expect(await refreshed.restore()).toEqual(JSON.parse(raw))
+  await expect(refreshed.confirm(local.sourceId!, 4, records, signal())).rejects.toThrow('无法确认')
+  expect(network).toHaveBeenCalledOnce()
+  expect((await refreshed.retry(signal())).result.replayed).toBe(true)
+  expect(network.mock.calls[1][1].body).toBe(raw)
+  expect(storage.has('shicai-import-v1')).toBe(false)
+  expect(await edits.read()).toEqual([favorite])
+})
+
+it.each(['VERSION_CONFLICT', 'REQUEST_REUSED', 'IMPORT_RECEIPT_UNAVAILABLE', 'INVALID_QUERY'])(
+  'clears the pending operation on a definitive rejection (%s)', async code => {
+    const storage = tab()
+    mockServer({ error: { code } }, 409)
+    const session = new ImportSession('token')
+    await expect(session.confirm(local.sourceId!, 3, selected(), signal())).rejects.toThrow()
+    expect(session.pending).toBeUndefined()
+    expect(storage.size).toBe(0)
+  })
+
+it('keeps a memory-only retry when storage is unavailable and the receipt is incomplete', async () => {
+  vi.stubGlobal('sessionStorage', undefined)
+  const network = mockServer({ ...receipt, items: [] })
+  const session = new ImportSession('token')
+  await expect(session.confirm(local.sourceId!, 3, selected(), signal())).rejects.toThrow('无法确认')
+  expect(session.volatile).toBe(true)
+  const retry = mockServer(receipt)
+  await session.retry(signal())
+  expect(retry.mock.calls[0][1].body).toBe(network.mock.calls[0][1].body)
+  expect(session.pending).toBeUndefined()
+})
+
+it('never carries consent to a second session or sends on restore', async () => {
+  const storage = tab()
+  const network = mockServer({}, 503)
+  const session = new ImportSession('token')
+  await expect(session.confirm(local.sourceId!, 3, selected(), signal())).rejects.toThrow('无法确认')
+  expect(await new ImportSession('other').restore()).toBeUndefined()
+  expect(storage.size).toBe(0)
+  session.clear()
+  await expect(session.retry(signal())).rejects.toThrow()
+  expect(network).toHaveBeenCalledOnce()
+})
+
+it('does not submit after cancellation while restoring the tab', async () => {
+  const storage = tab()
+  const network = mockServer(receipt)
+  const session = new ImportSession('token')
+  const controller = new AbortController()
+  const confirmation = session.confirm(local.sourceId!, 3, selected(), controller.signal)
+  controller.abort()
+  session.clear()
+  await expect(confirmation).rejects.toThrow()
+  expect(storage.size).toBe(0)
+  expect(network).not.toHaveBeenCalled()
 })
 
 it('drops a stale identity instead of attempting a second import on the new session', async () => {

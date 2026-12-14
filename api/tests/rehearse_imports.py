@@ -1,4 +1,4 @@
-"""Rehearse U06 preview decisions and atomic imports on loopback PostgreSQL 16."""
+"""Rehearse U06–U07 guest imports and replay on loopback PostgreSQL 16."""
 
 import argparse
 import json
@@ -19,8 +19,10 @@ from app.guest_import import ImportInput, apply
 from app.sheet_store import SheetStore
 from app.sync_store import changes, mutate
 from tests.native_postgres import API, Cluster, temporary_postgres
-from tests.rehearse_sheets import CODE, REDS, REVISION, add, fails, seed
+from tests.rehearse_sheets import CODE, REDS, add, fails, seed
 from tests.rehearse_sync import DRAFT, FAVORITE, analysis, index, request
+
+REVISION = "0004_imports"
 
 
 def batch(base, **overrides):
@@ -41,16 +43,33 @@ def favorite(name="周末"):
     return dict(id=str(uuid4()), value=FAVORITE | dict(name=name))
 
 
+def expect(result, body, revision, statuses, *, replayed=False):
+    keys = [(kind, item.id) for kind, group in (("pick", body.picks), ("draft", body.drafts),
+                                               ("favorite", body.favorites)) for item in group]
+    keys.extend(("mark", mark.id) for a in body.analyses for mark in a.value.marks)
+    items = [dict(kind=kind, local_id=local_id, status=status)
+             for (kind, local_id), status in zip(keys, statuses, strict=True)]
+    count = statuses.count("imported")
+    assert result == dict(operation_id=body.request_id, revision=revision, replayed=replayed,
+                          items=items, imported=count, skipped=len(items) - count), result
+
+
+def check(device, user, body, revision, statuses, *, replayed=False):
+    expect(apply(device, user, body), body, revision, statuses, replayed=replayed)
+
+
 def confirm(owner, devices, user, other):
     a, b = devices
     local = batch(0, drafts=[draft("primary")])
     original = DRAFT | dict(pick=dict(reds=[5], blue=None))
     mutate(a, user, "draft", CODE, **request(0, original))
     fails("VERSION_CONFLICT", apply, b, user, local)
-    fails("VERSION_CONFLICT", apply, b, user, batch(1, drafts=[draft("primary")]))
-    fails("VERSION_CONFLICT", apply, b, other, batch(0, drafts=[draft("replace")]))
-    fails("ISSUE_CLOSED", apply, a, user, batch(1, picks=[pick(code="19")]))
-    fails("SCHEDULE_UNKNOWN", apply, a, user, batch(1, picks=[pick(code="22")]))
+    check(b, user, batch(1, drafts=[draft("primary")]), 1, ["conflict"])
+    rejected = batch(0, drafts=[draft("replace")])
+    check(b, other, rejected, 0, ["conflict"])
+    check(a, other, rejected, 0, ["conflict"], replayed=True)
+    check(a, user, batch(1, picks=[pick(code="19")]), 1, ["closed"])
+    check(a, user, batch(1, picks=[pick(code="22")]), 1, ["unknown_issue"])
     a.write(user, CODE, **add(0, 16))
     before = changes(a, user)
     body = batch(2, picks=[pick(16), pick(), pick(1)], drafts=[draft("copy")],
@@ -71,8 +90,9 @@ def confirm(owner, devices, user, other):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(submit, devices, timeout=10))
-    assert dict(revision=3, imported=6, skipped=1) in results
-    assert dict(revision=3, imported=0, skipped=7) in results
+    saved, replay = sorted(results, key=lambda item: item["replayed"])
+    expect(saved, body, 3, ["duplicate"] + ["imported"] * 7)
+    assert replay == saved | {"replayed": True}
     assert [p["blue"] for p in b.get(user, CODE)["picks"]] == [16, 8, 1]
     assert owner.execute("SELECT count(*) FROM shicai.pick WHERE imported").fetchone() == (2,)
     assert owner.execute("SELECT count(*) FROM shicai.import_receipt").fetchone() == (8,)
@@ -88,7 +108,7 @@ def confirm(owner, devices, user, other):
     assert changes(b, user, after=3)["changes"] == []
     assert not changes(b, other)["changes"]
     fails("REQUEST_REUSED", apply, b, user, batch(3, request_id=body.request_id, picks=[pick()]))
-    fails("VERSION_CONFLICT", apply, a, user, batch(3, analyses=[dict(issue=CODE, value=analysis(CODE))]))
+    check(a, user, batch(3, analyses=[dict(issue=CODE, value=analysis(CODE))]), 3, ["conflict"] * 2)
     return body, copy
 
 
@@ -96,14 +116,14 @@ def reimport(owner, devices, user, other, body, copy):
     a, b = devices
     changed = body.model_dump()
     changed["picks"][0]["blue"] = 11
-    fails("IMPORT_CONFLICT", apply, a, user,
-          ImportInput.model_validate(changed | dict(base_version=3, request_id=uuid4())))
+    altered = ImportInput.model_validate(changed | dict(base_version=3, request_id=uuid4()))
+    check(a, user, altered, 3, ["conflict"] + ["duplicate"] * 7)
     # Same data from other sources must not duplicate a copy, pick or group.
     repeats = batch(3, picks=[pick()], favorites=[favorite()], drafts=[draft("copy")])
-    assert apply(b, user, repeats) == dict(revision=3, imported=0, skipped=3)
+    check(b, user, repeats, 3, ["duplicate"] * 3)
     fails("REQUEST_REUSED", apply, a, user, batch(3, request_id=repeats.request_id, picks=[pick(9)]))
     assert apply(a, user, batch(3, drafts=[draft("replace", DRAFT | dict(origin="random"))]))["imported"] == 1
-    assert apply(a, user, repeats) == dict(revision=3, imported=0, skipped=3)
+    check(a, user, repeats, 3, ["duplicate"] * 3, replayed=True)
     delta = changes(b, user, after=3)["changes"]
     assert len(delta) == 1 and delta[0]["key"] == CODE and delta[0]["value"]["origin"] == "random"
     assert index(changes(b, user))["draft", copy["key"]] == copy
@@ -113,8 +133,8 @@ def reimport(owner, devices, user, other, body, copy):
             pick_id=sheet["picks"][1]["id"])
     mutate(a, user, "analysis", CODE, **request(3, None))
     retry = batch(7, **{k: v for k, v in body.model_dump().items() if k not in ("base_version", "request_id")})
-    assert apply(a, user, retry) == dict(revision=7, imported=0, skipped=7)
-    assert apply(b, user, body) == dict(revision=3, imported=0, skipped=7)
+    check(a, user, retry, 7, ["duplicate"] * 8)
+    check(b, user, body, 3, ["duplicate"] + ["imported"] * 7, replayed=True)
     assert changes(b, user, after=7)["changes"] == []
     assert [p["blue"] for p in b.get(user, CODE)["picks"]] == [16, 1]
     full = index(changes(a, user))
@@ -123,12 +143,69 @@ def reimport(owner, devices, user, other, body, copy):
     # The same browser, local IDs and request ID belong to a separate namespace here.
     other_body = batch(0, request_id=body.request_id, source_id=body.source_id,
                        drafts=[body.drafts[0].model_dump() | dict(mode="primary")])
-    assert apply(a, other, other_body) == dict(revision=1, imported=1, skipped=0)
+    check(a, other, other_body, 1, ["imported"])
     assert changes(b, other)["changes"][0]["value"] == DRAFT
     owner.execute("UPDATE shicai.app_user SET sync_floor=sync_version WHERE id=%s", (user,))
     owner.execute("DELETE FROM shicai.change_log WHERE user_id=%s AND NOT removed", (user,))
     reset = changes(a, user, after=6)
     assert reset["reset"] and index(reset) == full
+
+
+def mixed(owner, devices, user, body):
+    a, b = devices
+    valid = analysis("19") | dict(startCode="009", endCode="10")
+    # Legal ball values, but one endpoint points beyond the target. Even
+    # the other valid mark in this drawing must stay out of the account.
+    bad = analysis("21")
+    current = batch(7, source_id=body.source_id,
+                    picks=[pick(12), body.picks[0].model_dump() | dict(blue=11)],
+                    drafts=[draft("replace")], favorites=[favorite("手选留档"), body.favorites[0]],
+                    analyses=[dict(issue="19", value=valid), dict(issue=CODE, value=bad),
+                              dict(issue="999", value=analysis("999")), dict(issue="21", value=analysis("21"))])
+    statuses = (["imported", "conflict", "conflict", "imported", "duplicate"]
+                + ["imported"] * 2 + ["invalid"] * 2 + ["unknown_issue"] * 2 + ["closed"] * 2)
+    # Simulate a failure after preparing both the successful rows and
+    # their source keys. Retrying the request must still be a first attempt.
+    owner.execute("REVOKE INSERT ON shicai.write_receipt FROM shicai_app")
+    try:
+        fails("SHEET_UNAVAILABLE", apply, a, user, current)
+    finally:
+        owner.execute("GRANT INSERT ON shicai.write_receipt TO shicai_app")
+    assert not changes(b, user, after=7)["changes"]
+    check(a, user, current, 8, statuses)
+    check(b, user, current, 8, statuses, replayed=True)
+    assert [p["blue"] for p in b.get(user, CODE)["picks"]] == [16, 1, 12]
+    delta = index(changes(b, user, after=7))
+    assert len(delta) == 3 and len(delta["analysis", "19"]["value"]["marks"]) == 2
+    assert index(changes(b, user))["analysis", CODE]["removed"]
+    assert owner.execute("""
+        SELECT entity, import_statuses FROM shicai.write_receipt WHERE user_id=%s AND request_id=%s
+    """, (user, current.request_id)).fetchone() == ("import", statuses)
+    assert owner.execute("""
+        SELECT count(*) FROM shicai.import_receipt WHERE user_id=%s AND source_id=%s
+    """, (user, UUID(body.source_id))).fetchone() == (12,)
+    # A fresh request only reconsiders unresolved rows. The source ID of a
+    # conflicted draft has not been consumed. The same draft can now be saved.
+    resolved = batch(8, source_id=body.source_id, picks=[current.picks[0]],
+                     drafts=[current.drafts[0].model_dump() | dict(mode="primary")],
+                     analyses=[current.analyses[0]])
+    check(b, user, resolved, 9, ["duplicate", "imported", "duplicate", "duplicate"])
+    check(a, user, current, 8, statuses, replayed=True)
+    edited = body.analyses[0].value.model_dump()
+    edited["marks"][1]["id"] = str(uuid4())
+    check(a, user, batch(9, source_id=body.source_id, analyses=[dict(issue=CODE, value=edited)]),
+          9, ["duplicate", "conflict"])
+    assert index(changes(b, user))["analysis", CODE]["removed"]
+
+    # U06 stored only a request MAC and revision, never an outcome vector.
+    legacy = batch(0, favorites=[favorite("旧版回执")])
+    mac = a.payload_mac(b"import", [str(user), legacy.model_dump(mode="json")])
+    owner.execute("""
+        INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity, entity_key, revision, accepted_at)
+        VALUES (%s, %s, %s, 'favorite', %s, 1, clock_timestamp())
+    """, (user, legacy.request_id, mac, str(uuid4())))
+    fails("IMPORT_RECEIPT_UNAVAILABLE", apply, a, user, legacy)
+    assert changes(b, user, after=9)["changes"] == []
 
 
 def cutoff(owner, device, user):
@@ -154,11 +231,14 @@ def cutoff(owner, device, user):
                 SELECT pg_sleep(extract(epoch FROM cutoff_at - clock_timestamp()) + 0.05)
                 FROM shicai.issue WHERE code=%s
             """, (CODE,))
-        fails("ISSUE_CLOSED", waiting.result, 5)
-    fails("ISSUE_CLOSED", apply, device, user, batch(1, drafts=[draft("copy", DRAFT | dict(origin="random"))]))
-    assert not device.get(user, CODE)["picks"] and not changes(device, user, after=1)["changes"]
-    assert owner.execute("SELECT count(*) FROM shicai.import_receipt WHERE user_id=%s", (user,)).fetchone() == (1,)
-    assert apply(device, user, batch(1, favorites=[favorite()]))["imported"] == 1
+        expect(waiting.result(5), body, 2, ["closed", "closed", "imported"])
+    check(device, user, body, 2, ["closed", "closed", "imported"], replayed=True)
+    check(device, user, batch(2, drafts=[draft("copy", DRAFT | dict(origin="random"))]), 2, ["closed"])
+    assert not device.get(user, CODE)["picks"]
+    delta = changes(device, user, after=1)["changes"]
+    assert len(delta) == 1 and delta[0]["entity"] == "favorite"
+    assert owner.execute("SELECT count(*) FROM shicai.import_receipt WHERE user_id=%s", (user,)).fetchone() == (2,)
+    check(device, user, batch(2, favorites=[favorite()]), 2, ["duplicate"])
 
 
 def exercise(cluster: Cluster):
@@ -175,6 +255,7 @@ def exercise(cluster: Cluster):
             """, (code, sort, 20 - sort))
         body, copy = confirm(owner, (a, b), user, other)
         reimport(owner, (a, b), user, other, body, copy)
+        mixed(owner, (a, b), user, body)
         cutoff(owner, b, other)
 
 
@@ -186,7 +267,8 @@ def rehearse(binaries: Path):
             exercise(cluster)
     return dict(revision=REVISION, isolation=True, stale_preview_rejected=True, rollback=True,
                 concurrent_import=True, copy_and_replace=True, duplicate_skipped=True,
-                delete_preserved=True, cursor_reset=True, cutoff=True)
+                delete_preserved=True, cursor_reset=True, cutoff=True, mixed_results=True,
+                exact_replay=True, legacy_receipt_checked=True)
 
 
 if __name__ == "__main__":

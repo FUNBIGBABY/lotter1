@@ -1,6 +1,6 @@
 # 拾彩第 3 批数据库迁移与本机验收
 
-2026-12-14 · U01–U03 · [开发进度](../../docs/DEVELOPMENT_PLAN.md) · [数据库设计](../../docs/DATABASE.md) · [切换与回退演练](../HANDOVER.md) · [账号试用](../ACCOUNT.md)
+2026-12-14 · U01–U03、U07 · [开发进度](../../docs/DEVELOPMENT_PLAN.md) · [数据库设计](../../docs/DATABASE.md) · [切换与回退演练](../HANDOVER.md) · [账号试用](../ACCOUNT.md)
 
 **本轮范围**　使用 PostgreSQL 16 验证第 3 批数据结构、最小权限、并发与恢复。游客版与回放仍使用文件快照，API 启动不需要连接数据库。本轮没有导入真实账号、发送邮件、改动原网站或创建常驻数据库服务。生产容量和部署位置等待 S01。
 
@@ -15,6 +15,7 @@ Set-Location api
 .venv/Scripts/python.exe -m alembic heads
 $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.rehearse_db --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_import_migration --pg-bin $pgBin
 .venv/Scripts/python.exe -m pytest -q
 ```
 
@@ -39,6 +40,12 @@ if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A8
 
 [0003_auth](versions/0003_auth.py) 为 `auth_challenge` 增加 `registration_hash` 和部分唯一索引。仅已消费的验证码记录可保存待建号凭据摘要。仅授予 `shicai_auth` 对此列的额外更新权限。存在待确认摘要时拒绝降级。使用 [U03 隔离测试](../tests/rehearse_auth.py) 验证并发、过期、限流和会话撤销。
 
+[0004_imports](versions/0004_imports.py) 为 `write_receipt` 增加可空的 `import_statuses text[]`。第 3 批仍为 15 张表。新导入请求按选注、草稿、收藏、标记的顺序保存逐项状态，不保存号码、名称、标记端点或响应正文。同一请求重试时先核对带密钥的请求摘要，再依次匹配请求中的本机 ID。不同请求之间继续用 `import_receipt` 按来源与本机 ID 去重。
+
+- 仅 `entity='import'` 能写入状态。数组从下标 1 起，只允许一维、1–2001 项，每项限 `imported`、`duplicate`、`conflict`、`closed`、`unknown_issue` 或 `invalid`。新账号首批无新增记录时可在同步版本 0 保留回执。无状态回执仍要求版本大于 0。
+- 迁移保留所有旧回执，不推测 U06 的逐项结果。重放缺少状态的原导入请求时返回 `IMPORT_RECEIPT_UNAVAILABLE`。沿用 `shicai_app` 的查询、新增与账号行级隔离，不增加角色授权。
+- 升级会锁表校验约束，实际使用前需测量现有回执数量和迁移耗时。降级时先独占锁定回执表，存在任何逐项状态即拒绝降级。此时应保留数据库和回执，停用导入或切回兼容应用。
+
 | 角色 | 允许的操作 | 已验证的限制 |
 | --- | --- | --- |
 | `shicai_owner` | 专用库所有者，执行迁移与逻辑备份恢复 | 不授予运行时账号，不使用超级用户执行迁移 |
@@ -49,7 +56,7 @@ if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A8
 
 [连接池](../app/db_pool.py)按角色和进程分开。`account_transaction` 只接收后端已验证会话解析出的 UUID，在事务内设置 `shicai.user_id`。缺少身份时个人查询看不到记录，连接归还时身份随事务结束。这个设置由可信后端管理，不能允许客户端选择身份或执行任意 SQL。账号使用[行级安全策略](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)隔离。表所有者可访问所有行，因此不能把所有者连接交给请求处理程序。
 
-另建持久隔离库时，由管理员按 [roles.sql](roles.sql) 创建独立角色。脚本默认禁止登录且不会接管同名角色。按环境配置独立认证，创建专属数据库并指定 `shicai_owner` 为所有者，撤销 PUBLIC 在该库的默认权限，仅向四个运行时角色授予 CONNECT。控制公共模式的 CREATE 权限，禁止运行时角色继承其他业务或管理角色。用安全配置向迁移进程单独注入 `SHICAI_MIGRATION_DSN`，从 `api/` 执行 `python -m alembic upgrade 0001_batch3`。生产使用前在拟部署的补丁版本与实际角色配置上复验。
+另建持久隔离库时，由管理员按 [roles.sql](roles.sql) 创建独立角色。脚本默认禁止登录且不会接管同名角色。按环境配置独立认证，创建专属数据库并指定 `shicai_owner` 为所有者，撤销 PUBLIC 在该库的默认权限，仅向四个运行时角色授予 CONNECT。控制公共模式的 CREATE 权限，禁止运行时角色继承其他业务或管理角色。用安全配置向迁移进程单独注入 `SHICAI_MIGRATION_DSN`，从 `api/` 执行 `python -m alembic upgrade 0004_imports`。生产使用前在拟部署的补丁版本与实际角色配置上复验。
 
 ## 本机记录与停止条件
 
@@ -57,6 +64,7 @@ if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A8
 | --- | --- |
 | 原设计对照 | 原生 PostgreSQL 运行 19 表设计样本的 34 项检查。独立的第 3 批迁移通过 [63 项检查](../tests/sql/u01_checks.sql)，含适用的原始检查，两个数字有重叠 |
 | 升级和回退 | 空库升级、降级、重建、重复升级通过。非空库退回初始版本被拒绝，拒绝后所有行摘要及迁移版本不变 |
+| [U07 导入回执迁移](../tests/rehearse_import_migration.py) | 原生 PostgreSQL 16.2 保留旧回执升级、降级与再次升级通过。拒绝 10 组非法输入，验证账号隔离、角色分权、零版本回执及 2001 项上限。有逐项结果时拒绝降级，逐行内容及版本不变 |
 | 两个账号 | 用模拟邮箱和两组账号数据测试读取、越权新增、改归属、更新与删除。跨账号写入被拒绝或影响零行 |
 | 截止时刻 | 账号共享行锁阻止另一连接改期次。反向测试中，账号请求等待同步连接释放锁，取得锁时已过截止，按数据库实际时钟复核为不可确认。完整写入事务留给 U04 |
 | [连接池](../tests/db_pool_probe.py) | 两条连接处理四个任务，两人排队时第五个请求被拒绝。另一次占满连接后设置 50 毫秒等待上限并观察到超时。提交及异常回滚后复用同一连接，均未带入旧身份 |

@@ -80,8 +80,8 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
     script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
-    if suite == "imports":
-        args.append("--imports")
+    if suite in ("imports", "retry"):
+        args.append("--" + suite)
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             for line in proc.stdout:
@@ -139,10 +139,22 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "account": (2, 0, 0, 0, 0, 0, 0),
             "sheets": (2, 0, 1, 2, 1, 2, 5),
             "imports": (2, 0, 1, 2, 1, 1, 1),
+            "retry": (2, 0, 1, 1, 2, 2, 1),
         }[suite]
         if counts != expected:
             raise RuntimeError("Unexpected session or private data remaining after the trial")
-    if suite == "imports":
+        if suite == "retry":
+            receipts = conn.execute("""
+                SELECT (SELECT count(*) FROM shicai.mark),
+                       (SELECT count(*) FROM shicai.import_receipt),
+                       (SELECT count(*) FROM shicai.write_receipt WHERE import_statuses IS NOT NULL),
+                       (SELECT count(*) FROM shicai.app_user WHERE sync_version=1)
+            """).fetchone()
+            if receipts != (4, 8, 2, 2):
+                raise RuntimeError("Expected four marks, eight imported items and one batch per account")
+    if suite == "retry":
+        print(f"{browser} OK: A27, 2 accounts, 0 sessions, 1 pick, 1 draft, 2 favorites, 2 analyses, 4 marks")
+    elif suite == "imports":
         print(f"{browser} OK: A10/A26, 2 accounts, 0 sessions, 1 pick, 2 drafts, 1 favorite, 1 analysis")
     elif suite == "sheets":
         print(f"{browser} OK: A14/A21/A23, 2 accounts, 0 sessions, 1 sheet, 5 picks, 2 drafts, 1 favorite, 2 analyses")
@@ -151,8 +163,9 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
 
 
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
-        check_imports: str | None = None):
-    browser = check or check_sheets or check_imports
+        check_imports: str | None = None, check_retry: str | None = None):
+    suites = {"account": check, "sheets": check_sheets, "imports": check_imports, "retry": check_retry}
+    suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
     public = WEB / "dist-sync"
     if not (public / "index.html").is_file() or public.is_symlink():
         raise RuntimeError("Build the trial first with npm --prefix web run build:account")
@@ -160,7 +173,7 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
         sock.bind(("127.0.0.1", 0 if browser else port))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
         with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
-            command.upgrade(Config(str(API / "alembic.ini")), "0003_auth")
+            command.upgrade(Config(str(API / "alembic.ini")), "0004_imports")
         inbox = cluster.root / "inbox.txt"
         inbox.write_text("模拟收件箱为空。请在拾彩试用页获取验证码。\n", encoding="utf8")
 
@@ -187,8 +200,7 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
                 if not worker.is_alive() or time.monotonic() > end:
                     raise RuntimeError("Preview did not start")
                 time.sleep(0.05)
-            if browser:
-                suite = "imports" if check_imports else "sheets" if check_sheets else "account"
+            if browser and suite:
                 browser_check(browser, cluster, origin, inbox, suite=suite)
             else:
                 print(f"Local preview: {origin}/\nSimulated inbox: {inbox}\n"
@@ -217,4 +229,5 @@ if __name__ == "__main__":
     checks.add_argument("--check", choices=("chrome", "webkit"), help="Run the A16 browser checks and exit")
     checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Check account sheets and sync")
     checks.add_argument("--check-imports", choices=("chrome", "webkit"), help="Check guest preview and draft conflicts")
+    checks.add_argument("--check-retry", choices=("chrome", "webkit"), help="Check per-item receipts and interrupted imports")
     run(**vars(parser.parse_args()))

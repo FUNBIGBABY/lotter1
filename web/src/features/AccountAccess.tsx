@@ -1,8 +1,10 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SyncReplica } from '../data/syncReplica'
 import { createPortal } from 'react-dom'
-import { CircleUserRound, FileInput, HardDrive, LogOut, Mail, NotebookPen, ShieldCheck, X } from 'lucide-react'
+import { CircleUserRound, FileInput, HardDrive, ListChecks, LogOut, Mail, NotebookPen, ShieldCheck, X } from 'lucide-react'
 import { GuestImport, ImportedDrafts } from './GuestImport'
+import { ImportReceipt } from './ImportReceipt'
+import { Dialog } from './PreviewDialog'
 import {
   AuthFailure, getSession, logout, register, sendCode, verifyCode, type AuthSession,
 } from '../data/authApi'
@@ -30,7 +32,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession, issue, gua
   const [offline, setOffline] = useState(false)
   const [notice, setNotice] = useState('')
   const [open, setOpen] = useState(false)
-  const [panel, setPanel] = useState<{ token: string; kind: 'auto' | 'manual' | 'copies' } | null>(null)
+  const [panel, setPanel] = useState<{ token: string; kind: 'auto' | 'manual' | 'copies' | 'receipt' } | null>(null)
   const [step, setStep] = useState<Step>({ kind: 'email' })
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
@@ -46,6 +48,13 @@ export default function AccountAccess({ anchor, onRecheck, onSession, issue, gua
   const account = session?.email
   const token = account && session?.csrf
   const sync = useMemo(() => token ? new SyncReplica(token) : null, [token])
+  const [withRetry, setWithRetry] = useState(false)
+  useEffect(() => {
+    let active = true
+    setWithRetry(false)
+    if (open && sync) void sync.imports.restore().then(batch => { if (active) setWithRetry(!!batch) })
+    return () => { active = false }
+  }, [open, sync])
   const signedIn = useRef('')
   useLayoutEffect(() => sync?.start(), [sync])
   useLayoutEffect(() => {
@@ -250,7 +259,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession, issue, gua
   }
 
   const action = step.kind === 'email' ? 'send' : step.kind === 'code' ? 'verify' : 'create'
-  function show(kind: 'manual' | 'copies') {
+  function show(kind: 'manual' | 'copies' | 'receipt') {
     if (!token) return
     setOpen(false)
     setPanel({ token, kind })
@@ -268,6 +277,13 @@ export default function AccountAccess({ anchor, onRecheck, onSession, issue, gua
     {notice && <div className="toast" role="status">{notice}</div>}
     {sync && account && token && panel?.token === token && (panel.kind === 'copies'
       ? <ImportedDrafts key={token} issue={issue} sync={sync} guard={guard} close={() => setPanel(null)} />
+      : panel.kind === 'receipt' ? sync.imports.last && <Dialog title="上次导入结果" className="import-dialog" close={() => setPanel(null)}>
+        <div className="import-body">
+          <ImportReceipt {...sync.imports.last} />
+          <p className="import-footnote">本页仅保留最近一次导入结果，刷新或退出登录后清除。</p>
+        </div>
+        <div className="import-footer"><button className="primary" onClick={() => setPanel(null)}>完成</button></div>
+      </Dialog>
       : <GuestImport key={token} automatic={panel.kind === 'auto'} email={account} csrf={token}
         sync={sync} issue={issue} guard={guard} close={() => setPanel(null)} />)}
     {open && <dialog className="account-dialog" ref={dialog} aria-labelledby="account-title"
@@ -291,8 +307,11 @@ export default function AccountAccess({ anchor, onRecheck, onSession, issue, gua
           <div className="import-links">
             <button disabled={!!busy} onClick={() => show('manual')}><FileInput size={16} />导入本机记录</button>
             <button disabled={!!busy} onClick={() => show('copies')}><NotebookPen size={16} />导入的草稿</button>
+            {sync?.imports.last && <button disabled={!!busy} onClick={() => show('receipt')}><ListChecks size={16} />上次导入结果</button>}
           </div>
-          <p className="account-switch-note">切换账号会先退出当前账号。</p>
+          <p className="account-switch-note">{withRetry
+            ? '上次导入结果待确认。点「导入本机记录」可重试，退出或切换账号将清除重试信息。'
+            : '切换账号会先退出当前账号。'}</p>
           {error && <p role="alert">{error}</p>}
           <div className="account-actions">
             <button type="button" className="secondary" disabled={!!busy} onClick={() => void perform('logout')}>

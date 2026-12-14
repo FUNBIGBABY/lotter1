@@ -1,10 +1,11 @@
-// Run via tests.serve_account --check-sheets or --check-imports with a disposable local database.
+// Run via tests.serve_account with a disposable local database.
 import { existsSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
 import { savePersonal, checkReconnect, checkArchive, synced } from './check-sync.mjs'
 import { checkImports } from './check-imports.mjs'
+import { checkRetry } from './check-retry.mjs'
 
 const [engine, origin, inbox, suite] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -16,7 +17,9 @@ async function fixture(action) {
   process.stdout.write(action + '\n')
   expect((await replies.next()).value).toBe('ok')
 }
-const output = 'test-results/' + (suite === '--imports' ? 'imports-' : 'sheets-') + engine + '/'
+const [name, check] = suite === '--retry' ? ['retry', checkRetry]
+  : suite === '--imports' ? ['imports', checkImports] : ['sheets', checkSheets]
+const output = 'test-results/' + name + '-' + engine + '/'
 await mkdir(output, { recursive: true })
 const system = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
 const browser = engine === 'webkit' ? await webkit.launch() :
@@ -259,8 +262,7 @@ async function checkSheets() {
 }
 
 try {
-  if (suite === '--imports') await checkImports({ device, signIn, login, logout, ready, fixture, shot })
-  else await checkSheets()
+  await check({ device, signIn, login, logout, ready, fixture, shot })
   expect(errors).toEqual([])
   process.stdout.write('done\n')
 } finally {

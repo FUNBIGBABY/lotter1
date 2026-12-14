@@ -166,7 +166,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按本机预览中确认的范围一次导入游客记录 */
+        /** 导入已确认的本机记录，重试同一请求返回原始逐项结果 */
         post: operations["importGuest"];
         delete?: never;
         options?: never;
@@ -534,6 +534,21 @@ export interface components {
             /** Source Id */
             source_id: string;
         };
+        /** ImportItemResult */
+        ImportItemResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pick" | "draft" | "favorite" | "mark";
+            /** Local Id */
+            local_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "imported" | "duplicate" | "conflict" | "closed" | "unknown_issue" | "invalid";
+        };
         /** ImportPick */
         ImportPick: {
             /** Blue */
@@ -554,6 +569,19 @@ export interface components {
         ImportResult: {
             /** Imported */
             imported: number;
+            /**
+             * Items
+             * @description 按请求顺序逐注、逐份草稿、逐组收藏、逐个图形返回结果
+             */
+            items: components["schemas"]["ImportItemResult"][];
+            /**
+             * Operation Id
+             * Format: uuid
+             * @description 原始导入请求体的 request_id
+             */
+            operation_id: string;
+            /** Replayed */
+            replayed: boolean;
             /**
              * Request Id
              * Format: uuid

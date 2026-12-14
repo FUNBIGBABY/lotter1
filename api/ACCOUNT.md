@@ -1,6 +1,6 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
-2026-12-14 · U03–U06 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03–U07 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。建议使用 `alice@example.invalid` 等测试地址。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
@@ -35,7 +35,7 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 ## 接口和数据
 
-仅在 `create_app(auth=...)` 显式注入 [AuthService](./app/auth.py) 后开放下列路由。默认 API 和游客版不挂载账号服务，游客、回放与离线构建不包含登录流程。试用程序按 `0003_auth` 迁移专属数据库，使用 `shicai_auth` 角色及随机生成的服务端密钥。普通验证码核验、建号和会话验证均由[数据库事务](./app/auth_store.py)处理。
+仅在 `create_app(auth=...)` 显式注入 [AuthService](./app/auth.py) 后开放下列路由。默认 API 和游客版不挂载账号服务，游客、回放与离线构建不包含登录流程。试用程序按 `0004_imports` 迁移专属数据库，使用 `shicai_auth` 角色及随机生成的服务端密钥。普通验证码核验、建号和会话验证均由[数据库事务](./app/auth_store.py)处理。
 
 | 同源接口 | 输入和结果 |
 | --- | --- |
@@ -100,7 +100,27 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 **确认接口**　`POST /api/v1/me/imports` 只在账号试用版提供。请求带当前会话的 CSRF 令牌、`request_id`、`source_id`、预览时的账号游标 `base_version` 与四个数组 `picks`、`drafts`、`favorites`、`analyses`。未选类别传空数组。每次上限暂按 500 注、1 份草稿、500 组收藏、100 期分析且共 1000 个标记。超过上限的类别留在本机。回放、显示偏好和账号长期记忆不参与。
 
-**结果与异常**　当前按一批提交，返回账号版本 `revision` 和 `imported`、`skipped` 项数，分析按期计。预览后本机记录、账号版本或当前期变化时重新核对选择。重复导入相同来源的原记录不会恢复后来删除的内容。同一来源、同一编号的内容变更可能返回 `IMPORT_CONFLICT`，整批不写入，可先导入其他类别。若未收到结果，请先联网刷新账号再预览。逐项回执和中断续传在 U07 验收。
+<a id="retry"></a>
+
+### 逐项回执和中断重试
+
+1. 提交后逐项核对结果。圈号和连线各算一项。部分未新增时可勾选「只看未新增的记录」。关闭后从「我的账号」→「上次导入结果」回看，当前页面只保留最近一次结果，刷新、退出、换号或发起新导入时清除。
+2. 网络中断或未收到完整回执时，点「重试原导入」或「稍后处理」。同一标签页刷新后，在「我的账号」→「导入本机记录」核对之前确认过的号码、草稿处理方式、收藏和标记。只在点重试后原样重发，不加入后来编辑的内容。
+3. 如果已写入，重试只取回原结果。即使后来改过或删除过账号记录，也不会重建。如果首次送达已跨截止，原期的选注和草稿留在本机，不顺延到新期。有效收藏及已开放期次的标记仍可导入。
+4. 想改选范围，可点「放弃重试，重新预览」并确认。此操作不撤销已写入的内容。待重试请求与普通同步队列分开加密，暂存于同一登录会话的当前标签页。存储不可用时仅在页面内存保留。收到有效回执、明确拒绝、放弃或退出后清除，关页前请先核实结果。
+
+**响应约定**　响应的 `request_id` 对应本次 HTTP 跟踪号，`operation_id` 对应请求体中的 `request_id`。按请求顺序返回 `items`，每项包含 `kind`（`pick`、`draft`、`favorite`、`mark`）、`local_id` 和 `status`。`imported` 与 `skipped` 相加等于项数。只有新增或替换时账号版本 `revision` 才推进一次。相同账号、相同操作编号和相同内容的重试返回 `replayed=true`、首次处理的版本和逐项结果，不代表账号当前状态。
+
+| 状态 | 含义 |
+| --- | --- |
+| `imported` | 已按确认的方式写入 |
+| `duplicate` | 同来源已处理或已有相同记录，跳过 |
+| `conflict` | 来源内容有变、草稿目标不符或分析冲突，不覆盖 |
+| `closed` | 该期已不能接收选号，或目标分析期尚未开放 |
+| `unknown_issue` | 期次不存在或安排待核实 |
+| `invalid` | 分析范围或端点期次不符合规则 |
+
+同一期分析保持完整，冲突时不拼接新旧图形。不同期分析及其他类别独立判定。新请求若预览版本过期，整批返回 `VERSION_CONFLICT`。相同编号换内容返回 `REQUEST_REUSED`。重试 U06 旧请求缺少逐项状态时返回 `IMPORT_RECEIPT_UNAVAILABLE`。这三种情况都需要核对账号后重新预览。请求结构错误时整批拒绝，数据库异常时整批回滚。
 
 ## 复验
 
@@ -111,14 +131,17 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.rehearse_auth --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.rehearse_sheets --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.rehearse_sync --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_import_migration --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.rehearse_imports --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-imports chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-retry chrome
 $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-browsers).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-imports webkit
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-retry webkit
 ```
 
 - [隔离库验收](./tests/rehearse_auth.py)覆盖并发发码、重复验证与建号、等待行锁期间过期、旧码失效、错误上限、限量清理、单设备退出及权限隔离。
@@ -127,6 +150,8 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - [同步隔离库](./tests/rehearse_sync.py)验证游标分页、清理旧变更后全量读取、删除后拒绝旧写入、排队跨截止和确认草稿的事务回滚。
 - [A21 浏览器验收](../web/scripts/check-sheets.mjs)在两个独立浏览器环境中验证五注、修改、删除和撤销、丢响应重试、版本冲突和排队跨截止。跨期后逐球对比全部五注，验证原期本机草稿和未确认候选均未进入历史，查看历史和预览图片保留新期草稿。另以脱敏后显示相同的另一邮箱验证账号隔离。
 - [A14、A23 浏览器验收](../web/scripts/check-sync.mjs)在同一流程中覆盖双端改稿、断线重连、收藏复制和跨期连线。最后核对两个账号、零个有效会话、一张账号号码单、五注、两条账号草稿、一组收藏和两期分析。
-- [导入隔离库](./tests/rehearse_imports.py)覆盖同账号并发、整批回滚、排队跨截止、过期预览、主稿与副本独立、删后不恢复、过期游标和账号隔离。
+- [回执迁移](./tests/rehearse_import_migration.py)验证升级、保护性降级、状态数组约束和账号隔离。
+- [导入隔离库](./tests/rehearse_imports.py)覆盖同账号并发、整批回滚、排队跨截止、过期预览、主稿与副本独立、删后不恢复、过期游标和账号隔离。另验混合结果、零版本回执、旧回执与原请求重放。
 - [A10、A26 浏览器验收](../web/scripts/check-imports.mjs)核对跳过和关闭零上传、按类别导入、冲突选择、双端反复同步、原始 IndexedDB 记录和换号隔离。最终检查两个账号、零个有效会话、一注、两份草稿、一组收藏和一期分析。
+- [A27 浏览器验收](../web/scripts/check-retry.mjs)用同一手机视口切换两个脱敏显示相同的账号。丢失响应后重试取回 5 项成功回执。另一账号首次送达已跨期，3 项成功、2 项截止。手机端验证回执回看和筛选，双端核对同步结果和记忆状态。结束时共两个账号、零个有效会话、一注、一份草稿、两组收藏、两份账号分析和四个标记。
 - **仍待验证**　真实邮箱服务和送达率、中国大陆手机切换邮箱、实际 HTTPS 代理和 Cookie 配置、公开发信前的来源限流与发送预算、密钥保管、隐私说明及线上容量。接入前需在真实环境另行验收。

@@ -1,7 +1,5 @@
-import { newId } from '../domain/book'
 import type { Draft } from '../domain/picker'
 import { ticketKey, type Ticket } from '../domain/tickets'
-import { AccountError, accountRequest } from './accountRequest'
 import type { components } from './api.generated'
 import type { GuestRecords } from './guestRecords'
 import { copyIssue, type Change } from './syncApi'
@@ -17,7 +15,8 @@ export type Choices = {
 }
 
 export function countRecords(records: GuestRecords | ReturnType<typeof chooseRecords>) {
-  return records.picks.length + records.drafts.length + records.favorites.length + records.analyses.length
+  return records.picks.length + records.drafts.length + records.favorites.length +
+    records.analyses.reduce((sum, item) => sum + item.value.marks.length, 0)
 }
 
 function sameDraft(a: Draft, b: Draft) {
@@ -81,31 +80,4 @@ export function chooseRecords(plan: Comparison, choices: Choices) {
     analyses: choices.analyses ? plan.analyses : [],
     drafts,
   }
-}
-
-const messages = {
-  SESSION_CHANGED: '登录已变化，请重新核实账号。',
-  VERSION_CONFLICT: '其他设备已更新账号记录，请重新预览后选择。',
-  ISSUE_CLOSED: '原期已截止，未写入账号。请重新核实期次。',
-  SCHEDULE_UNKNOWN: '期次安排待核实，请稍后重新预览。',
-  IMPORT_CONFLICT: '本机记录在上次导入后有修改，本次未写入。请保留原件，或单独导入其他类别。',
-  INVALID_QUERY: '导入内容无效，请检查本机记录。',
-  INVALID_SYNC: '请检查本机选号规则与标记，或单独导入其他类别。',
-  UNKNOWN: '暂时无法确认导入结果。本机原件仍在，请联网后刷新账号并重新预览。',
-}
-function failure(code?: string) {
-  if (code === 'SESSION_CHANGED') window.dispatchEvent(new Event('shicai-session-stale'))
-  return new AccountError(code && Object.hasOwn(messages, code) ? messages[code as keyof typeof messages] : messages.UNKNOWN)
-}
-
-export async function importRecords(csrf: string, source: string, cursor: number,
-  records: ReturnType<typeof chooseRecords>, signal: AbortSignal) {
-  const input: Batch = { request_id: newId(), source_id: source, base_version: cursor, ...records }
-  const result = await accountRequest<Api['ImportResult']>('me/imports', 'POST', csrf, input, signal, failure)
-  const { revision, imported, skipped } = result
-  if (![revision, imported, skipped].every(n => Number.isSafeInteger(n) && n >= 0) ||
-      imported + skipped !== countRecords(records) || revision < cursor || (imported && revision === cursor)) {
-    throw failure()
-  }
-  return { imported, skipped }
 }

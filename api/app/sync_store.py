@@ -140,17 +140,26 @@ def _check_target(conn: Connection, key: str, entity: str, value: dict) -> None:
 
     # Changing the chart range may hide older marks. Endpoints need only be
     # in the known history or on this issue's own scratch row.
-    start, end = value["startCode"], value["endCode"]
-    codes = {start, end}
+    codes = analysis_codes(value)
+    order = dict(conn.execute("""
+        SELECT code, sort_key FROM shicai.issue WHERE code=ANY(%s::text[])
+    """, (list(codes),)).fetchall())
+    if not valid_analysis_range(value, codes, order, row[0]):
+        raise SheetError("INVALID_SYNC")
+
+
+def analysis_codes(value: dict) -> set[str]:
+    codes = {value["startCode"], value["endCode"]}
     for mark in value["marks"]:
         codes.add(mark["a"]["code"])
         if mark["kind"] == "line":
             codes.add(mark["b"]["code"])
-    order = dict(conn.execute("""
-        SELECT code, sort_key FROM shicai.issue WHERE code=ANY(%s::text[])
-    """, (list(codes),)).fetchall())
-    if len(order) != len(codes) or not order[start] <= order[end] < row[0] or max(order.values()) > row[0]:
-        raise SheetError("INVALID_SYNC")
+    return codes
+
+
+def valid_analysis_range(value: dict, codes: set[str], order: dict[str, int], target: int) -> bool:
+    return (codes <= order.keys() and order[value["startCode"]] <= order[value["endCode"]] < target
+            and all(order[code] <= target for code in codes))
 
 
 def _save_analysis(conn, user_id, target, value, revision, stamp):
@@ -166,15 +175,24 @@ def _save_analysis(conn, user_id, target, value, revision, stamp):
     """, (user_id, target, value["startCode"], value["endCode"],
           "lines" if value["connected"] else "distribution", revision, stamp))
     conn.execute("DELETE FROM shicai.mark WHERE user_id=%s AND target=%s", (user_id, target))
+    rows = mark_rows(user_id, target, value)
+    if conn.execute("""
+        SELECT 1 FROM shicai.mark WHERE user_id=%s AND id=ANY(%s::uuid[]) LIMIT 1
+    """, (user_id, [r[2] for r in rows])).fetchone():
+        raise SheetError("INVALID_SYNC")
+    insert_marks(conn, rows)
+
+
+def mark_rows(user_id, target, value):
     rows = []
     for mark in value["marks"]:
         a, b = mark["a"], mark.get("b", {})
         rows.append((user_id, target, UUID(mark["id"]), mark["kind"], a["code"], a["color"], a["n"],
                      b.get("code"), b.get("color"), b.get("n")))
-    if conn.execute("""
-        SELECT 1 FROM shicai.mark WHERE user_id=%s AND id=ANY(%s::uuid[]) LIMIT 1
-    """, (user_id, [r[2] for r in rows])).fetchone():
-        raise SheetError("INVALID_SYNC")
+    return rows
+
+
+def insert_marks(conn, rows):
     with conn.cursor() as cursor:
         cursor.executemany("""
             INSERT INTO shicai.mark(user_id, target, id, kind, a_issue, a_color, a_num, b_issue, b_color, b_num)

@@ -623,6 +623,45 @@
         "title": "ImportInput",
         "type": "object"
       },
+      "ImportItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "pick",
+              "draft",
+              "favorite",
+              "mark"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "local_id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Local Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "imported",
+              "duplicate",
+              "conflict",
+              "closed",
+              "unknown_issue",
+              "invalid"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "local_id",
+          "status"
+        ],
+        "title": "ImportItemResult",
+        "type": "object"
+      },
       "ImportPick": {
         "additionalProperties": false,
         "properties": {
@@ -682,6 +721,26 @@
             "title": "Imported",
             "type": "integer"
           },
+          "items": {
+            "description": "按请求顺序逐注、逐份草稿、逐组收藏、逐个图形返回结果",
+            "items": {
+              "$ref": "#/components/schemas/ImportItemResult"
+            },
+            "maxItems": 2001,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "operation_id": {
+            "description": "原始导入请求体的 request_id",
+            "format": "uuid",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -702,9 +761,12 @@
         },
         "required": [
           "request_id",
+          "operation_id",
+          "replayed",
           "revision",
           "imported",
-          "skipped"
+          "skipped",
+          "items"
         ],
         "title": "ImportResult",
         "type": "object"
@@ -2881,7 +2943,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "按本机预览中确认的范围一次导入游客记录"
+        "summary": "导入已确认的本机记录，重试同一请求返回原始逐项结果"
       }
     },
     "/api/v1/me/issues/{issue}": {

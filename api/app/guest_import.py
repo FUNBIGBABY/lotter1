@@ -1,4 +1,4 @@
-"""One explicitly approved, all-or-nothing import from the current browser."""
+"""Import approved guest records and replay the exact per-item decisions."""
 
 from hmac import compare_digest
 from typing import Literal, Self
@@ -7,10 +7,10 @@ from uuid import UUID, uuid4
 from pydantic import Field, model_validator
 
 from .models import Code, Model
-from .sheet_store import SheetError, SheetStore, _accept, begin_write, finish_write, primary_draft, save_receipt
+from .sheet_store import SheetError, SheetStore, _accept, begin_write, primary_draft, record_changes
 from .sheets import PickFields, SheetMutation, Version
 from .sync_models import RecordId, SyncAnalysis, SyncDraft, SyncFavorite
-from .sync_store import _check_target, _save_analysis, _save_draft
+from .sync_store import _save_draft, analysis_codes, insert_marks, mark_rows, valid_analysis_range
 
 
 class ImportPick(PickFields):
@@ -60,11 +60,31 @@ class ImportInput(SheetMutation):
         return self
 
 
+ImportStatus = Literal["imported", "duplicate", "conflict", "closed", "unknown_issue", "invalid"]
+
+
+class ImportItemResult(Model):
+    kind: Literal["pick", "draft", "favorite", "mark"]
+    local_id: RecordId
+    status: ImportStatus
+
+
 class ImportResult(Model):
     request_id: UUID
+    operation_id: UUID = Field(description="原始导入请求体的 request_id")
+    replayed: bool
     revision: Version
     imported: Version
     skipped: Version
+    items: list[ImportItemResult] = Field(
+        min_length=1, max_length=2001, description="按请求顺序逐注、逐份草稿、逐组收藏、逐个图形返回结果")
+
+    @model_validator(mode="after")
+    def check_counts(self) -> Self:
+        if (self.imported + self.skipped != len(self.items)
+                or self.imported != sum(item.status == "imported" for item in self.items)):
+            raise ValueError("逐项结果与导入数量不符")
+        return self
 
 
 def _item_digests(store: SheetStore, user_id: UUID, body: ImportInput) -> dict[tuple[str, str], bytes]:
@@ -88,35 +108,36 @@ def _item_digests(store: SheetStore, user_id: UUID, body: ImportInput) -> dict[t
     return digests
 
 
-def _pending(conn, user_id, body, digests):
-    # One query for the whole batch. Remove acknowledged items from both the
-    # write list and the digests still requiring a receipt.
+def _pending(conn, user_id, body, digests, decisions):
+    # Different attempts from the same source cannot restore old versions.
+    # Keep the ordered digest keys intact for building the operation receipt.
     for kind, local_id, digest in conn.execute("""
         SELECT kind, local_id, payload_mac FROM shicai.import_receipt
         WHERE user_id=%s AND source_id=%s AND local_id=ANY(%s::uuid[])
     """, (user_id, UUID(body.source_id), [UUID(key) for _, key in digests])):
-        expected = digests.pop((kind, str(local_id)), None)
-        if expected is not None and not compare_digest(expected, digest):
-            raise SheetError("IMPORT_CONFLICT")
+        key = kind, str(local_id)
+        if key in digests:
+            decisions[key] = "duplicate" if compare_digest(digests[key], digest) else "conflict"
 
     analyses = []
     for analysis in body.analyses:
-        unseen = [("mark", mark.id) in digests for mark in analysis.value.marks]
-        if all(unseen):
+        keys = [("mark", mark.id) for mark in analysis.value.marks]
+        if not any(key in decisions for key in keys):
             analyses.append(analysis)
-        elif any(unseen):
+        else:
             # Don't reconstruct a previously imported (and possibly removed)
             # drawing by mixing its old marks with later edits.
-            raise SheetError("IMPORT_CONFLICT")
+            for key in keys:
+                decisions.setdefault(key, "conflict")
     return body.model_copy(update=dict(
-        picks=[p for p in body.picks if ("pick", p.id) in digests],
-        drafts=[d for d in body.drafts if ("draft", d.id) in digests],
-        favorites=[f for f in body.favorites if ("favorite", f.id) in digests],
+        picks=[p for p in body.picks if ("pick", p.id) not in decisions],
+        drafts=[d for d in body.drafts if ("draft", d.id) not in decisions],
+        favorites=[f for f in body.favorites if ("favorite", f.id) not in decisions],
         analyses=analyses,
     ))
 
 
-def _prepare_picks(conn, user_id, picks, targets):
+def _prepare_picks(conn, user_id, picks, targets, decisions):
     if not picks:
         return []
     code = picks[0].issue
@@ -137,6 +158,7 @@ def _prepare_picks(conn, user_id, picks, targets):
     rows = []
     for p in picks:
         key = tuple(p.reds), p.blue
+        decisions["pick", p.id] = "duplicate" if key in entries else "imported"
         if key not in entries:
             entries[key] = uuid4()
             position += 1
@@ -145,7 +167,7 @@ def _prepare_picks(conn, user_id, picks, targets):
     return rows
 
 
-def _prepare_draft(conn, user_id, draft, targets):
+def _prepare_draft(conn, user_id, draft, targets, decisions):
     main = primary_draft(user_id, draft.issue)
     rows = conn.execute("""
         SELECT id, origin, reds, blue::smallint, rules FROM shicai.draft
@@ -153,19 +175,23 @@ def _prepare_draft(conn, user_id, draft, targets):
     """, (user_id, draft.issue)).fetchall()
     existing = {item: dict(origin=origin, pick=dict(reds=reds, blue=blue), **rules)
                 for item, origin, reds, blue, rules in rows}
-    if (main in existing) != (draft.mode != "primary"):
-        raise SheetError("VERSION_CONFLICT")
+    expects_main = draft.mode in ("copy", "replace")
+    if (main in existing) != expects_main:
+        decisions["draft", draft.id] = "conflict"
+        return None
     value = draft.value.model_dump()
     for item, previous in existing.items():
         if previous == value and (item == main or draft.mode == "copy"):
+            decisions["draft", draft.id] = "duplicate"
             targets["draft", draft.id] = item
             return None
     copy_id = uuid4() if draft.mode == "copy" else None
+    decisions["draft", draft.id] = "imported"
     targets["draft", draft.id] = copy_id or main
     return (draft.issue, value, copy_id)
 
 
-def _prepare_favorites(conn, user_id, favorites, targets):
+def _prepare_favorites(conn, user_id, favorites, targets, decisions):
     if not favorites:
         return []
     groups = {(name, tuple(reds), blue): item for item, name, reds, blue in conn.execute("""
@@ -176,6 +202,7 @@ def _prepare_favorites(conn, user_id, favorites, targets):
     for f in favorites:
         v = f.value
         key = v.name, tuple(v.reds), v.blue
+        decisions["favorite", f.id] = "duplicate" if key in groups else "imported"
         if key not in groups:
             groups[key] = uuid4()
             rows.append((user_id, groups[key], v.name, v.reds, v.blue))
@@ -183,72 +210,165 @@ def _prepare_favorites(conn, user_id, favorites, targets):
     return rows
 
 
+def _lock_targets(conn, codes):
+    # Acquire shared issue locks in the same stable order for all imports.
+    if not codes:
+        return {}
+    return {code: (order, status, editable) for code, order, status, editable in conn.execute("""
+        SELECT i.code, i.sort_key,
+               CASE WHEN i.sealed_at IS NOT NULL THEN NULL
+                    WHEN i.schedule_state <> 'verified' THEN 'unknown_issue'
+                    WHEN i.selection_from > clock_timestamp() THEN 'closed' END,
+               shicai.can_confirm(i, clock_timestamp())
+        FROM unnest(%s::text[]) t(target) CROSS JOIN LATERAL shicai.lock_issue(t.target) i
+    """, (sorted(codes),))}
+
+
+def _selection(conn, user_id, code, issue, pending, revision, decisions, targets):
+    # Picks and the draft share one eligibility window. A lock wait can
+    # cross the cutoff even though the initial preview was still editable.
+    status = issue[1] if issue else "unknown_issue"
+    if not status and issue[2]:
+        try:
+            # Roll back the sheet version too if the draft crosses cutoff
+            # after the sheet was accepted. Independent categories survive.
+            with conn.transaction():
+                picks = _prepare_picks(conn, user_id, pending.picks, targets, decisions)
+                draft = (_prepare_draft(conn, user_id, pending.drafts[0], targets, decisions)
+                         if pending.drafts else None)
+                stamp = _accept(conn, user_id, code) if picks else conn.execute("SELECT clock_timestamp()").fetchone()[0]
+                events = []
+                if draft:
+                    _, value, copy_id = draft
+                    _save_draft(conn, user_id, code, value, revision, stamp, copy_id=copy_id)
+                    events.append(("draft", f"{code}:{copy_id}" if copy_id else code, False))
+                if picks:
+                    with conn.cursor() as cursor:
+                        cursor.executemany("""
+                            INSERT INTO shicai.pick(user_id, code, id, position, reds, blue, origin,
+                                                    imported, accepted_at)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,true,%s)
+                        """, [(*row, stamp) for row in picks])
+                    events.append(("sheet", code, False))
+                return events, stamp
+        except SheetError as exc:
+            if exc.code != "ISSUE_CLOSED":
+                raise
+    for kind, items in (("pick", pending.picks), ("draft", pending.drafts)):
+        for item in items:
+            targets.pop((kind, item.id), None)
+            decisions[kind, item.id] = status or "closed"
+    return [], None
+
+
+def _analyses(conn, user_id, values, issues, decisions, targets, revision, stamp):
+    if not values:
+        return []
+    # Validate every target as one drawing. Query the union of the ranges
+    # and endpoints once, even when the batch contains many historical issues.
+    codes = {key: analysis_codes(value) for key, value in values.items()}
+    order = dict(conn.execute("""
+        SELECT code, sort_key FROM shicai.issue WHERE code=ANY(%s::text[])
+    """, (list(set().union(*codes.values())),)).fetchall())
+    existing = {row[0] for row in conn.execute("""
+        SELECT target FROM shicai.analysis WHERE user_id=%s AND target=ANY(%s::text[])
+    """, (user_id, list(values)))}
+    ids = [UUID(mark["id"]) for value in values.values() for mark in value["marks"]]
+    used = {str(row[0]) for row in conn.execute("""
+        SELECT id FROM shicai.mark WHERE user_id=%s AND id=ANY(%s::uuid[])
+    """, (user_id, ids))}
+    headers, drawings, events = [], [], []
+    for code, value in values.items():
+        issue = issues.get(code)
+        status = issue[1] if issue else "unknown_issue"
+        if not status:
+            if code in existing or any(mark["id"] in used for mark in value["marks"]):
+                status = "conflict"
+            elif not valid_analysis_range(value, codes[code], order, issue[0]):
+                status = "invalid"
+        for mark in value["marks"]:
+            decisions["mark", mark["id"]] = status or "imported"
+            if not status:
+                targets["mark", mark["id"]] = UUID(mark["id"])
+        if not status:
+            headers.append((user_id, code, value["startCode"], value["endCode"],
+                            "lines" if value["connected"] else "distribution", revision, stamp))
+            drawings.extend(mark_rows(user_id, code, value))
+            events.append(("analysis", code, False))
+    if headers:
+        with conn.cursor() as cursor:
+            cursor.executemany("""
+                INSERT INTO shicai.analysis(user_id, target, range_start, range_end, view_mode, version, updated_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s)
+            """, headers)
+        insert_marks(conn, drawings)
+    return events
+
+
+def _result(body, revision, keys, statuses, *, replayed):
+    if not statuses or len(statuses) != len(keys):
+        # Pre-U07 receipts cannot reconstruct which source items succeeded.
+        raise SheetError("IMPORT_RECEIPT_UNAVAILABLE")
+    items = [dict(kind=kind, local_id=key, status=status)
+             for (kind, key), status in zip(keys, statuses, strict=True)]
+    imported = statuses.count("imported")
+    return dict(operation_id=body.request_id, revision=revision, replayed=replayed,
+                imported=imported, skipped=len(items) - imported, items=items)
+
+
 def apply(store: SheetStore, user_id: UUID, body: ImportInput) -> dict:
-    total = len(body.picks) + len(body.drafts) + len(body.favorites) + len(body.analyses)
     mac = store.payload_mac(b"import", [str(user_id), body.model_dump(mode="json")])
     digests = _item_digests(store, user_id, body)
     with store._transaction(user_id) as conn:
         revision, receipt = begin_write(conn, user_id, body.request_id, mac)
         if receipt:
-            return dict(revision=revision, imported=0, skipped=total)
+            # begin_write has already checked the whole request MAC. Replay
+            # before checking the cursor or reading any current user data.
+            statuses = conn.execute("""
+                SELECT import_statuses FROM shicai.write_receipt WHERE user_id=%s AND request_id=%s
+            """, (user_id, body.request_id)).fetchone()[0]
+            return _result(body, revision, digests, statuses, replayed=True)
         if body.base_version != revision - 1:
             raise SheetError("VERSION_CONFLICT")
-        pending = _pending(conn, user_id, body, digests)
+
+        decisions, targets = {}, {}
+        pending = _pending(conn, user_id, body, digests, decisions)
         active = next((item.issue for item in pending.picks + pending.drafts), None)
         analyses = {a.issue: a.value.model_dump() for a in pending.analyses}
-        for code in sorted(set(analyses) | ({active} if active else set())):
-            if code in analyses:
-                _check_target(conn, code, "analysis", analyses[code])
-            else:
-                _check_target(conn, code, "draft", {})
-        if analyses and conn.execute("""
-            SELECT 1 FROM shicai.analysis WHERE user_id=%s AND target=ANY(%s::text[]) LIMIT 1
-        """, (user_id, list(analyses))).fetchone():
-            raise SheetError("VERSION_CONFLICT")
-
-        targets = {}
-        picks = _prepare_picks(conn, user_id, pending.picks, targets)
-        draft = _prepare_draft(conn, user_id, pending.drafts[0], targets) if pending.drafts else None
-        favorites = _prepare_favorites(conn, user_id, pending.favorites, targets)
-        # Test eligibility after locking every mutable row. A cutoff during
-        # the wait rolls back the entire batch, including the import keys.
-        stamp = _accept(conn, user_id, active) if picks else conn.execute("SELECT clock_timestamp()").fetchone()[0]
-        events = []
-        if draft:
-            code, value, copy_id = draft
-            _save_draft(conn, user_id, code, value, revision, stamp, copy_id=copy_id)
-            events.append(("draft", f"{code}:{copy_id}" if copy_id else code, False))
-        for code, value in analyses.items():
-            _save_analysis(conn, user_id, code, value, revision, stamp)
-            events.append(("analysis", code, False))
-            for mark in value["marks"]:
-                targets["mark", mark["id"]] = UUID(mark["id"])
+        issues = _lock_targets(conn, set(analyses) | ({active} if active else set()))
+        events, stamp = [], None
+        if active:
+            events, stamp = _selection(conn, user_id, active, issues.get(active), pending,
+                                       revision, decisions, targets)
+        if stamp is None:
+            stamp = conn.execute("SELECT clock_timestamp()").fetchone()[0]
+        events.extend(_analyses(conn, user_id, analyses, issues, decisions, targets, revision, stamp))
+        favorites = _prepare_favorites(conn, user_id, pending.favorites, targets, decisions)
+        source = UUID(body.source_id)
         with conn.cursor() as cursor:
-            if picks:
-                cursor.executemany("""
-                    INSERT INTO shicai.pick(user_id, code, id, position, reds, blue, origin, imported, accepted_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,true,%s)
-                """, [(*row, stamp) for row in picks])
-                events.append(("sheet", active, False))
             if favorites:
                 cursor.executemany("""
                     INSERT INTO shicai.favorite(user_id, id, label, reds, blue, version, updated_at)
                     VALUES (%s,%s,%s,%s,%s,%s,%s)
                 """, [(*row, revision, stamp) for row in favorites])
                 events.extend(("favorite", str(row[1]), False) for row in favorites)
-            if digests:
+            if targets:
                 cursor.executemany("""
                     INSERT INTO shicai.import_receipt(user_id, source_id, kind, local_id,
                                                       payload_mac, target_id, imported_at)
                     VALUES (%s,%s,%s,%s,%s,%s,%s)
-                """, [(user_id, UUID(body.source_id), kind, UUID(key), digest, targets[kind, key], stamp)
-                      for (kind, key), digest in digests.items()])
+                """, [(user_id, source, kind, UUID(key), digests[kind, key], target, stamp)
+                      for (kind, key), target in targets.items()])
         if events:
-            finish_write(conn, user_id, body.request_id, mac, revision, stamp, events)
+            record_changes(conn, user_id, revision, events)
         else:
-            # A duplicate-only batch still binds its request ID. No account
-            # changes are published, and its replay still works after edits.
             revision -= 1
-            save_receipt(conn, user_id, body.request_id, mac, revision, stamp, "import", body.source_id)
-        imported = len(picks) + int(draft is not None) + len(favorites) + len(analyses)
-        return dict(revision=revision, imported=imported, skipped=total - imported)
+        # Store only the ordered statuses. The authenticated request supplies
+        # IDs on replay. Never persist a copy of guest data in the receipt.
+        statuses = [decisions[key] for key in digests]
+        conn.execute("""
+            INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity, entity_key,
+                                             revision, accepted_at, import_statuses)
+            VALUES (%s,%s,%s,'import',%s,%s,%s,%s)
+        """, (user_id, body.request_id, mac, body.source_id, revision, stamp, statuses))
+        return _result(body, revision, digests, statuses, replayed=False)

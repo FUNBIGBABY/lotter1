@@ -46,8 +46,7 @@ def begin_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes) -
     return account[0] + 1, None
 
 
-def finish_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes,
-                 revision: int, accepted_at: datetime, events: list[tuple[str, str, bool]]) -> None:
+def record_changes(conn: Connection, user_id: UUID, revision: int, events: list[tuple[str, str, bool]]) -> None:
     # All entities affected by one operation share a revision and a receipt.
     conn.execute("UPDATE shicai.app_user SET sync_version=%s WHERE id=%s", (revision, user_id))
     with conn.cursor() as cursor:
@@ -55,11 +54,12 @@ def finish_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes,
             INSERT INTO shicai.change_log(user_id, revision, entity, entity_key, removed)
             VALUES (%s, %s, %s, %s, %s)
         """, [(user_id, revision, entity, key, removed) for entity, key, removed in events])
-    save_receipt(conn, user_id, request_id, mac, revision, accepted_at, *events[0][:2])
 
 
-def save_receipt(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes, revision: int,
-                 accepted_at: datetime, entity: str, key: str) -> None:
+def finish_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes,
+                 revision: int, accepted_at: datetime, events: list[tuple[str, str, bool]]) -> None:
+    record_changes(conn, user_id, revision, events)
+    entity, key, _ = events[0]
     conn.execute("""
         INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity,
                                          entity_key, revision, accepted_at)

@@ -1,5 +1,6 @@
 import { newId } from '../domain/book'
 import { PendingSync } from './pendingSync'
+import { ImportSession } from './importSession'
 import { getChanges, SyncError, writeChange, type Change, type Edit, type Entity, type Values } from './syncApi'
 
 export type Pending = Omit<Edit, 'request_id'> & {
@@ -17,6 +18,7 @@ export class SyncReplica {
   private rows = new Map<string, Change>()
   private queue = new Map<string, Pending>()
   private journal: PendingSync
+  readonly imports: ImportSession
   private cursor?: number
   private offline = false
   private volatile = false
@@ -28,6 +30,7 @@ export class SyncReplica {
   private snapshot = this.build()
   constructor(private readonly csrf: string) {
     this.journal = new PendingSync(csrf)
+    this.imports = new ImportSession(csrf)
   }
   private build() {
     const items = new Map(this.rows)
@@ -80,7 +83,10 @@ export class SyncReplica {
       document.removeEventListener('visibilitychange', visible)
     }
   }
-  forget() { this.journal.clear() }
+  forget() {
+    this.journal.clear()
+    this.imports.clear()
+  }
   refresh = () => {
     if (!this.controller) return Promise.resolve()
     this.offline = false

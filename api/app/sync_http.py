@@ -71,7 +71,7 @@ def add_sync_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore |
         status: {"model": AuthFailure} for status in (403, 409, 422, 500, 503)
     })
 
-    @router.post("/imports", operation_id="importGuest", summary="按本机预览中确认的范围一次导入游客记录")
+    @router.post("/imports", operation_id="importGuest", summary="导入已确认的本机记录，重试同一请求返回原始逐项结果")
     def import_guest(body: ImportInput, request: Request, x_csrf_token: CsrfHeader) -> ImportResult:
         store, user_id = account(auth, sheets, request, x_csrf_token)
         result = guest_import.apply(store, user_id, body)

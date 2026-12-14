@@ -1,6 +1,5 @@
 // Only unsent operations survive a refresh in the same tab. The decryption
 // key is derived from the live session, never written to browser storage.
-const storageKey = 'shicai-pending-v1'
 const encode = new TextEncoder()
 const bytes = (text: string) => Uint8Array.from(atob(text), s => s.charCodeAt(0))
 function base64(data: Uint8Array) {
@@ -12,13 +11,14 @@ function base64(data: Uint8Array) {
 export class PendingSync {
   private key?: Promise<CryptoKey>
   private generation = 0
-  constructor(private readonly csrf: string) {}
+  constructor(private readonly csrf: string, private readonly scope: 'pending' | 'import' = 'pending') {}
+  private get storageKey() { return 'shicai-' + this.scope + '-v1' }
   private sessionKey() {
-    return this.key ??= crypto.subtle.digest('SHA-256', encode.encode('shicai-pending:' + this.csrf))
+    return this.key ??= crypto.subtle.digest('SHA-256', encode.encode('shicai-' + this.scope + ':' + this.csrf))
       .then(raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']))
   }
   async read() {
-    const data = sessionStorage.getItem(storageKey)
+    const data = sessionStorage.getItem(this.storageKey)
     if (!data) return []
     const [nonce, ciphertext] = data.split('.')
     const value = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(nonce) },
@@ -27,15 +27,15 @@ export class PendingSync {
   }
   async save(pending: unknown[]) {
     const generation = ++this.generation
-    if (!pending.length) return sessionStorage.removeItem(storageKey)
+    if (!pending.length) return sessionStorage.removeItem(this.storageKey)
     const payload = encode.encode(JSON.stringify(pending))
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await this.sessionKey(), payload)
-    if (generation === this.generation) sessionStorage.setItem(storageKey, base64(iv) + '.' + base64(new Uint8Array(sealed)))
+    if (generation === this.generation) sessionStorage.setItem(this.storageKey, base64(iv) + '.' + base64(new Uint8Array(sealed)))
   }
   cancel() { ++this.generation }
   clear() {
     this.cancel()
-    try { sessionStorage.removeItem(storageKey) } catch { /* Private storage may be unavailable. */ }
+    try { sessionStorage.removeItem(this.storageKey) } catch { /* Private storage may be unavailable. */ }
   }
 }

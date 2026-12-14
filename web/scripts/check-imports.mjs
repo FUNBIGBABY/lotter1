@@ -12,14 +12,14 @@ const ticket = p => p.getByTestId('saved-ticket').locator('.ball')
 const favorite = p => p.getByTestId('favorite-entry')
 const mark = p => p.getByTestId('mark-circle')
 
-async function localRecords(p) {
+export async function localRecords(p) {
   const { origins } = await p.context().storageState({ indexedDB: true })
   const db = origins.flatMap(site => site.indexedDB).find(db => db.name === 'shicai-api-sample')
   expect(db).toBeDefined()
   return Object.fromEntries(db.stores.map(({ name, records }) => [name, records]))
 }
 
-async function addGuestData(p) {
+export async function addGuestData(p, { line = false } = {}) {
   await button(p, '随机一注').click()
   await button(p, '加入号码单').click()
   await expect(ticket(p)).toHaveCount(7)
@@ -35,19 +35,26 @@ async function addGuestData(p) {
   await button(p, '手选').click()
   await expect(p.getByTestId('book-status')).toContainText('已保存')
   await button(p, '标记工具').click()
-  await p.locator('[data-code="2026141"] [data-ball=red-5]').click()
+  const source = p.locator('[data-code="2026141"] [data-ball=red-5]')
+  await source.click()
+  if (line) {
+    await button(p, '画线').click()
+    await source.click()
+    await row(p).locator('[data-ball=red-8]').click()
+    await expect(p.getByTestId('mark-line')).toHaveCount(1)
+  }
   await expect(p.locator('.mark-save')).toContainText('已保存到本机')
   await button(p, '完成标记').click()
 }
 
-async function openFromAccount(p, name) {
+export async function openFromAccount(p, name) {
   await button(p, '我的账号').click()
   await expect(modal(p)).toContainText('记忆未开启')
   await button(modal(p), name).click()
   await expect(modal(p)).toHaveAccessibleName(name)
 }
 
-async function checkEmptyAccount(p) {
+export async function checkEmptyAccount(p) {
   await synced(p)
   await expect(draft(p)).toHaveCount(0)
   await expect(ticket(p)).toHaveCount(0)
@@ -203,6 +210,7 @@ export async function checkImports({ device, signIn, login, logout, ready, fixtu
   await desk.reload()
   await checkBoth(desk, numbers)
   await openFromAccount(desk, '导入的草稿')
+  await expect(desk.getByTestId('imported-draft')).toBeVisible()
   await shot(desk, 'copies')
   await button(modal(desk), '关闭').click()
   await openFromAccount(phone, '导入本机记录')

@@ -1,9 +1,11 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { CheckCircle2, Cloud, HardDrive, NotebookPen, Star, Tickets } from 'lucide-react'
+import { Cloud, HardDrive, NotebookPen, Star, Tickets } from 'lucide-react'
 import { AccountError } from '../data/accountRequest'
 import {
-  chooseRecords, compareRecords, countRecords, draftCopies, importRecords, type Choices, type Comparison,
+  chooseRecords, compareRecords, countRecords, draftCopies, type Choices, type Comparison,
 } from '../data/guestImport'
+import type { Batch, ConfirmedImport } from '../data/importSession'
+import { ImportReceipt } from './ImportReceipt'
 import { readGuestRecords, type GuestRecords } from '../data/guestRecords'
 import { getSheet } from '../data/sheetApi'
 import { slot, type SyncReplica } from '../data/syncReplica'
@@ -121,7 +123,8 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
   const [choices, setChoices] = useState<Choices>(emptyChoices)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ imported: number; skipped: number }>()
+  const [pending, setPending] = useState<Batch>()
+  const [receipt, setReceipt] = useState<ConfirmedImport>()
   const sending = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => sending.current?.abort(), [])
   const dismiss = useEffectEvent(close)
@@ -129,6 +132,9 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
     const controller = new AbortController()
     const { signal } = controller
     async function load() {
+      const previous = await sync.imports.restore()
+      if (signal.aborted) return
+      if (previous) return setPending(previous)
       const local = await readGuestRecords()
       if (signal.aborted) return
       if (!countRecords(local) && automatic) return dismiss()
@@ -157,48 +163,69 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
   const count = selected ? countRecords(selected) : 0
   const missing = !!(choices.selection && preview?.plan.conflict && !choices.draft)
   const stale = preview && (snapshot.cursor !== preview.cursor || snapshot.status !== 'ready' || issue !== preview.issue)
-  const warning = error || (stale && !busy ? changed : '')
+  const warning = error || (stale && !busy && !pending ? changed : '')
   const keepOnly = !count && choices.selection && choices.draft === 'keep'
 
+  function restart() {
+    if (pending && !window.confirm('放弃重试并重新预览？已写入账号的记录不会撤销，本机原件会保留。')) return
+    if (pending) sync.imports.clear()
+    setPending(undefined)
+    setError('')
+    setChoices(emptyChoices)
+    setPreview(undefined)
+    setAttempt(n => n + 1)
+  }
+
+  async function confirm(signal: AbortSignal) {
+    if (!preview?.local.sourceId || !selected) throw new AccountError(changed)
+    const latest = await readGuestRecords()
+    signal.throwIfAborted()
+    const now = sync.getSnapshot()
+    if (now.cursor !== preview.cursor || now.status !== 'ready' ||
+        JSON.stringify(latest) !== JSON.stringify(preview.local)) throw new AccountError(changed)
+    if (issue && (selected.picks.length || selected.drafts.length)) {
+      try { guard(issue) } catch { throw new AccountError(changed) }
+    }
+    return sync.imports.confirm(preview.local.sourceId, preview.cursor, selected, signal)
+  }
+
   async function submit() {
-    if (!preview || !selected || !preview.local.sourceId || sending.current || warning || missing) return
-    if (!count) return close()
+    if (sending.current || (!pending && (warning || missing))) return
+    if (!pending && !count) return close()
     const controller = new AbortController()
     sending.current = controller
     const { signal } = controller
     setBusy(true)
+    setError('')
     try {
-      const latest = await readGuestRecords()
-      signal.throwIfAborted()
-      const now = sync.getSnapshot()
-      if (now.cursor !== preview.cursor || now.status !== 'ready' ||
-          JSON.stringify(latest) !== JSON.stringify(preview.local)) throw new AccountError(changed)
-      if (issue && (selected.picks.length || selected.drafts.length)) {
-        try { guard(issue) } catch { throw new AccountError(changed) }
-      }
-      const receipt = await importRecords(csrf, preview.local.sourceId, preview.cursor, selected, signal)
+      // A lost response may itself have advanced the account cursor or
+      // crossed the cutoff. Only the server can tell if it was accepted.
+      const receipt = await (pending ? sync.imports.retry(signal) : confirm(signal))
       if (signal.aborted) return
-      setResult(receipt)
+      setReceipt(receipt)
       void sync.refresh()
     } catch (reason) {
-      if (!signal.aborted) setError(reason instanceof AccountError ? reason.message : '本机记录读取失败，请重新预览。')
+      if (signal.aborted) return
+      setPending(sync.imports.pending)
+      setError(reason instanceof AccountError ? reason.message : '本机记录读取失败，请重新预览。')
     } finally {
       if (!signal.aborted) setBusy(false)
       sending.current = null
     }
   }
 
-  if (automatic && !preview && !error) return null
+  if (automatic && !preview && !error && !pending && !receipt) return null
   return <Dialog title="导入本机记录" className="import-dialog" close={close} busy={busy}>
-    {result ? <div className="import-body import-done" role="status">
-      <CheckCircle2 size={34} />
-      <strong>{result.imported ? '已导入 ' + result.imported + ' 项' : '没有新增记录'}</strong>
-      {result.skipped > 0 && <p>跳过 {result.skipped} 项已处理的记录。重复导入不会再次创建副本或替换账号草稿。</p>}
-      {choices.draft === 'copy' && !result.skipped && <p>在「我的账号」的「导入的草稿」中查看另存的副本。</p>}
-      <p>本机原件已保留。切到账号模式可查看同步结果。</p>
-    </div> : <div className="import-body">
+    <div className="import-body" key={receipt ? 'receipt' : pending ? 'pending' : 'preview'}>
       <div className="import-destination"><Cloud size={17} />导入到 <strong>{email}</strong></div>
-      {!preview ? !error && <p role="status">正在核对本机与账号记录…</p>
+      {receipt ? <ImportReceipt {...receipt} /> : pending ? <>
+        <p role="alert">{busy ? '正在核对上次导入…' : error || '上次导入未收到完整回执。'}</p>
+        <p>重试只发送上次确认的内容。已处理的记录不会重复写入，截止后不会补录选号或草稿。</p>
+        <p className="import-footnote">{sync.imports.volatile ? '重试信息仅在此页面可用，请勿刷新。' :
+          '可在此标签页的「我的账号」中继续。退出登录或关闭标签页将清除重试信息。'}</p>
+        <button className="import-reset" disabled={busy} onClick={restart}>放弃重试，重新预览</button>
+        <ImportReceipt input={pending} />
+      </> : !preview ? !error && <p role="status">正在核对本机与账号记录…</p>
         : !countRecords(preview.local) ? <p>当前浏览器还没有可导入的本机记录。</p>
         : <>
           <p>仅上传勾选的记录，原件仍留在本机。</p>
@@ -207,17 +234,15 @@ export function GuestImport({ automatic, email, csrf, sync, issue, guard, close 
           </fieldset>
           <p className="import-footnote">清除浏览器数据可能丢失本机记录。导入不含历史回放，也不会开启 AI 长期记忆。</p>
         </>}
-    </div>}
+    </div>
     <div className="import-footer">
-      {result ? <button className="primary" onClick={close}>完成</button> : <>
+      {receipt ? <button className="primary" onClick={close}>完成</button> : pending ? <>
+        <button className="secondary" disabled={busy} onClick={close}>稍后处理</button>
+        <button className="primary" disabled={busy} onClick={() => void submit()}>{busy ? '正在重试…' : '重试原导入'}</button>
+      </> : <>
         {warning && <p role="alert">{warning}</p>}
         <button className="secondary" disabled={busy} onClick={close}>暂不导入</button>
-        {warning ? <button className="primary" onClick={() => {
-          setError('')
-          setChoices(emptyChoices)
-          setPreview(undefined)
-          setAttempt(n => n + 1)
-        }}>重新预览</button> :
+        {warning ? <button className="primary" onClick={restart}>重新预览</button> :
           <button className="primary" disabled={busy || missing || (!count && !keepOnly)} onClick={() => void submit()}>
             {busy ? '正在导入…' : keepOnly ? '保留账号草稿' : '确认导入'}
           </button>}

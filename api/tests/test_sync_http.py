@@ -259,20 +259,46 @@ async def test_sync_failures_never_include_storage_details(http, store, caplog):
     assert USER.email not in caplog.text
 
 
-async def test_import_uses_authenticated_user_and_returns_counts_only(http, store):
-    store.write_import.return_value = dict(revision=4, imported=3, skipped=1)
-    assert payload(await http.post("me/imports", json=IMPORT)) == store.write_import.return_value
+def receipt():
+    return dict(operation_id=UUID(IMPORT["request_id"]), replayed=False, revision=4, imported=2, skipped=3,
+                items=[
+                    dict(kind="pick", local_id=IMPORT["picks"][0]["id"], status="closed"),
+                    dict(kind="draft", local_id=IMPORT["drafts"][0]["id"], status="conflict"),
+                    dict(kind="favorite", local_id=FAVORITE_ID, status="duplicate"),
+                    dict(kind="mark", local_id=CIRCLE["id"], status="imported"),
+                    dict(kind="mark", local_id=LINE["id"], status="imported"),
+                ])
+
+
+async def test_import_returns_ordered_results_without_numbers(http, store):
+    store.write_import.return_value = receipt()
+    first = payload(await http.post("me/imports", json=IMPORT))
+    assert first == receipt() | dict(operation_id=IMPORT["request_id"])
     service, user, body = store.write_import.call_args.args
     assert service is store and user == USER.user_id and body.model_dump(mode="json") == IMPORT
-    store.write_import.side_effect = SheetError("IMPORT_CONFLICT")
+    store.write_import.return_value = receipt() | dict(replayed=True)
+    assert payload(await http.post("me/imports", json=IMPORT)) == first | dict(replayed=True)
+    store.write_import.side_effect = SheetError("IMPORT_RECEIPT_UNAVAILABLE")
     response = await http.post("me/imports", json=IMPORT)
-    rejected(response, 409, "IMPORT_CONFLICT")
+    rejected(response, 409, "IMPORT_RECEIPT_UNAVAILABLE")
     assert IMPORT["source_id"] not in response.text and FAVORITE["name"] not in response.text
     store.write_import.reset_mock()
     rejected(await http.post("me/imports?user_id=other", json=IMPORT))
     http.headers["Origin"] = ORIGIN + ".elsewhere"
     rejected(await http.post("me/imports", json=IMPORT), 403, "SESSION_CHANGED")
     store.write_import.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [
+    dict(imported=0, skipped=5), dict(skipped=0), dict(replayed=1),
+    dict(items=[dict(kind="pick", local_id=FAVORITE_ID, status="unexpected")]),
+    dict(items=[dict(kind="favorite", local_id=FAVORITE_ID, status="duplicate", value=FAVORITE)]),
+])
+async def test_import_rejects_inconsistent_receipts(http, store, bad):
+    store.write_import.return_value = receipt() | bad
+    response = await http.post("me/imports", json=IMPORT)
+    rejected(response, 500, "INTERNAL_ERROR")
+    assert FAVORITE_ID not in response.text and FAVORITE["name"] not in response.text
 
 
 @pytest.mark.parametrize("invalid", [

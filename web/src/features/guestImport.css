@@ -102,13 +102,34 @@
 .import-footer .primary { flex: 1; background: #d64620; }
 .import-footer .primary:enabled:hover { background: #b73617; }
 .import-dialog [role=alert] { color: #b12e1a; margin: 0; flex-basis: 100%; }
-.import-done { text-align: center; padding-block: 20px; }
-.import-done svg { margin: 0 auto 10px; color: #9a4c21; }
-.import-done strong { font-size: 17px; }
+.import-summary, .import-filter, .import-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.import-summary { margin: 12px 0 6px; color: #94401f; }
+.import-summary strong { font-size: 17px; }
+.import-summary span { margin-left: auto; font-size: 14px; }
+.import-filter, .import-reset { min-height: 44px; font-size: 14px; cursor: pointer; color: #99421d; }
+.import-reset { text-decoration: underline; text-underline-offset: 3px; }
+.import-rows { padding: 0; margin: 8px 0 0; }
+.import-rows li {
+  border-top: 1px solid var(--grid);
+  padding: 11px 0;
+  color: #513729;
+  line-height: 1.5;
+  font-size: 14px;
+}
+.import-rows span { color: #a33b16; font-size: 13px; }
+.import-rows [data-status="imported"] span { margin-left: auto; color: #486b42; }
+.import-rows small { flex-basis: 100%; font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.import-more { width: 100%; min-height: 44px; }
 .import-copy { display: grid; gap: 8px; justify-items: start; padding: 12px 0; border-top: 1px solid var(--grid); }
 .import-copy span { line-height: 1.7; color: #705c4d; }
 .import-copy button { font-size: 13px; min-height: 40px; }
 @media (max-width: 400px) {
+  .import-rows li { padding-block: 8px; gap: 2px 8px; }
   .import-category { padding: 11px 10px; gap: 8px; }
   .import-label svg { display: none; }
   .import-conflict label { padding: 7px 9px; gap: 8px; }
