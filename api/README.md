@@ -4,6 +4,8 @@
 
 本机只读服务，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
 
+**U01 数据库演练**　[第 3 批迁移与复验](./migrations/README.md)使用单独的 `requirements-db.lock` 和临时 PostgreSQL 16。常规游客服务与回放使用下文的文件源，启动时不加载数据库驱动或打开连接。U02 将单独验证快照导入和读取切换。
+
 ## 游客版服务入口
 
 [G09 正式构建](../docs/GUEST_RELEASE.md) 使用 `app.guest:create_guest_app --factory`，只接受一个已存在的 `SHICAI_STORE` 目录。没有指定目录、目录不存在、混用 `SHICAI_SNAPSHOT` 或 `SHICAI_SAMPLE_PHASE` 时拒绝启动。目录中没有有效发布清单时接口返回 503。下文的 `app.main:app` 用于开发联调，未指定数据源时会加载样本。

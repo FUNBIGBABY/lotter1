@@ -18,6 +18,8 @@
 
 前端用 CSS 变量定义颜色、列宽和字号，Tailwind CSS 处理常规布局。后端使用 Python、FastAPI、Pydantic，按业务拆模块。数据库阶段引入 SQLAlchemy、psycopg 和 Alembic。前后端通过 OpenAPI 生成类型，以固定样例验证两端规则。启动项目时锁定具体依赖版本。暂不引入服务端渲染、独立缓存、消息队列、常驻任务框架和第二套线上预览环境。
 
+**U01 本机进度**　[PostgreSQL 16 迁移和恢复](../api/migrations/README.md)已在临时实例复验。SQLAlchemy 与 Alembic 使用独立迁移身份，不复用请求连接。运行时按公开读取、开奖同步、身份验证和账号记录分权，使用 psycopg 的有界连接池。仅在账号事务中设置当前用户。未接管期次，现有服务继续从文件读数。数据库位置仍须结合 S01 实测决定。
+
 ```mermaid
 flowchart LR
   B["电脑或手机浏览器"] --> H["拾彩独立域名或子域"]

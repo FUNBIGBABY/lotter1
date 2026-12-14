@@ -1,0 +1,65 @@
+# 拾彩第 3 批数据库迁移与本机验收
+
+2026-12-14 · U01 · [开发进度](../../docs/DEVELOPMENT_PLAN.md) · [数据库设计](../../docs/DATABASE.md) · [下一步接管](../../docs/DATABASE.md#handover)
+
+**本轮范围**　使用 PostgreSQL 16 验证第 3 批数据结构、最小权限、并发与恢复。游客版与回放仍使用文件快照，API 启动不需要连接数据库。本轮没有导入真实账号、发送邮件、改动原网站或创建常驻数据库服务。生产容量和部署位置等待 S01。
+
+## 一次完整复验
+
+从仓库根目录运行。沿用 [API 的 Python 3.12 虚拟环境](../README.md#在本机试用)，另装锁定的数据库依赖。将 `$pgBin` 指向同一套 PostgreSQL 16 的 `bin` 目录，须包含 `postgres`、`initdb`、`pg_ctl`、`pg_dump` 和 `pg_restore`。安装目录还需有完整的时区数据。Linux 下使用普通用户运行。
+
+```powershell
+Set-Location api
+.venv/Scripts/python.exe -m pip install -r requirements-db.lock
+.venv/Scripts/python.exe -m pip check
+.venv/Scripts/python.exe -m alembic heads
+$pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
+.venv/Scripts/python.exe -m tests.rehearse_db --pg-bin $pgBin
+.venv/Scripts/python.exe -m pytest -q
+```
+
+[演练程序](../tests/rehearse_db.py)只接受可执行文件目录。它在 `api/var/` 下新建临时数据目录，用随机凭据和随机端口，只监听 `127.0.0.1`。测试分别使用原设计库、迁移库和恢复库，不连接现有数据库。成功输出汇总 JSON。退出时关闭进程并清理数据和备份，不提交归档、口令或本机配置。不要以禁用断言的 Python 参数运行。
+
+本机使用 Windows x64 的临时 PostgreSQL 16.2 工具。若新机器已有完整 PostgreSQL 16 工具，直接设置 `$pgBin` 即可。要复现这次便携工具环境，在已装数据库依赖的 `api/` 目录运行下列命令。仅用于隔离测试。工具包不含时区库，从已锁定的 `tzdata` 补齐。重复准备时请换空目录。
+
+```powershell
+$tools = '../test-results/u01-tools'
+.venv/Scripts/python.exe -m pip download --only-binary=:all: --no-deps --dest $tools pgserver==0.1.4
+$wheel = Join-Path $tools 'pgserver-0.1.4-cp312-cp312-win_amd64.whl'
+if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A848720A38CD0B68DA50BE2EA272C89ED2D') { throw '工具包摘要不符' }
+.venv/Scripts/python.exe -m zipfile -e $wheel $tools
+.venv/Scripts/python.exe -c "import pathlib,shutil,sys,tzdata; shutil.copytree(pathlib.Path(tzdata.__file__).parent/'zoneinfo', pathlib.Path(sys.argv[1])/'pgserver/pginstall/share/postgresql/timezone', ignore=shutil.ignore_patterns('__*','*.py','*.tab','*.zi','*.list'))" $tools
+```
+
+## 迁移边界与职责
+
+[0001_batch3](versions/0001_batch3.py) 在同一事务内执行 [建表脚本](versions/0001_core.sql)与[授权脚本](versions/0001_access.sql)。本批有 15 张业务表，版本保存在 `public.shicai_alembic_version`。AI 相关的 4 张表及记忆开关留待 I01。旧快照可以缺少来源摘要、修订原因或截止安排，迁移不补造这些字段。禁止改写或删除历史开奖版本，已封存的期次不能重新开放。整批顺序、缺口、当前指针与完整修订链仍须由 U02 校验。
+
+| 角色 | 允许的操作 | 已验证的限制 |
+| --- | --- | --- |
+| `shicai_owner` | 专用库所有者，执行迁移与逻辑备份恢复 | 不授予运行时账号，不使用超级用户执行迁移 |
+| `shicai_reader` | 只读发布版本、期次与开奖修订 | 无权访问账号、建表、修改期次或调用锁定函数 |
+| `shicai_sync` | 发布期次和指针，追加开奖版本 | 不可更改已有修订、删除期次或读取个人选号 |
+| `shicai_auth` | 处理验证码与会话，插入及查找账号 | 读不到号码单，不能写同步版本 |
+| `shicai_app` | 在账号事务内读写本人记录，查看期次并申请共享行锁 | 无权看邮箱、会话或他人记录，不可修改开奖或删除导入回执 |
+
+[连接池](../app/db_pool.py)按角色和进程分开。`account_transaction` 只接收后端已验证会话解析出的 UUID，在事务内设置 `shicai.user_id`。缺少身份时个人查询看不到记录，连接归还时身份随事务结束。这个设置由可信后端管理，不能允许客户端选择身份或执行任意 SQL。账号使用[行级安全策略](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)隔离。表所有者可访问所有行，因此不能把所有者连接交给请求处理程序。
+
+另建持久隔离库时，由管理员按 [roles.sql](roles.sql) 创建独立角色。脚本默认禁止登录且不会接管同名角色。按环境配置独立认证，创建专属数据库并指定 `shicai_owner` 为所有者，撤销 PUBLIC 在该库的默认权限，仅向四个运行时角色授予 CONNECT。控制公共模式的 CREATE 权限，禁止运行时角色继承其他业务或管理角色。用安全配置向迁移进程单独注入 `SHICAI_MIGRATION_DSN`，从 `api/` 执行 `python -m alembic upgrade 0001_batch3`。生产使用前在拟部署的补丁版本与实际角色配置上复验。
+
+## 本机记录与停止条件
+
+| 项目 | 复验结果 |
+| --- | --- |
+| 原设计对照 | 原生 PostgreSQL 运行 19 表设计样本的 34 项检查。独立的第 3 批迁移通过 [63 项检查](../tests/sql/u01_checks.sql)，含适用的原始检查，两个数字有重叠 |
+| 升级和回退 | 空库升级、降级、重建、重复升级通过。非空库退回初始版本被拒绝，拒绝后所有行摘要及迁移版本不变 |
+| 两个账号 | 用模拟邮箱和两组账号数据测试读取、越权新增、改归属、更新与删除。跨账号写入被拒绝或影响零行 |
+| 截止时刻 | 账号共享行锁阻止另一连接改期次。反向测试中，账号请求等待同步连接释放锁，取得锁时已过截止，按数据库实际时钟复核为不可确认。完整写入事务留给 U04 |
+| [连接池](../tests/db_pool_probe.py) | 两条连接处理四个任务，两人排队时第五个请求被拒绝。另一次占满连接后设置 50 毫秒等待上限并观察到超时。提交及异常回滚后复用同一连接，均未带入旧身份 |
+| 备份与恢复 | 100 期合成历史、1 期待开奖、2 个模拟账号，15 张表共 226 行。用 [pg_dump](https://www.postgresql.org/docs/16/app-pgdump.html) 导出自定义归档，经 [pg_restore](https://www.postgresql.org/docs/16/app-pgrestore.html) 单事务恢复至同一实例的另一空库。逐表比对行数和有序内容的 SHA-256，复核版本和权限，全部相符 |
+| 空间 | 一次实测业务表含索引共 761,856 字节，测试数据库 8,974,819 字节，压缩归档约 58 KB。未包含独立保留的日志、其他库或真实长期增长 |
+| 连接余量 | 本次测试实例配置 16 个连接位，保留 3 个。并行保持读取、同步、认证、两条账号及一条迁移连接时，共用 6 个，余 7 个普通连接位。共享缓冲区为 32 MB，仅为本机测试配置 |
+
+迁移降级先锁住本批全部表，只允许空表回退，不级联清理未知对象。已有账号数据时保留数据库，关闭受影响的写入并切回兼容应用。逻辑归档不包含整个实例的角色配置。异机恢复应先准备角色和专属库，核验版本、每表行数与摘要、权限、发布指针及删除事件，核对完成前不切换流量。
+
+**S01 仍待确认。** 实例连接位和样本大小不能推算线上并发用户数。阿里云的 2 核 2 GB 主机还运行其他网站。按现有网站全部运行的状态，记录高峰可用内存、换页、CPU、磁盘余量、原站响应耗时与错误率。叠加 API、连接池、开奖同步和备份的实测峰值，另留独立恢复所需的空间。连接预算按进程数乘各角色连接池上限，再加同步和维护连接，与扣除保留位和现有高峰占用后的额度对比。确认余量且原站指标可接受再考虑共机，否则评估独立托管。若关闭其他网站，按实际状态重测。
