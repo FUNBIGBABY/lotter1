@@ -135,6 +135,37 @@ function loadedLogo() {
   return image.src.startsWith('data:image/') || new URL(image.src).origin === location.origin ? image : null
 }
 
+// Some browsers defer the asynchronous encoder indefinitely after a download.
+// Only pay for a synchronous copy if the callback misses its deadline. Encode
+// this already-painted page so a later reveal or edit cannot change the image.
+function encodePng(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      try {
+        const url = canvas.toDataURL('image/png')
+        const prefix = 'data:image/png;base64,'
+        if (!url.startsWith(prefix) || url.length === prefix.length) throw new Error('无法生成 PNG 图片')
+        const binary = atob(url.slice(prefix.length))
+        const bytes = new Uint8Array(binary.length)
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+        resolve(new Blob([bytes], { type: 'image/png' }))
+      } catch (error) {
+        reject(error)
+      }
+    }, 1500)
+    try {
+      canvas.toBlob(blob => {
+        window.clearTimeout(timeout)
+        if (blob?.size && blob.type === 'image/png') resolve(blob)
+        else reject(new Error('无法生成 PNG 图片'))
+      }, 'image/png')
+    } catch (error) {
+      window.clearTimeout(timeout)
+      reject(error)
+    }
+  })
+}
+
 // Fixed physical pixels keep the saved file independent of zoom and screen size.
 // Render one page at a time, releasing the backing store even if encoding fails.
 export async function renderPng(height: number, paint: (ctx: Context, logo: HTMLImageElement | null) => void): Promise<Blob> {
@@ -146,12 +177,7 @@ export async function renderPng(height: number, paint: (ctx: Context, logo: HTML
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('无法创建画布')
     paint(ctx, logo)
-    return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(blob => {
-        if (blob?.size && blob.type === 'image/png') resolve(blob)
-        else reject(new Error('无法生成 PNG 图片'))
-      }, 'image/png')
-    })
+    return await encodePng(canvas)
   } finally {
     canvas.width = canvas.height = 0
   }

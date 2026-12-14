@@ -1,6 +1,6 @@
 # 拾彩第 3 批数据库迁移与本机验收
 
-2026-12-14 · U01–U02 · [开发进度](../../docs/DEVELOPMENT_PLAN.md) · [数据库设计](../../docs/DATABASE.md) · [切换与回退演练](../HANDOVER.md)
+2026-12-14 · U01–U03 · [开发进度](../../docs/DEVELOPMENT_PLAN.md) · [数据库设计](../../docs/DATABASE.md) · [切换与回退演练](../HANDOVER.md) · [账号试用](../ACCOUNT.md)
 
 **本轮范围**　使用 PostgreSQL 16 验证第 3 批数据结构、最小权限、并发与恢复。游客版与回放仍使用文件快照，API 启动不需要连接数据库。本轮没有导入真实账号、发送邮件、改动原网站或创建常驻数据库服务。生产容量和部署位置等待 S01。
 
@@ -36,6 +36,8 @@ if ((Get-FileHash -LiteralPath $wheel).Hash -ne '406E9355334E40754160A33D93F18A8
 [0001_batch3](versions/0001_batch3.py) 在同一事务内执行 [建表脚本](versions/0001_core.sql)与[授权脚本](versions/0001_access.sql)。本批有 15 张业务表，版本保存在 `public.shicai_alembic_version`。AI 相关的 4 张表及记忆开关留待 I01。旧快照可以缺少来源摘要、修订原因或截止安排，迁移不补造这些字段。禁止改写或删除历史开奖版本，已封存的期次不能重新开放。
 
 [0002_handover](versions/0002_handover.py) 为 `publication` 增加 `stream_id` 和 `writer_id`，有发布记录时拒绝删除这两个标识。上面的 U01 回归固定为 `0001_batch3`。执行 [U02 演练](../HANDOVER.md)时升级到 `0002_handover`，单独验证完整修订链、顺序、缺期、公开接口和写入切换。
+
+[0003_auth](versions/0003_auth.py) 为 `auth_challenge` 增加 `registration_hash` 和部分唯一索引。仅已消费的验证码记录可保存待建号凭据摘要。仅授予 `shicai_auth` 对此列的额外更新权限。存在待确认摘要时拒绝降级。使用 [U03 隔离测试](../tests/rehearse_auth.py) 验证并发、过期、限流和会话撤销。
 
 | 角色 | 允许的操作 | 已验证的限制 |
 | --- | --- | --- |

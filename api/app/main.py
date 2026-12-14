@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 from uuid import uuid4
 
 from fastapi import FastAPI, Query, Request
@@ -13,8 +13,12 @@ from .models import MAX_HISTORY, Code, Draws, Failure, ReplayHistory, ReplayReve
 from .service import ApiError, View
 from .source import Feed, configured_feed
 
+if TYPE_CHECKING:
+    from .auth import AuthService
 
-def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None) -> FastAPI:
+
+def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None,
+               auth: "AuthService | None" = None) -> FastAPI:
     source = feed or configured_feed()
 
     @asynccontextmanager
@@ -23,9 +27,14 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
             yield
         finally:
             source.close()
+            if auth is not None:
+                auth.store.close()
 
     api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None,
                   lifespan=lifespan)
+    if auth is not None:
+        from .auth import add_auth_routes
+        add_auth_routes(api, auth)
 
     def problem(request: Request, exc: ApiError) -> JSONResponse:
         body = Failure(request_id=request.state.request_id, error=exc.problem)
@@ -37,7 +46,8 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         try:
             response = await call_next(request)
         except Exception:
-            logging.getLogger(__name__).exception("Request %s failed", request.state.request_id)
+            # Exceptions from mail and account providers can contain credentials.
+            logging.getLogger(__name__).error("Request %s failed", request.state.request_id, exc_info=auth is None)
             response = problem(request, ApiError(500, "INTERNAL_ERROR", "期次服务暂不可用", True))
         response.headers["X-Request-ID"] = str(request.state.request_id)
         response.headers["Cache-Control"] = "no-store"
@@ -49,6 +59,9 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
 
     @api.exception_handler(RequestValidationError)
     async def invalid(request: Request, _exc):
+        if auth and any(e["loc"] == ("header", "X-CSRF-Token") for e in _exc.errors()):
+            from .auth import AuthError, auth_failure
+            return auth_failure(request, AuthError("SESSION_CHANGED"))
         return problem(request, ApiError(422, "INVALID_QUERY", "请核对期号和请求参数"))
 
     @api.exception_handler(HTTPException)

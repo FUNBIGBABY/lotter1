@@ -71,14 +71,14 @@ flowchart LR
 
 ## 4. 应用接口与模块
 
-下表路径统一加 `/api/v1`。G01 已实现期次和走势两个只读接口，H01 增加了[回放历史与揭晓](../api/README.md#replay)，详见 [OpenAPI 契约](../api/openapi.json)。其余为后续设计。浏览器经同源访问。身份来自服务器验证后的会话。响应带请求标识，错误包含稳定错误码、可展示原因及能否重试。
+下表路径统一加 `/api/v1`。G01 已实现期次和走势两个只读接口，H01 增加了[回放历史与揭晓](../api/README.md#replay)，U03 在[独立试用版](../api/ACCOUNT.md)增加了邮箱登录与会话管理，详见 [OpenAPI 契约](../api/openapi.json)。其余为后续设计。浏览器经同源访问。身份来自服务器验证后的会话。响应带请求标识，错误包含稳定错误码、可展示原因及能否重试。
 
 | 模块 | 典型接口 | 关键约束 |
 | --- | --- | --- |
 | 期次 | `GET /state` | `server_now, current_issue, pending_issues, latest_draw, generation`，含截止时间和核验状态，禁用缓存 |
 | 走势 | `GET /draws?from=…&to=…&generation=…` | 只返回指定范围及缺期状态。版本不一致返回 `STALE_GENERATION`，整组重取 |
 | 回放 | `GET /replay/{target}/history`、`POST /replay/{target}/reveal?generation=…` | 历史最多 100 期且严格早于目标。主动揭晓只给出目标期的号码，附相邻可回放期的标识。下一期不预取。批次变化需重新读取、再次揭晓 |
-| 身份 | `POST /auth/code`、`POST /auth/verify`、`DELETE /session` | 验证码单次有效、限制重发和尝试。登录不触发导入或记忆 |
+| 身份 | `POST /auth/code`、`POST /auth/verify`、`POST /auth/register`、`GET /session`、`DELETE /session` | 验证码单次有效、限制重发和尝试。首次建号须确认。登录不触发导入或记忆 |
 | 选号 | `GET /me/issues/{issue}`、`POST /me/issues/{issue}/picks`，按 ID 修改或删除 | 显式期号、请求 ID、基础版本。区分 `ISSUE_CLOSED`、`SCHEDULE_UNKNOWN`、`VERSION_CONFLICT` |
 | 同步 | `PUT /me/drafts/{id}`、`/me/favorites`、`/me/analyses/{issue}`、`POST /me/imports`、`GET /me/changes?after=…` | 保留冲突双方、导入逐项回执。过期游标要求完整刷新 |
 | 历史 | `DELETE /me/history/{issue}?include_marks=false` | 独立的个人历史清理命令。只作用于登录者和指定分析目标期 |

@@ -401,6 +401,29 @@ test('回放多页冲突不会覆盖先保存的试选，演示和快照的同�
   await expect(page.locator('html')).not.toHaveAttribute('data-db-read')
 })
 
+test('A13 浏览器迟迟未返回图片时，回放预览仍可导出同一张 PNG', async ({ page }) => {
+  await serve(page)
+  await page.setViewportSize({ width: 375, height: 760 })
+  await page.goto(url)
+  await button(page, '随机一注').click()
+  await button(page, '揭晓结果').click()
+  await expect(page.getByTestId('replay-result')).toBeVisible()
+  const late = await page.evaluateHandle(() => {
+    let callback: BlobCallback
+    HTMLCanvasElement.prototype.toBlob = cb => { callback = cb }
+    return () => callback(null)
+  })
+  await button(page, '保存回放图片').click()
+  const preview = page.getByTestId('export-preview')
+  await expect(preview).toHaveJSProperty('naturalWidth', 1080)
+  await late.evaluate(finish => finish())
+  await expect(preview).toHaveAttribute('alt', /历史回放.*开奖号码.*我的试选.*命中/)
+  const [file] = await Promise.all([page.waitForEvent('download'), button(page, '下载图片').click()])
+  const png = await readFile(await file.path())
+  expect(png.readUInt32BE(16)).toBe(1080)
+  expect(png.readUInt32BE(20)).toBe(871)
+})
+
 test('A13 揭晓前后分别保存回放 PNG，手机预览不显示未揭晓号码', async ({ page }) => {
   await serve(page)
   await page.goto(url)

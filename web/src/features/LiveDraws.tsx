@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { App } from '../App'
 import type { ReadonlyDataset } from '../data/draws'
 import { initialClock, watchIssues } from '../data/issueClock'
@@ -13,6 +13,7 @@ export type LiveReturn = ChartView & {
   temporary?: { lastCode: string; draft: History; marks: readonly Mark[] }
 }
 type StartReplay = (code: string, bookmark: LiveReturn) => void
+const AccountAccess = import.meta.env.MODE === 'account' ? lazy(() => import('./AccountAccess')) : null
 type Hold = 'saving' | 'unsaved' | null
 export type IssueSession = {
   readonly: boolean
@@ -23,6 +24,7 @@ export type IssueSession = {
   report: (hold: Hold) => void
   proceed?: () => void
   checking: boolean
+  accountAnchor?: (element: HTMLSpanElement | null) => void
   replay?: StartReplay
   bookmark?: LiveReturn
   trial?: ReturnType<typeof import('../data/rolloverTrial').stage> & { advance: () => void }
@@ -40,6 +42,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const [clock, setClock] = useState(() => initialClock(initial))
   const [data, setData] = useState(initial)
   const [hold, setHold] = useState<Hold>(null)
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null)
   const watcher = useRef<ReturnType<typeof watchIssues> | null>(null)
 
   useEffect(() => {
@@ -60,10 +63,11 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
     setData(incoming)
   }, [incoming, data, hold, switching])
 
-  const refresh = () => { void watcher.current?.refresh() }
+  const refresh = useCallback(() => { void watcher.current?.refresh() }, [])
   const locked = clock.expired || switching
   const session: IssueSession = {
     locked, readonly: locked || !!clock.error, refresh, report: setHold,
+    accountAnchor: AccountAccess ? setAnchor : undefined,
     checking: clock.checking,
     guard(code) {
       if (!watcher.current) throw new IssueWriteError('请等待期次重新核实。')
@@ -100,7 +104,12 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
     }
   }
 
-  return data.history.length
-    ? <App key={data.next?.code ?? 'trial'} data={data} session={session} retry={!data.next ? retry : undefined} />
-    : <HistoryOnly data={data} retry={retry} />
+  // Keep login above the issue-keyed workspace so that a rollover cannot
+  // discard a pending challenge, nor can signing in replace a guest draft.
+  return <>
+    {data.history.length
+      ? <App key={data.next?.code ?? 'trial'} data={data} session={session} retry={!data.next ? retry : undefined} />
+      : <HistoryOnly data={data} retry={retry} />}
+    {AccountAccess && <Suspense fallback={null}><AccountAccess anchor={anchor} onRecheck={refresh} /></Suspense>}
+  </>
 }

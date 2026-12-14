@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-guest/
 dist-replay/
+dist-account/
 .vite/
 *.tsbuildinfo
 .env

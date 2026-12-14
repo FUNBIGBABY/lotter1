@@ -99,7 +99,7 @@ if (replayEnabled && params.has('replay')) {
     <p className="my-4">已保存的回放进度仍在本机。返回当期后会显示最新的开奖结果。</p>
     <a className="primary" href="/">返回当期</a>
   </main>)
-} else if (import.meta.env.MODE === 'guest' ||
+} else if (import.meta.env.MODE === 'guest' || import.meta.env.MODE === 'account' ||
     (import.meta.env.DEV && ['api', 'rollover'].includes(params.get('source') ?? ''))) {
   void connect()
 } else {

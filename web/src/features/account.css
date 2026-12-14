@@ -1,0 +1,114 @@
+.account-anchor { display: inline-flex; flex: none; }
+.account-entry {
+  padding: 0 14px;
+  min-height: 36px;
+  border: 1px solid #ffd5c1;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ba411b;
+  background: #fff6ef;
+}
+.account-entry:hover { background: #ffebdd; }
+.account-dialog {
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(158deg, #fff3e7, transparent 34%) white;
+}
+.account-content { padding: clamp(18px, 5vw, 28px); }
+.account-header { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+.account-header h2 { font-size: 20px; line-height: 1.35; font-weight: 700; }
+.account-header button { margin: -4px -6px -4px auto; width: 40px; height: 40px; }
+.account-dialog p { display: flex; align-items: flex-start; gap: 8px; line-height: 1.65; color: #6a5d54; }
+.account-dialog p svg { color: #aa613b; margin-top: 2px; }
+.account-dialog .account-switch-note { font-size: 12px; margin-top: 18px; }
+.account-switch-note + .account-actions { margin-top: 10px; }
+.account-dialog label { display: block; margin: 20px 0 7px; font-weight: 600; }
+.account-dialog input {
+  width: 100%;
+  padding: 0 13px;
+  height: 46px;
+  border-radius: 9px;
+  border: 1px solid #ddd6cf;
+  background: #fff;
+  font-size: 16px;
+  color: #32261f;
+}
+.account-dialog input:focus {
+  border-color: #d75325;
+  outline: 3px solid #fe673626;
+}
+.account-dialog .account-code { font-size: 22px; font-weight: 600; letter-spacing: .38em; }
+.account-code::placeholder { font-size: 15px; font-weight: 400; letter-spacing: normal; }
+.account-address, .account-recipient, .account-timer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.account-address {
+  margin-bottom: 17px;
+  background: #fff4e8;
+  padding: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 10px;
+  color: #803c19;
+  justify-content: flex-start;
+}
+.account-recipient { margin-bottom: -11px; }
+.account-recipient strong { font-size: 13px; font-weight: 600; }
+.account-timer { color: #746963; font-size: 12px; }
+.account-dialog :is(.account-timer, .account-recipient) button {
+  color: #bc421c;
+  padding: 0 3px;
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.account-dialog .account-timer button:disabled { opacity: 1; color: #746963; }
+.account-dialog .account-trial {
+  margin-top: 14px;
+  border-radius: 9px;
+  padding: 11px 13px;
+  background: #fff5e9;
+  line-height: 1.65;
+  font-size: 12px;
+  color: #8a481f;
+}
+.account-timer + .account-trial { margin-top: 2px; }
+.account-dialog p[role=alert] { font-size: 13px; font-weight: 550; color: #b12e1a; }
+.account-actions { display: flex; gap: 12px; margin-top: 22px; }
+.account-actions button { min-height: 44px; }
+.account-actions .primary { flex: 1; background: #d94720; }
+.account-actions .primary:enabled:hover { background: #c33e1a; }
+@media (max-width: 1050px) {
+  .site-head .utility:has(.account-anchor) { gap: 12px; }
+  .site-head:has(.account-anchor) .brand { margin-right: 26px; }
+}
+@media (max-width: 790px) {
+  .site-head:has(.account-anchor) .nav-extra { display: none; }
+  .account-entry { gap: 4px; padding: 0 9px; }
+}
+@media (max-width: 710px) {
+  .site-head:has(.account-anchor) .brand { margin-right: 0; }
+  .site-head .utility:has(.account-anchor) { gap: 6px; }
+  .account-entry { min-width: 36px; padding: 0 4px; border: 0; background: transparent; }
+  .account-entry svg { display: none; }
+}
+@media (max-width: 364px) {
+  .site-head:has(.account-anchor) nav { gap: 7px; }
+  .site-head:has(.account-anchor) .brand { gap: 4px; font-size: 18px; }
+  .site-head:has(.account-anchor) .count { position: absolute; top: 2px; right: -4px; font-size: 10px; line-height: 15px; }
+  .account-actions { gap: 9px; }
+  .account-actions button { padding-inline: 11px; }
+}
+@media (max-height: 460px) {
+  .account-content { padding-block: 16px; }
+  .account-header { margin-bottom: 8px; }
+  .account-dialog label { margin-top: 12px; }
+  .account-actions { margin-top: 14px; }
+}

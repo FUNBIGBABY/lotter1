@@ -3,13 +3,17 @@
 import json
 from pathlib import Path
 
-from .main import app
+from .auth import add_auth_routes
+from .main import create_app
 
 PATH = Path(__file__).resolve().parents[1] / "openapi.json"
 
 
 def schema_text() -> str:
-    return json.dumps(app.openapi(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    # Describe all supported endpoints without enabling login in a guest server.
+    api = create_app()
+    add_auth_routes(api, None)
+    return json.dumps(api.openapi(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 if __name__ == "__main__":

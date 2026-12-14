@@ -162,6 +162,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
             <span className="demo"><i />{guest ? '历史快照' :
               session?.trial ? '跨期演练' : data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
+            {session?.accountAnchor && <span className="account-anchor" ref={session.accountAnchor} />}
           </div>
         </div>
       </header>
