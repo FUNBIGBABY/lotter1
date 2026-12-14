@@ -20,7 +20,7 @@ REASONS = {
     "PROVIDER_BALANCE": ("服务余额不足", "暂停助手并核实服务余额"),
     "INPUT_LIMIT": ("输入超限", "检查结构化输入的字节上限"),
     "INVALID_SUGGESTION": ("结果校验失败", "复核格式、球号、统计和输出上限"),
-    "BUDGET_EXHAUSTED": ("预算不足", "检查已结算和预占，等次日额度重置"),
+    "BUDGET_EXHAUSTED": ("预算不足", "核对试用上限、已结算和预占"),
     "QUOTA_EXHAUSTED": ("个人次数用尽", "核实当前次数与待核实请求"),
     "QUOTA_UNAVAILABLE": ("计次服务异常", "检查计次库和迁移版本"),
     "ASSISTANT_DISABLED": ("助手已停用", "确认试用开关，基础功能可继续使用"),
@@ -99,8 +99,16 @@ class TrialReport:
         with self._lock:
             counts = self._days.get(day, Counter()).copy()
         n = counts["requests"]
+        provider = self._runtime.deepseek_budget
+        if provider is not None:
+            from .deepseek_budget import BudgetError
+            try:
+                lifetime = provider.snapshot()
+            except BudgetError:
+                lifetime = None
         return {
-            "day": day.isoformat(), "timezone": "Asia/Shanghai", "simulated": True,
+            "day": day.isoformat(), "timezone": "Asia/Shanghai", "simulated": provider is None,
+            **({"deepseek_lifetime": lifetime} if provider is not None else {}),
             "scope": self._scope, "enabled_now": self._runtime.enabled,
             "http_process": {
                 "requests": n, "success": counts["success"], "failed": n - counts["success"],
@@ -116,10 +124,30 @@ class TrialReport:
         }
 
 
+def _provider_summary(data: dict) -> str:
+    if data["simulated"]:
+        return ""
+    budget = data["deepseek_lifetime"]
+    if budget is None:
+        return "无法核实 DeepSeek 累计用量，已暂停发送。请检查本机独立账本。"
+    state = "可用" if budget["can_reserve"] else "已暂停"
+    return (
+        f"全程已占用 {budget['attempts']} / {budget['max_attempts']} 次，待核实 {budget['pending']} 次。"
+        f"全局试用额度{state}，跨日不重置。输入 {budget['prompt_tokens']} token，"
+        f"其中缓存命中 {budget['cached_tokens']}，输出 {budget['completion_tokens']} token。"
+        f"按高峰未缓存价估算 ¥{budget['estimated_micro_cny'] / 1_000_000:.6f}，"
+        f"未决预占 ¥{budget['held_micro_cny'] / 1_000_000:.6f}。实际费用以平台账单为准。"
+    )
+
+
 def _display(data: dict) -> dict:
     http, ledger, policy = data["http_process"], data["ledger"], data["current_policy"]
     values = {
         **policy, "day": data["day"], "reasons": http["reasons"],
+        "mode": "本机模拟" if data["simulated"] else "DeepSeek Flash",
+        "note": "不涉及真实费用" if data["simulated"] else "每次确认发送可能产生 API 费用",
+        "units": "模拟单位" if data["simulated"] else "日额度单位",
+        "provider_summary": _provider_summary(data),
         "audience": "账号会话" if data["scope"] == "account" else "游客",
         "switch": "已开启" if data["enabled_now"] else "已停用",
         "latency": f"{http['average_ms']} ms" if http["requests"] else "暂无",
@@ -148,12 +176,13 @@ def as_text(data: dict) -> str:
     values = _display(data)
     reasons = "　".join(f"{REASONS[key][0]} {count}" for key, count in values["reasons"].items())
     return (
-        "{day} 北京时间 · {audience} · 本机模拟 · 助手当前{switch}\n"
+        "{day} 北京时间 · {audience} · {mode} · 助手当前{switch}\n"
         "本进程请求 {attempts}　成功 {ok}　未成功 {errors}　平均耗时 {latency}\n"
         "账本成功 {delivered}　已知失败 {settled_failures}　处理中 {reserved}　待核实 {uncertain}\n"
-        "模拟单位 · 当前日预算 {budget_units}　已结算 {charged_units}　预占 {held_units}　"
+        "{units} · 当前日预算 {budget_units}　已结算 {charged_units}　预占 {held_units}　"
         "剩余 {remaining_units}　占用 {percent}（单次 {reserve_units}，{availability}）\n"
-    ).format(**values) + (reasons or "本进程当日暂无未成功请求")
+    ).format(**values) + (reasons or "本进程当日暂无未成功请求") + (
+        "\n" + values["provider_summary"] if values["provider_summary"] else "")
 
 
 def export_html(data: dict) -> Path:
@@ -161,7 +190,9 @@ def export_html(data: dict) -> Path:
     rows = "".join(f"<li><b>{REASONS[key][0]}</b><strong>{count} 次</strong><span>{REASONS[key][1]}</span></li>"
                    for key, count in values["reasons"].items())
     template = Path(__file__).with_name("assistant_report.html").read_text(encoding="utf8")
-    html = Template(template).substitute(values, rows=rows or "<li>本进程当日暂无未成功请求</li>")
+    summary = values["provider_summary"]
+    provider = f"<section><h2>DeepSeek · 试用累计</h2><p>{summary}</p></section>" if summary else ""
+    html = Template(template).substitute(values, provider=provider, rows=rows or "<li>本进程当日暂无未成功请求</li>")
     private = Path(__file__).resolve().parents[1] / "var" / "reports"
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
     if private.resolve() != private:

@@ -6,7 +6,8 @@ import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
 import { image } from './check-boundaries.mjs'
 
-const [engine, origin] = process.argv.slice(2)
+const [engine, origin, mode] = process.argv.slice(2)
+const provider = mode === '--provider'
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
   throw new Error('Run through tests.check_assistant --operations')
 }
@@ -57,17 +58,32 @@ async function exercise(mobile) {
   const candidate = page.getByTestId('candidate-row')
   const saved = page.getByTestId('saved-ticket')
   const trial = page.getByRole('region', { name: '助手试用' })
-  const send = button(trial, '模拟补齐')
+  const send = button(trial, provider ? 'DeepSeek 补齐' : '模拟补齐')
   const result = trial.locator('.assistant-result .ball')
   const red = n => row.locator('[data-ball=red-' + n + ']').click()
   await expect(row).toHaveAttribute('data-code', '2026142')
   await expect(trial).toContainText('今日剩余 20 次')
   for (const n of [1, 2, 4]) await red(n)
   await send.click()
+  if (provider) {
+    const dialog = page.getByRole('dialog', { name: '确认本次 DeepSeek 请求' })
+    await expect(dialog).toContainText('API 费用')
+    await expect(dialog).toContainText('汇总统计')
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth)).toBe(true)
+    await page.screenshot({ path: directory + (mobile ? 'phone' : 'desktop') + '-consent.png' })
+    await button(dialog, '取消').click()
+    await expect(dialog).toHaveCount(0)
+    expect(sent).toHaveLength(0)
+    await send.click()
+    await button(dialog, '确认发送').click()
+    await expect(trial).toContainText('DeepSeek 建议', { timeout: 30000 })
+    expect(sent[0].provider_consent).toBe('deepseek')
+  }
   await expect(trial).toContainText('今日剩余 19 次')
   await expect(result).toHaveCount(7)
   const ticket = await result.allTextContents()
-  expect(ticket.at(-1)).toBe('08')
+  if (!provider) expect(ticket.at(-1)).toBe('08')
+  expect(ticket.slice(0, 6)).toEqual(expect.arrayContaining(['01', '02', '04']))
   await button(trial, '放到图上').click()
   await expect(chosen(candidate)).toHaveText(ticket)
   await button(page, '聚焦主选号行').click()
@@ -78,7 +94,7 @@ async function exercise(mobile) {
   await expect(send).toBeDisabled()
   expect(sent).toHaveLength(1)
   const denied = await page.request.post(endpoint, {
-    data: sent[0], headers: { 'Idempotency-Key': randomUUID() },
+    data: sent[0], headers: { 'Idempotency-Key': randomUUID(), Origin: origin },
   })
   expect(denied.status()).toBe(503)
   expect((await denied.json()).error.code).toBe('ASSISTANT_DISABLED')
@@ -90,15 +106,16 @@ async function exercise(mobile) {
   await expect(page.getByTestId('mark-circle')).toHaveCount(1)
   for (const n of [6, 9, 18]) await red(n)
   const expected = []
-  for (let blue = 1; blue <= 5; blue++) {
+  const blues = [1, 2, 3, 4, 5, 6].filter(n => n !== Number(ticket.at(-1))).slice(0, 5)
+  for (const [i, blue] of blues.entries()) {
     await row.locator('[data-ball=blue-' + blue + ']').click()
-    if (blue !== 1) await button(page, '随机补齐').click()
+    if (i) await button(page, '随机补齐').click()
     await expect(chosen(row)).toHaveCount(7)
     const balls = await chosen(row).allTextContents()
     expect(balls.at(-1)).toBe('0' + blue)
-    expected.push('0' + blue, ...balls)
+    expected.push('0' + (i + 1), ...balls)
     await button(page, '加入号码单').click()
-    await expect(saved).toHaveCount(blue)
+    await expect(saved).toHaveCount(i + 1)
     await expect(saved.last().locator('.ball')).toHaveText(balls)
     await expect(chosen(row)).toHaveCount(0)
   }
@@ -136,6 +153,14 @@ async function exercise(mobile) {
   await switchAssistant(page, 'resume')
   await expect(trial).toContainText('今日剩余 19 次')
   await expect(send).toBeEnabled()
+  if (provider) {
+    // Verify recovery without spending another attempt.
+    await send.click()
+    await button(page.getByRole('dialog', { name: '确认本次 DeepSeek 请求' }), '取消').click()
+    expect(sent).toHaveLength(1)
+    await page.close()
+    return
+  }
   await send.click()
   await expect(trial).toContainText('今日剩余 18 次')
   expect(sent).toHaveLength(2)

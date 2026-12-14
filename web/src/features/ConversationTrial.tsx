@@ -6,6 +6,7 @@ import {
   accountQuota, deleteConversation, listConversations, openConversation, sendTurn, type Conversation,
 } from './conversationApi'
 import type { Turn } from './AssistantChat'
+import { cost, fields, privacy } from './DeepSeekConsent'
 import { PreferencePanel } from './PreferencePanel'
 import { TemporaryPreferences, useTemporaryMemory } from './TemporaryPreferences'
 import { usePreferenceMemory } from './usePreferenceMemory'
@@ -191,7 +192,7 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
     variant: (thread.current?.version ?? 0) % 100, notice: thread.notice, read,
     earlier: thread.before && <button className="chat-earlier" onClick={earlier}>{more || '查看更早消息'}</button>,
     navigation: sending => <Navigation csrf={csrf} thread={thread} sending={sending} switchTo={switchTo} />,
-    hasPreferences: !!saved, memoryBusy: thread.temporary ? access.busy : memory.busy,
+    memoryVersion: saved?.version, memoryBusy: thread.temporary ? access.busy : memory.busy,
     viewTemporary: thread.temporary && access.current ? access.view : undefined,
     preferences: panel => thread.temporary ? <TemporaryPreferences {...panel} access={access} />
       : <PreferencePanel {...panel} memory={memory} />,
@@ -203,7 +204,9 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
         .catch(error => {
           signal.throwIfAborted()
           if (!(error instanceof MemoryError) || error.code !== 'MEMORY_LOCK_CONFLICT') throw error
-          if (!window.confirm(error.message)) throw new AccountError('已取消本次选号，锁定号码和偏好未变。')
+          const disclosure = input.provider_consent === 'deepseek'
+            ? '\n\n确认后将向 DeepSeek 发送' + fields + '，可能包含合并后的偏好号码。' + privacy + cost : ''
+          if (!window.confirm(error.message + disclosure)) throw new AccountError('已取消本次选号，锁定号码和偏好未变。')
           signal.throwIfAborted()
           return submit(true)
         })

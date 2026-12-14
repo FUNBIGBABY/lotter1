@@ -59,7 +59,7 @@ export function interpret(text: string, draft: Draft): Instruction | string {
   let rest = cleaned
   while (rest) {
     const match = rest.match(/^(保留|带上|喜欢|排除|不要|避开)\s*(红球?|蓝球?)?\s*(\d{1,2}(?:[\s,、和]+[0-9]{1,2})*)(?=$|[\s,、])/)
-    if (!match) return '本机模拟支持下方快捷指令，也可输入「保留红球 08、16，排除蓝球 05」。'
+    if (!match) return '请使用下方快捷指令，也可输入「保留红球 08、16，排除蓝球 05」。'
     const values = match[3].split(/[\s,、和]+/).map(Number)
     const red = !match[2]?.startsWith('蓝')
     if (values.some(n => n < 1 || n > (red ? 33 : 16))) return red ? '红球范围为 01–33。' : '蓝球范围为 01–16。'

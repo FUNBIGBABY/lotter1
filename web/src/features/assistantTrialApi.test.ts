@@ -33,7 +33,7 @@ const reply = {
   request_id: crypto.randomUUID(), statistics, explanation: '恶意说明不应展示',
 }
 const { signal } = new AbortController()
-const send = () => requestSuggestion(ctx, 5, 'complete', '保留这两个球', 2, history, signal)
+const send = () => requestSuggestion(ctx, 5, 'complete', { quota }, 2, history, signal)
 afterEach(() => { vi.unstubAllGlobals() })
 
 it('A15 同源查询先建立游客身份，不缓存次数，待核实次数已经从剩余次数中减去', async () => {
@@ -53,6 +53,7 @@ it('A15 同源查询先建立游客身份，不缓存次数，待核实次数已
 it.each([
   { remaining: -1 }, { remaining: 3 }, { remaining: 1.5 }, { limit: null }, { pending: -1 },
   { resets_at: '2026-12-15' }, { budget_available: 1 }, { enabled: 'false' },
+  { provider: 'other' }, { provider: '' }, { provider: true },
 ])('拒绝无法核实的额度 %j', async override => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...quota, ...override })))
   await expect(readQuota(signal)).rejects.toThrow()
@@ -71,7 +72,7 @@ it('只发送当前范围和可见选号规则，每次主动请求使用独立�
     expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', signal })
     expect(JSON.parse(options.body as string)).toStrictEqual({
       issue: '2026142', generation: 1, from_issue: '2026132', to_issue: '2026141',
-      action: 'complete', draft_version: 5, message: '保留这两个球', variant: 2,
+      action: 'complete', draft_version: 5, message: '', variant: 2,
       draft: { pick: draft.pick, locked: draft.locked, excluded: draft.excluded },
     })
     const id = new Headers(options.headers).get('Idempotency-Key')
@@ -86,7 +87,7 @@ it('另出一组时仅提交锁定和排除条件，允许更换未锁定球', a
   const fetch = vi.fn(async (_url: string, _options: RequestInit) =>
     Response.json({ ...reply, candidate: replacement, action: 'suggest' }))
   vi.stubGlobal('fetch', fetch)
-  const result = await requestSuggestion(ctx, 5, 'suggest', '', 1, history, signal)
+  const result = await requestSuggestion(ctx, 5, 'suggest', { quota }, 1, history, signal)
   expect(result.ticket).toEqual(replacement)
   expect(result.explanation).toContain('保留锁定')
   expect(JSON.parse(fetch.mock.calls[0][1].body as string).draft).toStrictEqual({
@@ -101,7 +102,7 @@ it.each([
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
     ...reply, action: 'suggest', candidate: replacement,
   })))
-  await expect(requestSuggestion({ ...ctx, draft: { ...draft, locked } }, 5, 'suggest', '', 0, history, signal))
+  await expect(requestSuggestion({ ...ctx, draft: { ...draft, locked } }, 5, 'suggest', { quota }, 0, history, signal))
     .rejects.toThrow(TrialError)
 })
 
@@ -109,7 +110,7 @@ it('分析不提交选号和原始开奖，回复只使用当前可见范围内�
   const fetch = vi.fn(async (_url: string, _options: RequestInit) =>
     Response.json({ ...reply, candidate: null, action: 'analyze' }))
   vi.stubGlobal('fetch', fetch)
-  const result = await requestSuggestion(ctx, 5, 'analyze', '', 0, history, signal)
+  const result = await requestSuggestion(ctx, 5, 'analyze', { quota }, 0, history, signal)
   expect(result).toMatchObject({ ticket: null, statistics })
   expect(result.explanation).toContain('1 期已核实开奖')
   expect(result.explanation).toContain('红球 01 开出 1 次，蓝球 16 开出 1 次')
@@ -122,16 +123,16 @@ it('分析不提交选号和原始开奖，回复只使用当前可见范围内�
 
 it('分析回复拒绝夹带候选', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...reply, action: 'analyze' })))
-  await expect(requestSuggestion(ctx, 5, 'analyze', '', 0, history, signal)).rejects.toThrow(TrialError)
+  await expect(requestSuggestion(ctx, 5, 'analyze', { quota }, 0, history, signal)).rejects.toThrow(TrialError)
 })
 
 it('可见范围已变、没有已核实开奖可供分析或取消时均不发请求', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
-  await expect(requestSuggestion(ctx, 5, 'complete', '', 0, history.slice(1), signal)).rejects.toThrow(/范围/)
-  await expect(requestSuggestion(ctx, 5, 'analyze', '', 0, history.map(row => ({ ...row, resultState: 'pending' })),
+  await expect(requestSuggestion(ctx, 5, 'complete', { quota }, 0, history.slice(1), signal)).rejects.toThrow(/范围/)
+  await expect(requestSuggestion(ctx, 5, 'analyze', { quota }, 0, history.map(row => ({ ...row, resultState: 'pending' })),
     signal)).rejects.toThrow(/暂无/)
-  await expect(requestSuggestion(ctx, 5, 'suggest', '', 0, history, AbortSignal.abort())).rejects.toThrow()
+  await expect(requestSuggestion(ctx, 5, 'suggest', { quota }, 0, history, AbortSignal.abort())).rejects.toThrow()
   expect(fetch).not.toHaveBeenCalled()
 })
 
@@ -166,4 +167,53 @@ it('服务端拒绝和网络中断都不触发自动重发', async () => {
   expect(fetch).toHaveBeenCalledTimes(1)
   await expect(send()).rejects.toThrow(TypeError)
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+const live = { ...quota, provider: 'deepseek' as const }
+const approved = { quota: live, consent: 'deepseek' as const }
+it('DeepSeek 仅接受本次额度匹配的授权，关闭、总额度耗尽或缺少确认时不发出请求', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  expect(quotaBlock({ ...live, budget_available: false })).toContain('不随每日次数重置')
+  for (const attempt of [
+    { quota: live }, { ...approved, quota }, { ...approved, quota: { ...quota, provider: null } },
+    ...[{ enabled: false }, { budget_available: false }, { remaining: 0 }]
+      .map(flags => ({ ...approved, quota: { ...live, ...flags } })),
+  ]) {
+    await expect(requestSuggestion(ctx, 5, 'complete', attempt, 0, history, signal)).rejects.toThrow(TrialError)
+  }
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('真实模式只发送规范化指令，本次授权不能重复使用，不展示自由说明或模拟响应', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(live))
+    .mockResolvedValueOnce(Response.json({ ...reply, simulated: false }))
+    .mockResolvedValueOnce(Response.json(reply))
+  vi.stubGlobal('fetch', fetch)
+  const status = await readQuota(signal)
+  const received = await requestSuggestion(ctx, 5, 'complete', { quota: status, consent: 'deepseek' }, 3, history, signal)
+  expect(received).toMatchObject({ simulated: false, ticket: candidate })
+  expect(received.explanation).toContain('DeepSeek')
+  expect(received.explanation).not.toMatch(/模拟|恶意/)
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toStrictEqual({
+    issue: '2026142', generation: 1, from_issue: '2026132', to_issue: '2026141',
+    action: 'complete', draft_version: 5, message: '', variant: 3, provider_consent: 'deepseek',
+    draft: { pick: draft.pick, locked: draft.locked, excluded: draft.excluded },
+  })
+  await expect(requestSuggestion(ctx, 5, 'complete', { quota: status }, 4, history, signal)).rejects.toThrow(TrialError)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  await expect(requestSuggestion(ctx, 5, 'complete', approved, 4, history, signal)).rejects.toThrow(TrialError)
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it.each([
+  ['BUDGET_EXHAUSTED', /试用总额度/], ['ASSISTANT_DISABLED', /已暂停/],
+  ['ASSISTANT_TIMEOUT', /避免重复发送/], ['UNKNOWN', /请先核实/],
+] as const)('DeepSeek 失败 %s 不显示上游原文、不自动重发', async (code, expected) => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(
+    { error: { code, message: '不应展示的原文' } }, { status: 503 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(requestSuggestion(ctx, 5, 'suggest', approved, 0, history, signal)).rejects.toThrow(expected)
+  expect(fetch).toHaveBeenCalledTimes(1)
 })

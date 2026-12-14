@@ -37,7 +37,7 @@ def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
     # The stored pair is immutable. Never attach history to the current issue or relabel old cards.
     turn = ConversationTurn.model_validate_json(reply_row[4])
     data, result = turn.suggestion, turn.result
-    if (turn.version != version or data.message or turn.label != LABELS[data.action]
+    if (turn.version != version or data.message or data.provider_consent or turn.label != LABELS[data.action]
             or user_row[:4] != (2 * version - 1, "user", turn.label, data.issue)
             or reply_row[:4] != (2 * version, "assistant", result.explanation, data.issue)
             or any(getattr(data, key) != getattr(result, key) for key in
@@ -158,5 +158,5 @@ class ConversationStore:
                        (%s, %s, %s, 'assistant', %s, %s, %s, jsonb_build_array(%s::jsonb))
             """, (self.user, item.id, 2 * item.version - 1, turn.label, result.issue, item.updated_at,
                   self.user, item.id, 2 * item.version, result.explanation, result.issue, item.updated_at,
-                  turn.model_dump_json()))
+                  turn.model_dump_json(exclude={"suggestion": {"provider_consent"}})))
             return item

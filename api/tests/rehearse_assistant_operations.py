@@ -46,12 +46,15 @@ async def circle(http, issue):
 
 
 async def verify_deletion(cluster, http, runtime):
-    reply = body(await suggest(http))
+    provider = runtime.deepseek_budget is not None
+    consent = {"provider_consent": "deepseek"} if provider else {}
+    reply = body(await suggest(http, **consent))
     chat, result = reply["conversation"], reply["result"]
-    assert result["simulated"] and result["issue"] == CODE
+    assert result["simulated"] != provider and result["issue"] == CODE
     path = CHATS + "/" + chat["id"]
     turns = body(await http.get(path))["turns"]
     assert len(turns) == 1 and turns[0]["result"] == result
+    assert not turns[0]["suggestion"].get("provider_consent")
 
     # Merely generating a candidate must never save it as a confirmed pick.
     assert body(await http.get(SHEET))["picks"] == []
@@ -69,7 +72,7 @@ async def verify_deletion(cluster, http, runtime):
     assert item["code"] == CODE and item["count"] == 1
 
     runtime.set_enabled(False)
-    error(await suggest(http), 503, "ASSISTANT_DISABLED")
+    error(await suggest(http, **consent), 503, "ASSISTANT_DISABLED")
     deletion = dict(request_id=str(uuid4()), base_version=sheet["version"],
                     delete_analysis=True, analysis_version=first["version"])
     receipt = body(await http.request("DELETE", "me/history/" + CODE, json=deletion))
@@ -86,14 +89,14 @@ async def verify_deletion(cluster, http, runtime):
     assert body(await http.get(path))["turns"] == turns
 
 
-async def exercise(cluster):
+async def exercise(cluster, runtime=None):
     inbox, secret = {}, os.urandom(32)
     auth = AuthService(store=AuthStore(cluster.dsn("shicai_auth"), secret), origin=ORIGIN,
                        secret=secret, deliver=inbox.__setitem__)
     sheets = SheetStore(cluster.dsn("shicai_app"), os.urandom(32))
     instant = datetime.now(BEIJING)
     quota = QuotaService(PostgresLedger(sheets.pool), clock=lambda: instant)
-    runtime = AssistantRuntime(local_adapter(), enabled=True)
+    runtime = runtime or AssistantRuntime(local_adapter(), enabled=True)
     app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, rollout=AccountRollout("write"),
                      assistant=runtime, conversations=True, quota=quota)
     with cluster.connect() as owner:
@@ -108,15 +111,16 @@ async def exercise(cluster):
             assert process["requests"] == 2 and process["reasons"] == {"ASSISTANT_DISABLED": 1}
 
 
-def rehearse(binaries: Path) -> dict:
+def rehearse(binaries: Path, *, runtime=None) -> dict:
     if not __debug__:
         raise RuntimeError("Run without Python optimization so that assertions remain enabled")
     with temporary_postgres(binaries) as cluster:
         with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
             command.upgrade(Config(str(API / "alembic.ini")), REVISION)
         publish_trial(cluster)
-        asyncio.run(exercise(cluster))
-    return dict(revision=REVISION, simulated=True, confirmed_picks_deleted=1, other_circle_preserved=True,
+        asyncio.run(exercise(cluster, runtime))
+    return dict(revision=REVISION, simulated=runtime is None or runtime.deepseek_budget is None,
+                confirmed_picks_deleted=1, other_circle_preserved=True,
                 favorite_preserved=True, conversation_preserved=True, successful_requests=1, disabled_requests=1)
 
 

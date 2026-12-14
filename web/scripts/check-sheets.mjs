@@ -9,7 +9,7 @@ import { checkRetry } from './check-retry.mjs'
 import { checkDeletion } from './check-deletion.mjs'
 import { checkRollout } from './check-rollout.mjs'
 import { checkBoundaries } from './check-boundaries.mjs'
-import { checkConversations } from './check-conversations.mjs'
+import { checkConversations, checkProvider } from './check-conversations.mjs'
 import { checkPreferences } from './check-preferences.mjs'
 import { checkTemporaryMemory } from './check-temporary-memory.mjs'
 
@@ -31,6 +31,7 @@ const checks = {
   '--rollout': checkRollout,
   '--boundaries': checkBoundaries,
   '--conversations': checkConversations,
+  '--provider': checkProvider,
   '--preferences': checkPreferences,
   '--temporary-memory': checkTemporaryMemory,
 }

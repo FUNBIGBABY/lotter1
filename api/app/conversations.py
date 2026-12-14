@@ -43,12 +43,13 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         history = identity(request, x_csrf_token, offset=offset)
         return ConversationList(request_id=request.state.request_id, **history.recent(offset))
 
-    @router.get("/quota", operation_id="getConversationQuota", summary="查看本账号普通和临时对话共用的模拟额度")
+    @router.get("/quota", operation_id="getConversationQuota", response_model_exclude_none=True,
+                summary="查看本账号普通和临时对话共用的助手模式与额度")
     def quota(request: Request, x_csrf_token: CsrfHeader) -> AssistantQuota:
         history = identity(request, x_csrf_token)
         return service.remaining(request, history.subject())
 
-    @router.post("/suggest", operation_id="suggestTurn", summary="获取账号模拟建议，仅普通会话保存本轮消息",
+    @router.post("/suggest", operation_id="suggestTurn", summary="获取账号助手建议，仅普通会话保存本轮消息",
                  responses={s: {"model": AuthFailure} for s in (400, 429, 502, 504)})
     async def suggest(request: Request, body: ConversationInput, x_csrf_token: CsrfHeader,
                       idempotency_key: Key) -> ConversationReply:
@@ -66,7 +67,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             if identity(request, x_csrf_token).user != history.user:
                 raise AuthError("SESSION_CHANGED")
             if epoch != service.runtime.epoch or not service.runtime.enabled:
-                raise ApiError(503, "ASSISTANT_DISABLED", "模拟助手已停用，仍可手选与存图")
+                raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
             if key:
                 grants.require(key, owner, body.memory_version)
 

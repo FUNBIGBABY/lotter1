@@ -6,7 +6,7 @@ import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, Header, Request, Response
@@ -34,6 +34,7 @@ class AssistantQuota(Model):
     resets_at: AwareDatetime
     budget_available: bool
     enabled: bool
+    provider: Literal["deepseek"] | None = None
 
 
 class Guests:
@@ -68,8 +69,16 @@ class AssistantService:
     meter: QuotaService
 
     def remaining(self, request: Request, subject: bytes) -> AssistantQuota:
-        usage = self.meter.usage(subject)
-        return AssistantQuota(request_id=request.state.request_id, enabled=self.runtime.enabled, **asdict(usage))
+        usage = asdict(self.meter.usage(subject))
+        budget = self.runtime.deepseek_budget
+        if budget is not None:
+            from .deepseek_budget import BudgetError
+            try:
+                usage["budget_available"] &= budget.snapshot()["can_reserve"]
+            except BudgetError:
+                raise unavailable() from None
+        return AssistantQuota(request_id=request.state.request_id, enabled=self.runtime.enabled,
+                              provider="deepseek" if budget is not None else None, **usage)
 
     @asynccontextmanager
     async def suggest(self, request: Request, data: SuggestionInput, subject: bytes,
@@ -79,11 +88,19 @@ class AssistantService:
         if request.query_params or request.headers.getlist("idempotency-key") != [idempotency_key]:
             raise ApiError(422, "INVALID_QUERY", "请仅提供一个请求编号且不要携带查询参数")
         runtime, meter, load = self.runtime, self.meter, self.load
+        live = runtime.deepseek_budget is not None
+        if live:
+            # Browser consent is per request. A stale mock page must never spend a real trial slot.
+            if (data.provider_consent != "deepseek" or data.message or request.url.hostname != "127.0.0.1"
+                    or request.headers.getlist("origin") != [f"http://{request.url.netloc}"]):
+                raise ApiError(422, "INVALID_QUERY", "请在本机页面核对并确认本次 DeepSeek 发送范围")
+        elif data.provider_consent is not None:
+            raise ApiError(422, "INVALID_QUERY", "助手模式已变更，请刷新额度")
         epoch = runtime.epoch
 
         def require_enabled():
             if not runtime.enabled or runtime.epoch != epoch:
-                raise ApiError(503, "ASSISTANT_DISABLED", "模拟助手已停用，仍可手选与存图")
+                raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
 
         require_enabled()
         key = UUID(idempotency_key)
@@ -109,8 +126,8 @@ class AssistantService:
             result = SuggestionResult(
                 request_id=request.state.request_id, source=self.source, generation=data.generation,
                 issue=data.issue, from_issue=data.from_issue, to_issue=data.to_issue,
-                draft_version=data.draft_version, action=data.action, simulated=True,
-                statistics=context.frequencies(), candidate=candidate, explanation=explain(context),
+                draft_version=data.draft_version, action=data.action, simulated=not live,
+                statistics=context.frequencies(), candidate=candidate, explanation=explain(context, simulated=not live),
             )
             state = "success"
         except Unbilled:
@@ -133,14 +150,15 @@ class AssistantService:
 def add_assistant_routes(api: FastAPI, service: AssistantService, guest_secret: bytes | None) -> None:
     guests = Guests(guest_secret if guest_secret is not None else secrets.token_bytes(32))
 
-    @api.get(QUOTA_PATH, operation_id="getAssistantQuota", summary="查看游客试用次数与预算可用状态",
+    @api.get(QUOTA_PATH, operation_id="getAssistantQuota", response_model_exclude_none=True,
+             summary="查看游客助手模式、试用次数与预算可用状态",
              responses={status: {"model": Failure} for status in (422, 500, 503)})
     def remaining(request: Request, response: Response) -> AssistantQuota:
         if request.query_params:
             raise ApiError(422, "INVALID_QUERY", "额度查询不接受查询参数")
         return service.remaining(request, guests.subject(request, response))
 
-    @api.post(SUGGEST_PATH, operation_id="suggestNumbers", summary="按当前期次和公开历史生成本机模拟建议",
+    @api.post(SUGGEST_PATH, operation_id="suggestNumbers", summary="按当前期次和公开历史生成试用建议",
               responses={status: {"model": Failure} for status in (400, 404, 409, 422, 429, 500, 502, 503, 504)})
     async def suggest(request: Request, data: SuggestionInput, idempotency_key: Key) -> SuggestionResult:
         async with service.suggest(request, data, guests.subject(request), idempotency_key) as result:

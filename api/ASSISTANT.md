@@ -1,8 +1,8 @@
-# 拾彩本机模拟助手
+# 拾彩本机助手试用
 
-2026-12-14 · I01–I03、I07-A · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-14 · I01–I03、I07-A/B · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
-用固定样本演练建议、号码约束、历史次数、试用额度和故障处理。默认停用，不接外部模型，不读取账号，不保存聊天，不产生真实费用。模拟器按固定顺序填球，不解析自然语言，也不预测开奖。只有本机助手试用版显示「模拟补齐」和「选号助手」，普通游客、回放及账号试用服务均未挂载助手接口。
+默认使用[本机模拟器](#operations)，不会读取模型密钥或产生真实费用。单独启用的 [DeepSeek 试用](#deepseek)有外部请求和费用，须逐次确认。两者都只使用固定开奖样本，不能预测开奖。普通游客、回放和默认账号版不挂载助手。
 
 ## 本机运行
 
@@ -32,7 +32,7 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 
 默认样本在第 2026142 期模拟截止前。样例保留红球 08、16，排除红球 03、13 和蓝球 08，返回六个红球 08、16、18、23、28、33 与蓝球 01。所选第 2026132 至 2026141 期有 10 期已核实开奖，红球总次数为 60，蓝球总次数为 10。候选只出现在响应中。
 
-按 Ctrl+C 停止。去掉 `--enable` 重启即可演练停用。端口可用 `--port` 调整，地址固定为 `127.0.0.1`。命令行不接受远程地址、模型供应商或外部链接。 需要运行中停用和导出日报时加 `--console`，参见[本机试用控制](#operations)。
+按 Ctrl+C 停止。去掉 `--enable` 重启即可演练停用。端口可用 `--port` 调整，地址固定为 `127.0.0.1`。命令行不接受自定义模型地址、密钥或外部链接。 需要运行中停用和导出日报时加 `--console`，参见[本机试用控制](#operations)。
 
 | 启动参数 | 用途 |
 | --- | --- |
@@ -128,7 +128,56 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 
 `--scenario key-invalid`、`balance-low`、`unavailable` 均模拟明确未受理，释放个人次数和预占。页面统一显示服务不可用，日报区分模型凭据、服务余额和一般不可用。可用 `--max-input-bytes 1` 验证输入拦截，用 `--max-output-tokens 1` 验证无效回复有模拟成本但不扣个人次数。超时、繁忙及停用见下方故障表。
 
-**I07-B 尚未开始**。真实试用前须单独确认调用授权、模型和计费规则、总额及单次硬上限、个人额度与登录前后计次、发送字段、公示和数据保留。再实现真实传输、服务端密钥管理、用量对账与停用演练，验证真实候选和会话。未获授权时保持离线。
+<a id="deepseek"></a>
+
+## I07-B · DeepSeek 有限试用
+
+普通启动仍使用模拟器。只有专用试用服务显式选择 `--deepseek`，本机有效密钥、可用账本、每日额度及本次确认同时满足时才允许发送。仅供本机使用，固定样本与模拟账号。当前代码已完成离线联调，真实模型响应、实际 token 与账单核对仍待实测。
+
+### 运行与停用
+
+完成前述构建后在 `api/` 执行。仅在本机用环境变量 `DEEPSEEK_API_KEY` 或单行文件 `api/var/deepseek.key` 配置密钥。优先使用进程环境，在 Windows 也支持用户环境变量。文件位于 Git 忽略的目录中，设置为仅本人可读。不要在命令行参数、聊天、代码、网页或日志粘贴密钥。没有密钥或账本异常时拒绝启动真实模式，不降级、重置或自动重试。
+
+```powershell
+# 游客助手，监听 127.0.0.1:8011
+.venv/Scripts/python.exe -m app.assistant_trial --enable --web --deepseek
+
+# 账号会话，在单独的终端中按需启动，使用一次性 PostgreSQL
+$pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --conversations --stage write --port 5189 --deepseek
+```
+
+只启动服务或读取额度不会调用模型。两种模式均支持 `ai-off`、`ai-on` 和[日报命令](#operations)。每个进程单独停用，若同时运行两个入口须分别停用。关停后保留试用账本，去掉 `--deepseek` 可切回模拟。普通网页和浏览器回归命令不能通过查询参数切换模型。
+
+### 确认和数据范围
+
+- 页面按额度响应的 `provider` 确认模式。首次发送、补齐、分析、再生成和锁定冲突重新提交前均需确认，取消不产生外部请求。比较已存方案在浏览器完成。普通会话的旧卡显示当时的来源，不可沿用旧授权。历史回放不加载助手。
+- 发送体仅在本次确认后包含 `provider_consent: "deepseek"`，账号版放在 `suggestion` 内。服务端核对本机同源、当前模式、额度和期次，拒绝自由文本。授权字段不写入会话，也不发往模型。模型返回的原文不得直接显示。服务端逐项核对统计和组合，页面复核后才显示。候选仅在用户确认加入号码单后成为正式注。
+- [传输层](./app/deepseek_transport.py)只向固定的 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 发送固定提示、动作及汇总统计。选号还包含生成序号和所需的保留、排除号码，可能包含经授权合并的偏好号码。请求头使用服务端密钥。输入不含聊天原文、会话历史、邮箱、账号、Cookie、逐期开奖、回放答案或整份号码单。关闭思考模式，要求 JSON，不启用工具、代理、重定向或重试。
+- 普通会话使用临时账号库，只保留原规则与校验后的快照，结束试用清除。临时对话不入历史。以上仅适用于拾彩本机数据，外部处理依 [DeepSeek 开放平台服务协议](https://cdn.deepseek.com/policies/zh-CN/deepseek-open-platform-terms-of-service.html)及实际账号设置，不承诺供应商零留存。试用只使用测试号码，正式开放前另行核实公示、留存和清理政策。
+
+### 次数和费用
+
+本机两个入口共用[独立的 SQLite 账本](./app/deepseek_budget.py)。每次准备发往模型的请求先原子占用一个名额，**全程最多 50 次**。失败、超时、取消和进程退出不会归还已占用的总名额。到达上限即停发，重启、换账号或次日零点均不重置。未进入外部请求预占的取消、格式错误、重复编号和并发拒绝不占名额。
+
+1. 日额度仍按北京时间统计，游客默认 3 次、账号默认 20 次。每日共享账本在真实模式使用 50 个日额度单位，每次预占 1 单位，完整响应使用 1 单位。已知失败恢复个人次数。内存与临时库仍会随试用服务退出清空。总上限独立于每日账本。
+2. 固定使用 `deepseek-flash`，每进程并发 1、总超时 20 秒。结构化输入默认最多 1024 字节，完整 JSON 最多 1800 字节，最大输出 512 token，响应体最多 16 KiB。估算输入预留 2048 token。上游报告用量超出预定总规格时记录并暂停。真实模式不可扩大上限或替换模型地址。
+3. 按 [2026-12-14 核对的官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)以高峰未缓存输入每百万 token 2 元、输出 8 元估算，每次预留 0.008192 元，50 次共预留 0.409600 元。计量按整数微元保存，缓存命中另记。预算估算没有扣除缓存或空闲时段折扣，不保证最终价格，实际费用以平台账单为准。
+4. 日报额外显示 **DeepSeek 试用累计**，即导出时全工作区的状态，查询历史日期也不回溯累计值。确认收到用量时按返回的输入、输出估算，包括结果校验失败。401、402 记拒绝，消耗尝试名额。超时、断网、用量不明的请求保留全额预占，先核对平台账单。账本不可核实时不显示虚假零费用，不重试。
+5. 保留同一工作区的 `api/var/deepseek-i07b.sqlite3` 及 `.initialized` 标记。账本无账号、球号、提示、请求正文、凭据或会话编号。试用结束前保留，核对完成后按需归档。标记存在而账本缺失时停发。若同时丢失两者、还原旧备份或另建工作区，程序无法知道原累计值，须先停止使用并核对。此限制仅约束本机服务，无法限制其他客户端。
+
+### 验收
+
+先构建 `assistant` 和 `conversation`，准备 [PostgreSQL 16 工具](./migrations/README.md)和 Playwright 浏览器。以下命令从 `api/` 执行。默认拦截所有模型 HTTP，使用独立的临时 SQLite 账本和虚构密钥。
+
+```powershell
+$pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
+$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-browsers).Path
+.venv/Scripts/python.exe -m tests.check_deepseek --pg-bin $pgBin --browser chrome
+.venv/Scripts/python.exe -m tests.check_deepseek --pg-bin $pgBin --browser webkit
+```
+
+[专用演练](./tests/check_deepseek.py)只有显式加 `--live` 才使用真实接口及同一份累计账本。可用 `--case A29` 单独验证账号会话和按期删除（1 次）。A07 验证两种视口下的五注图片与停用恢复（2 次）。A13 验证账号会话与回放隔离（1 次）。完整跑一款浏览器预期 4 次。任一用例异常先核对回执，避免重复消耗试用次数。
 
 ## 建议契约
 
@@ -143,10 +192,11 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | `draft` | 无草稿传 `null`。有草稿仅传 `pick`、`locked`、`excluded`，锁定球必须已选，同色已选球不能排除。所有数组严格升序且无重复 |
 | `variant` | 模拟序号，整数 0–99，默认 0。用于在约束内轮换组合，只有一种可行组合时可能重复 |
 | `message` | 游客接口兼容可选输入，最多 256 个字符，不传给适配器，不进入报告或账本。账号会话拒绝非空原文 |
+| `provider_consent` | 默认省略。只有本次明确确认向 DeepSeek 发送才填写 `deepseek`。模拟模式拒绝该值 |
 
 [适配器](./app/assistant_provider.py)只接收结构化动作、必要约束和聚合统计。分析动作不向适配器传递草稿号码。输入不接受客户端统计、额外身份、偏好授权、回放标识或写入动作。读取快照后释放连接，再等待模型。返回前复核当前期和发布版本，跨截止时即使版本未变也会丢弃旧结果。
 
-[校验层](./app/assistant_models.py)拒绝多余字段、自由文本和非法组合。所有历史次数逐个与服务端计算值核对。仅使用服务端生成的说明。响应带 `simulated: true`、来源、原期号、版本、动作、范围、草稿版本和请求标识。`statistics.sample_size` 为实际样本数，`red_counts` 和 `blue_counts` 按号码从 01 开始排列。`candidate` 仅包含严格升序的六个红球和一个蓝球，分析时为 `null`。前端展示前再次核对上下文与各球次数，并由用户确认后再写入正式区。
+[校验层](./app/assistant_models.py)拒绝多余字段、自由文本和非法组合。所有历史次数逐个与服务端计算值核对。仅使用服务端生成的说明。响应带 `simulated`（模拟为 `true`，DeepSeek 为 `false`）、来源、原期号、版本、动作、范围、草稿版本和请求标识。`statistics.sample_size` 为实际样本数，`red_counts` 和 `blue_counts` 按号码从 01 开始排列。`candidate` 仅包含严格升序的六个红球和一个蓝球，分析时为 `null`。前端展示前再次核对上下文与各球次数，并由用户确认后再写入正式区。
 
 ## 失败与恢复
 
@@ -166,7 +216,7 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 | `--scenario unavailable`、`key-invalid` 或 `balance-low` | 503 `ASSISTANT_UNAVAILABLE`，不回显异常原文 |
 | `--scenario timeout`，并发上限为 1 | 首次调用超时返回 504 `ASSISTANT_TIMEOUT`，占用期间第二次请求返回 503 `ASSISTANT_BUSY` |
 
-运行时可在应用事件循环调用 `set_enabled(False)`。新请求立即被拒绝，旧请求被取消，重新启用后也不交付旧响应。没有网页管理入口。并发控制与停用开关按进程生效，后续外部适配器需要支持异步取消和自身网络超时，不能在事件循环中进行阻塞调用。
+运行时可在应用事件循环调用 `set_enabled(False)`。新请求立即被拒绝，旧请求被取消，重新启用后也不交付旧响应。没有网页管理入口。并发控制与停用开关按进程生效，DeepSeek 适配器使用异步取消与网络超时，不能在事件循环中进行阻塞调用。
 
 试用服务关闭访问日志，应用只记录服务器生成的请求标识、HTTP 状态和耗时。错误响应不含原始提示、个人资料、密钥、草稿或供应商错误正文。响应均禁用缓存。故障不影响公开期次、历史和手选流程。
 

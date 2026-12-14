@@ -2,12 +2,12 @@
 export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   csrf: string | undefined, input: object | undefined, signal: AbortSignal | undefined,
   failure: (code?: string, retryAfter?: number) => Error,
-  options: { idempotencyKey?: string; keepalive?: boolean } = {}): Promise<T> {
+  options: { idempotencyKey?: string; keepalive?: boolean; timeoutMs?: number } = {}): Promise<T> {
   const controller = new AbortController()
   signal?.throwIfAborted()
   const cancel = () => controller.abort()
   signal?.addEventListener('abort', cancel, { once: true })
-  const timeout = window.setTimeout(cancel, 10000)
+  const timeout = window.setTimeout(cancel, options.timeoutMs ?? 10000)
   try {
     const response = await fetch('/api/v1/' + path, {
       signal: controller.signal, method, credentials: 'same-origin', cache: 'no-store', redirect: 'error',

@@ -31,7 +31,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     if sheets is not None and auth is None:
         raise ValueError("账号号码单需要登录服务")
     if conversations and (auth is None or sheets is None or assistant is None):
-        raise ValueError("账号会话需要登录服务、账号数据和模拟助手")
+        raise ValueError("账号会话需要登录服务、账号数据和助手")
     source = feed or configured_feed()
 
     @asynccontextmanager

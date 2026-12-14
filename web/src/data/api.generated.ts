@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查看游客试用次数与预算可用状态 */
+        /** 查看游客助手模式、试用次数与预算可用状态 */
         get: operations["getAssistantQuota"];
         put?: never;
         post?: never;
@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按当前期次和公开历史生成本机模拟建议 */
+        /** 按当前期次和公开历史生成试用建议 */
         post: operations["suggestNumbers"];
         delete?: never;
         options?: never;
@@ -164,7 +164,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查看本账号普通和临时对话共用的模拟额度 */
+        /** 查看本账号普通和临时对话共用的助手模式与额度 */
         get: operations["getConversationQuota"];
         put?: never;
         post?: never;
@@ -183,7 +183,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 获取账号模拟建议，仅普通会话保存本轮消息 */
+        /** 获取账号助手建议，仅普通会话保存本轮消息 */
         post: operations["suggestTurn"];
         delete?: never;
         options?: never;
@@ -535,6 +535,8 @@ export interface components {
             limit: number;
             /** Pending */
             pending: number;
+            /** Provider */
+            provider?: "deepseek" | null;
             /** Remaining */
             remaining: number;
             /**
@@ -1290,6 +1292,11 @@ export interface components {
              * @default
              */
             message: string;
+            /**
+             * Provider Consent
+             * @description 仅确认本次 DeepSeek 请求后填写
+             */
+            provider_consent?: "deepseek" | null;
             /** To Issue */
             to_issue: string;
             /**
@@ -1321,11 +1328,8 @@ export interface components {
              * Format: uuid
              */
             request_id: string;
-            /**
-             * Simulated
-             * @constant
-             */
-            simulated: true;
+            /** Simulated */
+            simulated: boolean;
             /**
              * Source
              * @enum {string}

@@ -3,7 +3,7 @@ import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
 import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
-import { checkedQuota, explain, verifyCandidate } from './assistantTrialApi'
+import { checkedQuota, explain, providerError, verifyCandidate } from './assistantTrialApi'
 import type { Turn } from './AssistantChat'
 import { MemoryError, memoryNote, type Memory, type TemporaryMemory } from './preferenceApi'
 
@@ -55,10 +55,17 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
     ...(grant && { temporary_grant: grant }),
     ...(memory && confirmLocked && { confirm_locked: true }),
   }
-  const turnError = (code?: string) => code?.startsWith('MEMORY_') ||
-    (grant && (code === 'SESSION_CHANGED' || code === 'PREFERENCE_UNAVAILABLE')) ? new MemoryError(code) : failure(code)
+  const deepseek = input.provider_consent === 'deepseek'
+  const turnError = (code?: string) => {
+    if (code?.startsWith('MEMORY_') || (grant && (code === 'SESSION_CHANGED' || code === 'PREFERENCE_UNAVAILABLE'))) {
+      return new MemoryError(code)
+    }
+    const hint = deepseek && providerError(code)
+    return hint ? new AccountError(hint) : failure(code)
+  }
   const reply = await accountRequest<Api['ConversationReply']>(root + '/suggest', 'POST', csrf, body, signal,
-    turnError, { idempotencyKey: crypto.randomUUID() })
+    turnError, { idempotencyKey: crypto.randomUUID(), timeoutMs: deepseek ? 25000 : undefined })
+  check(reply.result?.simulated === !deepseek)
   const { conversation } = reply
   if (temporary) check(conversation === null)
   else {
@@ -91,7 +98,8 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   const { issue, generation, from_issue, to_issue, action, draft } = suggestion
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
-    result.simulated === true && result.source === 'sample' && result.issue === issue &&
+    suggestion.provider_consent == null && suggestion.message === '' &&
+    typeof result.simulated === 'boolean' && result.source === 'sample' && result.issue === issue &&
     result.generation === generation && result.from_issue === from_issue && result.to_issue === to_issue &&
     result.action === action && result.draft_version === suggestion.draft_version &&
     ['analyze', 'suggest', 'complete'].includes(action) && (action === 'analyze') === (draft === null))
@@ -106,7 +114,8 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
     archived: { issue, generation, version }, ticket: verifyCandidate(result.candidate, draft),
     memory: memory ? memoryNote(memory, result.candidate) : undefined,
-    answer: explain(suggestion, result.statistics), statistics: action === 'analyze' ? result.statistics : undefined,
+    simulated: result.simulated, answer: explain(suggestion, result.statistics, result.simulated),
+    statistics: action === 'analyze' ? result.statistics : undefined,
   }
 }
 

@@ -38,9 +38,10 @@ footer{margin:18px 4px;font-size:14px}
 <body><main>
 <header><b>拾彩</b><time>$day · 北京时间</time></header>
 <div class="line"><h1>$audience · 助手试用日报</h1><strong>助手当前$switch</strong></div>
-<p>本机模拟，不涉及真实费用。每人每日 $daily_limit 次，单次预占 $reserve_units 个模拟单位。</p>
+<p>$mode，$note。每人每日 $daily_limit 次，单次预占 $reserve_units 个$units。</p>
+$provider
 <section>
-<div class="line"><h2>共享预算</h2><strong>占用 $percent · $availability</strong></div>
+<div class="line"><h2>当日共享预算</h2><strong>占用 $percent · $availability</strong></div>
 <div class="track" aria-hidden="true"><div class="paid" style="width:$paid_width%"></div><div class="held" style="width:$held_width%"></div></div>
 <dl class="money">
 <div><dt><i class="paid"></i>已结算</dt><dd>$charged_units</dd></div>
@@ -60,6 +61,6 @@ footer{margin:18px 4px;font-size:14px}
 </dl>
 </section>
 <section><h2>未成功原因与处理建议</h2><ul>$rows</ul></section>
-<footer>请求按响应日汇总，含发送前被拒的请求，重启后重新统计。账本按预占日汇总，余额按当前配置计算。已知失败不扣个人次数，但已完成的无效回复仍有模拟成本。超时等结果未明的请求保留预占。</footer>
+<footer>请求按响应日汇总，含发送前被拒的请求，重启后重新统计。日账本按预占日汇总，余额按当前配置计算。已知失败不扣个人次数，已完成的无效回复仍可能产生成本。超时等结果未明的请求保留预占。</footer>
 </main></body>
 </html>

@@ -36,6 +36,7 @@ class SuggestionInput(Model):
     action: Action
     draft: SuggestionDraft | None
     message: str = Field(default="", max_length=256, repr=False)
+    provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     variant: int = Field(default=0, ge=0, le=99)
 
     @field_validator("message")
@@ -69,7 +70,7 @@ class SuggestionResult(ResponseBase):
     to_issue: Code
     draft_version: int
     action: Action
-    simulated: Literal[True]
+    simulated: bool
     statistics: DrawFrequencies
     candidate: Candidate | None
     explanation: str
@@ -137,7 +138,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
 def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | None:
     # Validate the complete answer before exposing any of it. Never accept
     # model prose, links, instructions or model-supplied operation metadata.
-    invalid = ApiError(502, "INVALID_SUGGESTION", "未能核实模拟结果，请重试或继续手选", True)
+    invalid = ApiError(502, "INVALID_SUGGESTION", "未能核实助手结果，请核对额度或继续手选", True)
     # Pydantic instances can be constructed without validation. Accept
     # only the decoded JSON objects here, including the nested objects.
     if (type(raw) is not dict or type(raw.get("statistics")) is not dict or
@@ -162,7 +163,7 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
     return candidate
 
 
-def explain(context: SuggestionContext) -> str:
+def explain(context: SuggestionContext, *, simulated: bool = True) -> str:
     if context.action == "analyze":
         red = context.red_counts.index(max(context.red_counts))
         blue = context.blue_counts.index(max(context.blue_counts))
@@ -171,7 +172,8 @@ def explain(context: SuggestionContext) -> str:
                   f"蓝球 {blue + 1:02} 开出 {context.blue_counts[blue]} 次。")
     else:
         kept = "已选号码" if context.action == "complete" else "锁定号码"
-        detail = f"模拟组合保留{kept}，避开排除号码。"
+        source = "模拟" if simulated else "DeepSeek "
+        detail = f"{source}组合保留{kept}，避开排除号码。"
     return detail + "开奖具有随机性，历史次数不代表未来概率。"
 
 

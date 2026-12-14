@@ -10,6 +10,7 @@ import type { PanelProps } from './PreferencePanel'
 import type { Ticket } from '../domain/tickets'
 import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
 import { AssistantChat, type Turn } from './AssistantChat'
+import { DeepSeekConsent } from './DeepSeekConsent'
 import { Numbers } from './Numbers'
 import './assistantTrial.css'
 import './assistantChat.css'
@@ -39,10 +40,18 @@ type Session = {
   navigation: (pending: boolean) => ReactNode
   preferences?: (props: PanelProps) => ReactNode
   viewTemporary?: () => void
-  hasPreferences: boolean
+  memoryVersion?: number
   memoryBusy: boolean
   read: typeof readQuota
   suggest: Suggest
+}
+
+type Confirmation = {
+  instruction: Instruction
+  typed: boolean
+  guestHint: string
+  quota: Quota
+  version: number
 }
 
 export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
@@ -58,6 +67,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [text, setText] = useState('')
   const [management, setManagement] = useState<Intent | null>(null)
   const [turns, setTurns] = useState<Turn[]>([])
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [pending, setPending] = useState('')
   const sending = !!pending
   const variant = useRef(session?.variant ?? 0)
@@ -79,7 +89,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   useLayoutEffect(() => {
     // Even editing then undoing while a request is in flight invalidates that response.
     revision.current++
-  }, [issue, generation, fromIssue, toIssue, draft, paused, active])
+  }, [issue, generation, fromIssue, toIssue, draft, paused, active, session?.memoryVersion, authorized])
 
   const refresh = useCallback(async () => {
     if (sender.current) return
@@ -135,8 +145,17 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }, [guarded])
 
   const blocked = quotaBlock(quota)
+  const deepseek = quota?.provider === 'deepseek'
   const filled = complete(draft.pick)
   const disabled = reading || sending || guarded || paused || !!blocked || !!session?.memoryBusy
+  // Approval is scoped to this operation and this quota read. A refresh, a
+  // revoked preference grant or changed draft invalidates the pending dialog.
+  useLayoutEffect(() => {
+    if (confirmation && (disabled || confirmation.quota !== quota || confirmation.version !== revision.current)) {
+      setConfirmation(null)
+      setNotice('试用状态或选号条件已变化，本次未发送。请重新核实。')
+    }
+  })
   const last = turns.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
   function place(turn: Turn) {
     if (paused || !turn.ticket) return
@@ -150,7 +169,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     !['once', 'apply'].includes(intent.kind)
 
   function applyMemory(typed = false) {
-    if (!session?.hasPreferences) return setNotice(session?.temporary ? '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
+    if (session?.memoryVersion == null) return setNotice(session?.temporary ? '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
     void send({ action: filled ? 'suggest' : 'complete', draft, label: '按我的偏好' }, typed)
   }
 
@@ -195,7 +214,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     void send(instruction, !command, guestHint)
   }
 
-  async function send(instruction: Instruction, typed = false, guestHint = '') {
+  async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek') {
     if (sender.current || paused) return
     const { action, label } = instruction
     const version = revision.current
@@ -203,21 +222,25 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (action === 'compare') {
       if (typed) setText('')
       setNotice('')
-      setTurns(previous => [...previous, { ...context, answer: compareTickets(saved), ticket: null }])
+      setTurns(previous => [...previous, { ...context, answer: compareTickets(saved), ticket: null, simulated: null }])
       return
     }
-    if (disabled || reader.current) return
+    if (disabled || reader.current || !quota) return
     const error = needsChange(instruction)
     if (error) return setNotice(error)
+    if (deepseek && !consent) {
+      setConfirmation({ instruction, typed, guestHint, quota, version })
+      return
+    }
     const controller = new AbortController()
     sender.current = controller
     setGuarded(true)
     setPending(label)
     setNotice('')
-    const timer = window.setTimeout(() => controller.abort(), 15000)
+    const timer = window.setTimeout(() => controller.abort(), deepseek ? 30000 : 15000)
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue, toIssue, draft: instruction.draft },
-        version, action, '', variant.current, history, controller.signal, session?.suggest)
+        version, action, { quota, consent }, variant.current, history, controller.signal, session?.suggest)
       if (sender.current !== controller || controller.signal.aborted) return
       if (revision.current !== version) {
         setNotice('试选或走势范围已变化，本次结果未展示。')
@@ -226,7 +249,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       if (result.ticket) variant.current = (variant.current + 1) % 100
       if (typed) setText(current => current === text ? '' : current)
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, answer: result.explanation + guestHint,
-        memory: result.note,
+        memory: result.note, simulated: result.simulated,
         statistics: action === 'analyze' ? result.statistics : undefined }])
     } catch (error) {
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
@@ -263,11 +286,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       {reload}
     </div>
     <p className="assistant-hint" aria-live="polite">
+      {deepseek && <strong>DeepSeek 试用，每次发送前需确认费用与范围。</strong>}
       {session && (session.temporary ? authorized ? '临时对话不存档，偏好仅本次只读。' : '临时对话不存档。' : '普通对话会保存至试用账号。')}{status}
     </p>
     <div className="assistant-actions">
       <button className="assistant-send" type="button" disabled={disabled || filled} aria-busy={sending}
-        onClick={event => { if (event.detail <= 1) submit('complete') }}>模拟补齐</button>
+        onClick={event => { if (event.detail <= 1) submit('complete') }}>
+        {deepseek ? 'DeepSeek 补齐' : quota ? '模拟补齐' : '补齐号码'}
+      </button>
       <button className="assistant-open" type="button" aria-haspopup="dialog"
         onClick={() => setOpen(true)}><MessageCircle size={16} />选号助手</button>
     </div>
@@ -276,13 +302,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" onClick={props.onRemove} disabled={paused}><Trash2 size={14} />移除候选</button>
     </div>}
     {last?.ticket && <div className="assistant-result" aria-live="polite">
-      <span>第 {issue} 期 · 上次模拟</span>
+      <span>第 {issue} 期 · {last.simulated ? '上次模拟' : 'DeepSeek 建议'}</span>
       <span role="img" aria-label={'红球 ' + last.ticket.reds.map(digits).join('、') + '，蓝球 ' + digits(last.ticket.blue)}>
         <Numbers pick={last.ticket} />
       </span>
       <button type="button" disabled={paused} onClick={() => place(last)}>放到图上</button>
     </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
+      mode={deepseek ? 'DeepSeek 试用' : quota ? '本机模拟' : '模式待核实'}
       localCommand={localCommand}
       preferences={session?.preferences?.({
         request: management, show: setManagement, pending: sending, disabled, apply: () => applyMemory(),
@@ -302,6 +329,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
         void send({ ...turn.instruction, label: '按这组规则再生成' })
+      }} />}
+    {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={fromIssue + ' – ' + toIssue}
+      withPreferences={session?.memoryVersion != null && confirmation.instruction.action !== 'analyze'}
+      onCancel={() => setConfirmation(null)}
+      onConfirm={() => {
+        setConfirmation(null)
+        void send(confirmation.instruction, confirmation.typed, confirmation.guestHint, 'deepseek')
       }} />}
   </section>
 }

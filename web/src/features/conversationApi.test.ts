@@ -203,11 +203,45 @@ it('还原原期号码、当时的约束和历史次数，忽略自由说明', a
   expect(archived[0]).toMatchObject({ archived: { issue: '2026142', generation: 1 },
     instruction: { draft: turn.suggestion.draft }, ticket: candidate })
   expect(archived[0].answer).not.toContain(result.explanation)
+  expect(archived[0].simulated).toBe(true)
+})
+
+it('DeepSeek 授权仅随本次 suggestion 发送，检查来源后再更新账号会话', async () => {
+  const approved = { ...input, provider_consent: 'deepseek' as const }
+  const live = { ...result, simulated: false }
+  mock.mockResolvedValueOnce(reply({ conversation: item, result: live }))
+    .mockResolvedValueOnce(reply({ conversation: item, result }))
+    .mockResolvedValueOnce(reply({ conversation: item, result: live }))
+    .mockResolvedValueOnce(reply({ error: { code: 'BUDGET_EXHAUSTED' } }, 429))
+  expect((await sendTurn(csrf, ordinary, approved, signal)).result.simulated).toBe(false)
+  expect(JSON.parse(String(mock.mock.calls[0][1]?.body))).toEqual({
+    mode: 'ordinary', conversation_id: null, base_version: 0,
+    suggestion: { ...turn.suggestion, provider_consent: 'deepseek' },
+  })
+  await expect(sendTurn(csrf, ordinary, approved, signal)).rejects.toThrow(AccountError)
+  await expect(sendTurn(csrf, ordinary, input, signal)).rejects.toThrow(AccountError)
+  await expect(sendTurn(csrf, ordinary, approved, signal)).rejects.toThrow(/试用总额度/)
+})
+
+it('混合会话从各轮存档恢复来源，查看 DeepSeek 历史不会发起新请求', async () => {
+  const current = { ...item, version: 2 }
+  const live = { ...turn, version: 2, result: { ...result, simulated: false },
+    suggestion: { ...turn.suggestion, provider_consent: null } }
+  mock.mockResolvedValueOnce(reply({ ...detail, conversation: current, turns: [turn, live] }))
+  const { archived } = await openConversation(csrf, current, signal)
+  expect(archived.map(row => row.simulated)).toEqual([true, false])
+  expect(archived[0].answer).toContain('模拟')
+  expect(archived[1].answer).toContain('DeepSeek')
+  expect(archived[1].answer).not.toMatch(/不可直接展示|模拟/)
+  expect(mock).toHaveBeenCalledTimes(1)
 })
 
 it.each([
   { conversation: { ...item, id: crypto.randomUUID() } }, { turns: [] }, { next_before: 1 },
   { turns: [{ ...turn, version: 2 }] },
+  { turns: [{ ...turn, suggestion: { ...turn.suggestion, provider_consent: 'deepseek' } }] },
+  { turns: [{ ...turn, suggestion: input }] },
+  { turns: [{ ...turn, result: { ...result, simulated: 'false' } }] },
   { turns: [{ ...turn, result: { ...result, generation: 2 } }] },
   { turns: [{ ...turn, result: { ...result, issue: '2026143' } }] },
   { turns: [{ ...turn, result: { ...result, candidate: { ...candidate, blue: 8 } } }] },

@@ -10,6 +10,7 @@ import { Numbers } from './Numbers'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
+  simulated: boolean | null
   memory?: string
   archived?: { issue: string; generation: number; version: number }
   instruction: Instruction
@@ -21,6 +22,7 @@ export type Turn = {
 }
 
 type Props = {
+  mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
   generation: number
   archived?: Turn[]
   navigation?: ReactNode
@@ -69,7 +71,8 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
     <div className="chat-user">{instruction.label}</div>
     <div className="chat-reply">
       <div className="chat-meta">{instruction.action === 'compare' ? '本机比较 · 不计次数' :
-        statistics ? '走势分析 · ' + turn.range : '模拟组合 · 第 ' + issue + ' 期'}</div>
+        statistics ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
+          (turn.simulated ? '模拟组合' : 'DeepSeek 组合') + ' · 第 ' + issue + ' 期'}</div>
       {ticket ? <>
         <Numbers pick={ticket} />
         <p>{constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')}。{answer}</p>
@@ -112,7 +115,7 @@ export function AssistantChat(props: Props) {
     <div className="chat-sheet">
       <header>
         <span className="chat-icon"><Sparkles size={20} /></span>
-        <h2>拾彩助手</h2><span className="chat-badge">本机模拟</span>
+        <h2>拾彩助手</h2><span className="chat-badge">{props.mode}</span>
         <button className="icon-button" type="button" aria-label="关闭助手" onClick={onClose}><X size={19} /></button>
       </header>
       {props.navigation}
@@ -130,7 +133,8 @@ export function AssistantChat(props: Props) {
           <p>我可以补齐试选、统计当前走势，也能比较本期号码单。先看建议，点「放到图上」再编辑。</p>
           <p>试试「保留红球 08、16，排除蓝球 05」。{props.navigation
             ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' : '账号保存选号指令和回复，本机比较不存档。'
-            : '本机按固定规则模拟，对话只在本页保留。'}</p>
+            : '对话只在本页保留。'}</p>
+          {props.mode === 'DeepSeek 试用' && <p>使用 DeepSeek 会产生 API 费用，每次发送前都会请你确认。比较只在本机完成。</p>}
         </div>}
         {turns.map((turn, index) => <Reply key={index} turn={turn} props={props} />)}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>

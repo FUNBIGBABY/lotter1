@@ -1,4 +1,4 @@
-"""Loopback-only simulator. No provider keys, real data feeds or account store."""
+"""Loopback-only sample trial. Offline by default, paid requests require explicit opt-in."""
 
 import argparse
 import json
@@ -25,6 +25,7 @@ from .source import sample_feed
 
 
 def add_trial_options(parser: argparse.ArgumentParser, *, account: bool = False):
+    parser.add_argument("--deepseek", action="store_true", help="Opt into the 50-attempt paid local trial")
     parser.add_argument("--scenario", choices=SCENARIOS, default="ok")
     parser.add_argument("--max-concurrency", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--timeout-seconds", type=float, default=3.0)
@@ -41,7 +42,21 @@ def add_trial_options(parser: argparse.ArgumentParser, *, account: bool = False)
 
 
 def validate_trial(parser: argparse.ArgumentParser, args: argparse.Namespace):
-    if not 0.05 <= args.timeout_seconds <= 10:
+    if args.deepseek:
+        if hasattr(args, "enable"):
+            if not args.enable:
+                parser.error("--deepseek requires --enable")
+            args.console = True
+        elif not getattr(args, "conversations", False) or getattr(args, "stage", None) != "write":
+            parser.error("--deepseek requires --conversations --stage write, outside browser checks")
+        if (args.scenario != "ok" or args.max_concurrency != 1 or args.timeout_seconds != 3.0
+                or args.max_input_bytes > DEFAULT_INPUT_BYTES or args.max_output_tokens > DEFAULT_OUTPUT_TOKENS
+                or (args.budget_units, args.reserve_units, args.charge_units) != (100, 2, 1)):
+            parser.error("DeepSeek 试用固定并发 1、超时 20 秒及独立预算，只允许调低输入和输出上限")
+        args.timeout_seconds = 20
+        # Daily admission uses integer slots. Monetary estimates live only in the lifetime ledger.
+        args.budget_units, args.reserve_units, args.charge_units = 50, 1, 1
+    elif not 0.05 <= args.timeout_seconds <= 10:
         parser.error("timeout must be between 0.05 and 10 seconds")
     try:
         validate_limits(args.max_input_bytes, args.max_output_tokens)
@@ -51,6 +66,10 @@ def validate_trial(parser: argparse.ArgumentParser, args: argparse.Namespace):
 
 
 def trial_runtime(args: argparse.Namespace, *, enabled: bool) -> AssistantRuntime:
+    if args.deepseek:
+        from .deepseek_trial import NOTICE, live_runtime
+        print(NOTICE, flush=True)
+        return live_runtime(max_input_bytes=args.max_input_bytes, max_output_tokens=args.max_output_tokens)
     adapter = local_adapter(args.scenario, max_input_bytes=args.max_input_bytes,
                             max_output_tokens=args.max_output_tokens)
     return AssistantRuntime(adapter, enabled=enabled, max_concurrency=args.max_concurrency,
@@ -59,7 +78,7 @@ def trial_runtime(args: argparse.Namespace, *, enabled: bool) -> AssistantRuntim
 
 def options(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--enable", action="store_true", help="Enable the local mock (off by default)")
+    parser.add_argument("--enable", action="store_true", help="Enable the assistant (off by default)")
     parser.add_argument("--console", action="store_true", help="Accept local operator commands on stdin")
     parser.add_argument("--port", type=int, default=8011)
     parser.add_argument("--phase", choices=("before", "waiting", "published", "corrected"), default="before")
@@ -115,7 +134,7 @@ def operator_command(app, line: str) -> bool:
     if line in ("ai-off", "ai-on"):
         try:
             switch_assistant(app, line == "ai-on")
-            print("模拟助手已开启" if line == "ai-on" else "模拟助手已停用", flush=True)
+            print("助手已开启" if line == "ai-on" else "助手已停用", flush=True)
         except (RuntimeError, TimeoutError):
             print("未能确认助手状态，请检查本机服务", flush=True)
         return True
@@ -180,7 +199,8 @@ def main() -> None:
             api = trial_app(args, PostgresLedger(pool), bytes.fromhex(secret))
         else:
             api = trial_app(args)
-        print(f"Local simulator: http://127.0.0.1:{args.port} ({args.scenario if args.enable else 'off'})", flush=True)
+        mode = "DeepSeek" if args.deepseek else args.scenario if args.enable else "off"
+        print(f"Local trial: http://127.0.0.1:{args.port} ({mode})", flush=True)
         # No request URLs in access logs. Never accept an external bind address.
         serve = serve_console if args.console else uvicorn.run
         serve(api, host="127.0.0.1", port=args.port, access_log=False, proxy_headers=False, log_level="warning")

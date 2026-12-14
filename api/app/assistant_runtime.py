@@ -10,6 +10,7 @@ from .service import ApiError
 
 if TYPE_CHECKING:
     from .assistant_models import SuggestionContext
+    from .deepseek_budget import DeepSeekBudget
 
 
 class ModelAdapter(Protocol):
@@ -48,13 +49,15 @@ class AssistantRuntime:
     """Admission and switching run on the same event loop, without a wait queue."""
 
     def __init__(self, adapter: ModelAdapter, *, enabled: bool = False,
-                 max_concurrency: int = 1, timeout_seconds: float = 3.0):
+                 max_concurrency: int = 1, timeout_seconds: float = 3.0,
+                 deepseek_budget: DeepSeekBudget | None = None):
         if type(max_concurrency) is not int or max_concurrency < 1:
             raise ValueError("模型并发上限必须为正整数")
         if (type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds)
                 or timeout_seconds <= 0):
             raise ValueError("模型超时秒数必须为有限正数")
         self._adapter = adapter
+        self.deepseek_budget = deepseek_budget
         self._limit = max_concurrency
         self._timeout = timeout_seconds
         self._active: dict[asyncio.Task, asyncio.Future] = {}
@@ -95,7 +98,11 @@ class AssistantRuntime:
             error = Unbilled(503, "ASSISTANT_UNAVAILABLE", "AI 辅助暂时不可用，请稍后重试", True)
             # Only these local categories can cross the exception boundary.
             reason = exc.report_reason
-            if type(reason) is str and reason in ("PROVIDER_AUTH", "PROVIDER_BALANCE", "INPUT_LIMIT"):
+            if reason == "BUDGET_EXHAUSTED":
+                error = Unbilled(429, "BUDGET_EXHAUSTED", "DeepSeek 试用总额度不足，仍可手选与存图")
+            elif reason == "QUOTA_UNAVAILABLE":
+                error = Unbilled(503, "QUOTA_UNAVAILABLE", "无法核实试用总额度，已暂停发送", True)
+            elif type(reason) is str and reason in ("PROVIDER_AUTH", "PROVIDER_BALANCE", "INPUT_LIMIT"):
                 error.report_reason = reason
         except TimeoutError:
             error = _timeout()

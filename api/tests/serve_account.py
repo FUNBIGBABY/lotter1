@@ -1,4 +1,4 @@
-"""Disposable account preview, bound to IPv4 loopback. No external mail or database."""
+"""Disposable account preview on loopback. No external mail or database. Model use requires --deepseek."""
 
 import argparse
 import os
@@ -113,7 +113,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
                         """)
                 elif action == "cutoff":
                     publish_trial(cluster, cutoff=True)
-                elif action == "reveal" and suite in ("boundaries", "conversations"):
+                elif action == "reveal" and suite in ("boundaries", "conversations", "provider"):
                     publish_trial(cluster, reveal=True)
                 elif action in OPERATIONS and suite == "rollout":
                     rollout.set_stage(action)
@@ -165,6 +165,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "rollout": (2, 0, 1, 1, 2, 1, 2),
             "boundaries": (1, 0, 2, 1, 0, 2, 6),
             "conversations": (1, 0, 1, 0, 0, 0, 1),
+            "provider": (1, 0, 0, 0, 0, 0, 0),
             "preferences": (1, 0, 0, 0, 0, 0, 0),
             "temporary-memory": (2, 0, 0, 0, 0, 0, 0),
         }[suite]
@@ -199,6 +200,15 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if state != (False, 10, 0, 1, 4, 5, 5, 1):
                 raise RuntimeError(f"Unexpected preference state: {state}")
+        if suite == "provider":
+            totals = conn.execute("""
+                SELECT (SELECT count(*) FROM shicai.message),
+                       (SELECT count(*) FROM shicai.ai_request), count(*)
+                FROM shicai.message WHERE role='assistant' AND cards->0->'result'->>'simulated'='false'
+                    AND NOT (cards->0->'suggestion' ? 'provider_consent')
+            """).fetchone()
+            if totals != (2, 1, 1):
+                raise RuntimeError("Unexpected assistant source, consent retention or accounting")
         if suite == "conversations":
             totals = conn.execute("""
                 SELECT (SELECT count(*) FROM shicai.conversation), (SELECT count(*) FROM shicai.message),
@@ -243,6 +253,8 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
         print(f"{browser} OK: A09/A17/A24, 2 devices, 10 memory changes, 5 requests, memory off and empty")
     elif suite == "conversations":
         print(f"{browser} OK: A13/A25, 2 devices, 6 metered requests, 1 confirmed pick, no history after deletion")
+    elif suite == "provider":
+        print(f"{browser} OK: A13, consent, isolated replay, 1 stored card, no saved consent")
     elif suite == "boundaries":
         print(f"{browser} OK: A13/A18, 2 sheets, 6 picks, 1 draft, 2 analyses, 2 marks")
     elif suite == "rollout":
@@ -263,13 +275,13 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
         check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None,
         check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off",
         conversations: bool = False, check_conversations: str | None = None, check_preferences: str | None = None,
-        check_temporary_memory: str | None = None, **trial_flags):
+        check_temporary_memory: str | None = None, provider_check: str | None = None, **trial_flags):
     suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
               "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout,
               "boundaries": check_boundaries, "conversations": check_conversations, "preferences": check_preferences,
-              "temporary-memory": check_temporary_memory}
+              "temporary-memory": check_temporary_memory, "provider": provider_check}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
-    if suite in ("conversations", "preferences", "temporary-memory"):
+    if suite in ("conversations", "preferences", "temporary-memory", "provider"):
         conversations = True
     elif browser and conversations:
         raise ValueError("Use --check-conversations, --check-preferences or --check-temporary-memory for this trial")
@@ -308,7 +320,7 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
             quota = QuotaService(PostgresLedger(sheets.pool), settings.policy)
         app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, rollout=rollout,
                          conversations=conversations, assistant=runtime, quota=quota)
-        if check_boundaries or check_conversations:
+        if check_boundaries or check_conversations or provider_check:
             # Verify the browser omits credentials on the wire, independently
             # of the replay handlers (which never inspect account identity).
             @app.middleware("http")
@@ -386,5 +398,7 @@ if __name__ == "__main__":
     checks.add_argument("--check-preferences", choices=("chrome", "webkit"), help="Check account preference isolation")
     checks.add_argument("--check-temporary-memory", choices=("chrome", "webkit"), help="Check temporary read-only grants")
     args = parser.parse_args()
+    if args.deepseek and any(key.startswith("check") and value for key, value in vars(args).items()):
+        parser.error("自动浏览器回归只能使用模拟器")
     validate_trial(parser, args)
     run(**vars(args))

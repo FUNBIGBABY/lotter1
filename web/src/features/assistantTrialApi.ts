@@ -7,6 +7,7 @@ import { toTicket, type Ticket } from '../domain/tickets'
 
 type Api = components['schemas']
 export type Quota = Api['AssistantQuota']
+type Authorization = { quota: Quota; consent?: 'deepseek' }
 export type AssistantAction = Api['SuggestionInput']['action']
 export type TrialContext = {
   issue: string; generation: number; fromIssue: string; toIssue: string; draft: Draft
@@ -22,6 +23,7 @@ export function checkedQuota(quota: Quota) {
   const { limit, remaining, pending, enabled, budget_available, resets_at } = quota
   if (![limit, remaining, pending].every(n => Number.isSafeInteger(n) && n >= 0) ||
     remaining > Math.max(0, limit - pending) ||
+    (quota.provider != null && quota.provider !== 'deepseek') ||
     typeof enabled !== 'boolean' || typeof budget_available !== 'boolean') throw new Error()
   instant(resets_at)
   return quota
@@ -41,7 +43,8 @@ export function quotaBlock(quota: Quota | null) {
   if (!quota) return '未能核实次数，请刷新额度'
   if (!quota.enabled) return '助手试用已暂停'
   if (!quota.remaining) return quota.pending ? '暂无可用次数' : '今日次数已用完'
-  if (!quota.budget_available) return '今日试用预算不足'
+  if (!quota.budget_available) return quota.provider === 'deepseek'
+    ? 'DeepSeek 试用总额度不足，不随每日次数重置' : '今日试用预算不足'
   return ''
 }
 
@@ -75,7 +78,7 @@ export function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['
   return ticket
 }
 
-export function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies']) {
+export function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], simulated: boolean) {
   const caution = '开奖具有随机性，历史次数不代表未来概率。'
   if (!input.draft) {
     const top = (counts: number[]) => {
@@ -87,9 +90,28 @@ export function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequenci
   }
   const { pick } = input.draft
   const kept = pick.reds.length + Number(pick.blue !== null)
-  if (!kept) return '其余号码按固定规则模拟生成。'
+  if (!kept) return simulated ? '其余号码按固定规则模拟生成。' : 'DeepSeek 按本次条件生成号码。' + caution
   const source = input.action === 'complete' ? '保留选中' : '保留锁定'
-  return source + '的 ' + kept + ' 个号码，模拟补齐 ' + (7 - kept) + ' 个。'
+  return source + '的 ' + kept + ' 个号码，' + (simulated ? '模拟补齐 ' : '由 DeepSeek 补齐 ') + (7 - kept) + ' 个。'
+}
+
+// Never echo an upstream error body in the trial UI.
+const providerErrors: Record<string, string> = {
+  ASSISTANT_DISABLED: '助手已暂停，仍可手选与存图。',
+  ASSISTANT_TIMEOUT: '助手响应超时，请先核实额度，避免重复发送。',
+  ASSISTANT_BUSY: '助手正忙，请稍后再试。',
+  ASSISTANT_UNAVAILABLE: '助手暂时不可用，仍可手选与存图。',
+  INVALID_SUGGESTION: '未能核实助手结果，请核对额度或继续手选。',
+  INVALID_QUERY: '请刷新额度并重新确认发送范围。',
+  QUOTA_UNAVAILABLE: '暂时无法核实额度，请刷新额度。',
+  QUOTA_EXHAUSTED: '今日次数已用完。',
+  BUDGET_EXHAUSTED: 'DeepSeek 试用总额度不足，不随每日次数重置。',
+  STALE_GENERATION: '开奖版本已变化，请重新核实期次。',
+  STALE_ISSUE: '本期已截止，请重新核实期次。',
+  REQUEST_UNCERTAIN: '本次结果待核实，请勿重复发送。',
+}
+export function providerError(code?: string) {
+  return code && Object.hasOwn(providerErrors, code) ? providerErrors[code] : undefined
 }
 
 async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSignal): Promise<Api['SuggestionResult']> {
@@ -99,6 +121,9 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
   })
   if (!response.ok) {
     const failure: Api['Failure'] = await response.json()
+    if (input.provider_consent === 'deepseek') {
+      throw new TrialError(providerError(failure?.error?.code) ?? '请求未完成，请先核实试用额度。仍可手选与存图。')
+    }
     const message = failure?.error?.message
     if (typeof message === 'string' && message) throw new TrialError(message)
     throw new Error()
@@ -107,8 +132,15 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 }
 
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
-  message: string, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
+  authorization: Authorization, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
+  const { quota, consent } = authorization
+  const blocked = quotaBlock(checkedQuota(quota))
+  if (blocked) throw new TrialError(blocked)
+  const simulated = quota.provider !== 'deepseek'
+  if (simulated ? consent !== undefined : consent !== 'deepseek') {
+    throw new TrialError('请核实助手模式并重新确认发送范围。')
+  }
   if (!history.length || ctx.fromIssue !== history[0].code || ctx.toIssue !== history.at(-1)?.code) {
     throw new TrialError('走势范围已变化，请重新选择。')
   }
@@ -117,11 +149,12 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   const statistics = { sample_size: verified, red_counts: counts.slice(0, 33), blue_counts: counts.slice(33) }
   const input: Api['SuggestionInput'] = {
     issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
-    draft_version: version, draft: constraints(ctx.draft, action), action, message, variant,
+    draft_version: version, draft: constraints(ctx.draft, action), action, message: '', variant,
+    ...(consent && { provider_consent: consent }),
   }
   const { result, note } = suggest ? await suggest(input, signal) : { result: await guestSuggestion(input, signal) }
   signal.throwIfAborted()
-  if (result?.simulated !== true || result.source !== 'sample' ||
+  if (result?.simulated !== simulated || result.source !== 'sample' ||
     result.action !== input.action || result.issue !== input.issue || result.generation !== input.generation ||
     result.from_issue !== input.from_issue || result.to_issue !== input.to_issue ||
     result.draft_version !== input.draft_version || result.statistics?.sample_size !== verified ||
@@ -131,5 +164,5 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   }
   const ticket = verifyCandidate(result.candidate, input.draft)
   // Build the visible summary from local facts. No arbitrary model text reaches the card.
-  return { ticket, statistics, explanation: explain(input, statistics), note }
+  return { ticket, statistics, simulated, explanation: explain(input, statistics, simulated), note }
 }

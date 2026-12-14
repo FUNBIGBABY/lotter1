@@ -20,14 +20,14 @@ from app.source import Feed, sample_feed
 from tests.native_postgres import API, temporary_postgres
 
 
-def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False):
+def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False, *, provider: bool = False):
     with temporary_postgres(pg_bin) as cluster, socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
         with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
             command.upgrade(Config(str(API / "alembic.ini")), "0007_reports")
         args = options(["--enable", "--web", "--postgres", "--guest-limit", "20" if chat or operations else "1",
-                        "--budget-units", "100" if chat or operations else "3"])
+                        "--budget-units", "100" if chat or operations else "3"] + (["--deepseek"] if provider else []))
         active = sample_feed("before")
         feed = Feed("sample", lambda: active.read(), lambda: active.now())
         with local_pool(cluster.dsn("shicai_app")) as pool:
@@ -47,7 +47,7 @@ def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False
                     # the assistant. No control route is exposed to the page.
                     script = "check-chat.mjs" if chat else "check-assistant-operations.mjs"
                     phases = ("waiting", "published") if chat else ("pause", "resume") * 2
-                    with subprocess.Popen(["node", "scripts/" + script, browser, origin],
+                    with subprocess.Popen(["node", "scripts/" + script, browser, origin] + (["--provider"] if provider else []),
                                           cwd=API.parent / "web", text=True,
                                           stdout=subprocess.PIPE, stdin=subprocess.PIPE) as proc:
                         try:
@@ -78,9 +78,9 @@ def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False
                 FROM shicai.ai_request
             """).fetchone()
             if operations:
-                if totals != (4, 2, 4, 8, 4, 0):
+                if totals != ((2, 2, 2, 2, 2, 0) if provider else (4, 2, 4, 8, 4, 0)):
                     raise RuntimeError(f"Unexpected pause/resume accounting totals: {totals}")
-                print(f"{browser} OK: A07, 2 guests, 2 five-ticket PNGs, 4 completed, 2 disabled, 0 messages")
+                print(f"{browser} OK: A07, 2 guests, 2 five-ticket PNGs, {totals[0]} completed, 2 disabled, 0 messages")
                 return
             if chat:
                 n = totals[0]

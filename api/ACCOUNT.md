@@ -1,6 +1,6 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
-2026-12-14 · U03–U09、I04–I07-A · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03–U09、I04–I07-B · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。限用 `alice@example.invalid`、`anna@example.invalid`、`bob@example.invalid`、`cancel@example.invalid`、`discard@example.invalid` 五个模拟邮箱。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
@@ -29,7 +29,7 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 ## I04 普通会话和临时对话
 
-在仓库根目录执行下列命令，单独启动会话试用版。默认账号版和游客助手版保持独立。该服务只监听本机，使用固定样本和模拟器。测试账号数据可跨浏览器和页面刷新保留，停止服务时一次性数据库随之清除。
+在仓库根目录执行下列命令，单独启动会话试用版。默认账号版和游客助手版保持独立。该命令只监听本机，使用固定样本和模拟器。测试账号数据可跨浏览器和页面刷新保留，停止服务时一次性数据库随之清除。
 
 ```powershell
 npm --prefix web run build:conversation
@@ -41,6 +41,8 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 打开[本机会话版](http://127.0.0.1:5189/)，按照上方步骤在模拟收件箱取码登录。选择「账号号码单」后打开「选号助手」。仍使用[有限中文句式和快捷指令](./ASSISTANT.md#chat)。两种对话按同一账号计次，演练暂定每个北京时间自然日 20 次、总预算 100 模拟单位。仅供测试，正式额度待 Q01 确认。
 
 **[I07-A 本机控制台](./ASSISTANT.md#operations)**　账号会话版自动迁移至 `0007_reports`，在上述启动命令后可加 `--account-limit 5 --budget-units 10`，也支持与游客版相同的场景、并发、超时和输入输出限制。终端输入 `ai-off` 单独停用助手，`report` 看模拟费用与故障，`report-html` 导出本机日报，`ai-on` 恢复。账号访问阶段和已有数据不随助手开关变动。默认账号版没有这些管理命令。
+
+**[I07-B DeepSeek 试用](./ASSISTANT.md#deepseek)**　仅在 `--conversations --stage write` 启动命令上额外加 `--deepseek` 才启用真实接口。与游客试用共用本机累计 50 次上限。普通与临时对话均需在发送前单独确认模型和字段，确认只对本次有效。只读偏好授权与向模型发送是两项独立操作。已确认合并的号码约束可能传给模型，偏好表和会话原文不传。普通会话只保留来源标识与结果快照，临时对话不写历史。关闭服务清除临时库，保留独立试用账本。
 
 [浏览器回归](../web/scripts/check-conversations.mjs)在普通会话、已确认选注和真实草稿共存时进入历史回放，验证 A13 揭晓前后的页面、图片和请求不引入聊天，退出后草稿与号码单保持原样。用下文的 `--check-conversations` 复验。
 
