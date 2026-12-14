@@ -17,6 +17,7 @@ class Feed:
     source: Source
     read: Callable[[], Snapshot]
     now: Callable[[], datetime]
+    close: Callable[[], None] = lambda: None
 
 
 def snapshot_feed(path: Path) -> Feed:
@@ -25,15 +26,10 @@ def snapshot_feed(path: Path) -> Feed:
 
 
 def store_feed(directory: Path) -> Feed:
-    from .publication import read_current
+    from .draw_store import StoreReader
 
-    def read() -> Snapshot:
-        snapshot = read_current(directory)
-        if snapshot is None:
-            raise FileNotFoundError("尚无已发布快照")
-        return snapshot
-
-    return Feed("snapshot", read, lambda: datetime.now(BEIJING))
+    reader = StoreReader(directory)
+    return Feed("snapshot", reader.read, lambda: datetime.now(BEIJING), reader.close)
 
 
 def sample_feed(phase: str = "published") -> Feed:

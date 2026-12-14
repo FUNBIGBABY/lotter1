@@ -7,8 +7,9 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import mkstemp
 from typing import Iterator, Literal
+from uuid import UUID
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, TypeAdapter
 
 from .models import Model, Revision, Snapshot
 
@@ -53,6 +54,17 @@ class Manifest(Model):
         return f"snapshot-{self.generation}-{self.digest[:32]}.json"
 
 
+class DatabaseManifest(Model):
+    # Old file-only workers reject this shape, including attempts to publish.
+    schema_version: Literal[2]
+    stream_id: UUID
+    writer_id: UUID
+    baseline: Manifest
+
+
+_pointer = TypeAdapter(Manifest | DatabaseManifest)
+
+
 def _read(path: Path, manifest: Manifest) -> Snapshot:
     if path.is_symlink():
         raise ValueError("快照不能使用符号链接")
@@ -65,16 +77,28 @@ def _read(path: Path, manifest: Manifest) -> Snapshot:
     return snapshot
 
 
-def read_current(directory: Path) -> Snapshot | None:
+def read_pointer(directory: Path) -> Manifest | DatabaseManifest | None:
     path = directory / "current.json"
     if path.is_symlink():
         raise ValueError("清单不能使用符号链接")
     try:
         data = path.read_bytes()
     except FileNotFoundError:
+        if next(directory.glob("snapshot-*.json"), None) is not None:
+            raise ValueError("已有快照，缺少发布清单，请先核实")
         return None
-    manifest = Manifest.model_validate_json(data)
+    return _pointer.validate_json(data)
+
+
+def read_file(directory: Path, manifest: Manifest) -> Snapshot:
     return _read(directory / manifest.filename, manifest)
+
+
+def read_current(directory: Path) -> Snapshot | None:
+    manifest = read_pointer(directory)
+    if isinstance(manifest, DatabaseManifest):
+        raise ValueError("本目录已由数据库接管")
+    return read_file(directory, manifest) if manifest else None
 
 
 @contextmanager
@@ -121,6 +145,11 @@ def publish(directory: Path, snapshot: Snapshot) -> None:
         except FileExistsError:
             _read(target, manifest)  # Same candidate left before a pointer switch.
     _sync_directory(directory)
+    replace_pointer(directory, manifest)
+
+
+def replace_pointer(directory: Path, manifest: Manifest | DatabaseManifest) -> None:
+    """Caller holds exclusive(). Both readers and writers follow this one pointer."""
     pointer = manifest.model_dump_json().encode()
     with _staged(directory, pointer) as staged:
         if staged.read_bytes() != pointer:

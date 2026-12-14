@@ -6,16 +6,16 @@ import json
 import stat
 import sys
 import time
-from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from .draw_calendar import scheduled_check
+from .draw_store import sync_store
 from .ingest import Approval, Batch, Calendar, reconcile
 from .models import BEIJING, Snapshot
-from .publication import BusyError, exclusive, publish, read_current
+from .publication import BusyError
 
 MAX_BYTES = 16 * 1024 * 1024
 
@@ -47,8 +47,7 @@ def synchronize(path: Path, store: Path, *, check: bool = False, scheduled: bool
         return {"status": "skipped", "reason": "outside_window"}
 
     # Readers follow one manifest. A dry run never creates the directory or claims a lock.
-    with (nullcontext() if check else exclusive(store)):
-        current = read_current(store)
+    with sync_store(store, check=check) as (current, commit):
         batch, digest, attempts = read_input(path)
         now = clock()
         candidate, events = reconcile(current, batch, now, digest, calendar, approval)
@@ -62,7 +61,7 @@ def synchronize(path: Path, store: Path, *, check: bool = False, scheduled: bool
             if check:
                 result["status"] = "would_publish"
             else:
-                publish(store, candidate)
+                commit(candidate)
                 result["status"] = "published"
         return result
 
@@ -72,8 +71,7 @@ def pause_result(store: Path, code: str, expected_generation: int, reason: str, 
     """Withdraw one published result without changing its revisions or reopening its schedule."""
     if not code or not expected_generation or not reason or not reason.strip():
         raise ValueError("暂停须同时给出期号、当前发布版本和依据")
-    with (nullcontext() if check else exclusive(store)):
-        current = read_current(store)
+    with sync_store(store, check=check) as (current, commit):
         if not current or expected_generation != current.generation:
             raise ValueError("请核对当前发布版本后再暂停")
         now = clock()
@@ -91,7 +89,7 @@ def pause_result(store: Path, code: str, expected_generation: int, reason: str, 
         candidate = Snapshot(schema_version=1, generation=current.generation + 1, published_at=now,
                              issues=[held if row.code == code else row for row in current.issues])
         if not check:
-            publish(store, candidate)
+            commit(candidate)
         return dict(status="would_publish" if check else "published", generation=candidate.generation,
                     checked_at=now.isoformat(), pause={"code": code, "reason": reason},
                     events=[{"code": code, "action": "paused", "version": record.active_version}])

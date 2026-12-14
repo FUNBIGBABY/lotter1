@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import uuid4
 
@@ -15,7 +16,16 @@ from .source import Feed, configured_feed
 
 def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None) -> FastAPI:
     source = feed or configured_feed()
-    api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_api: FastAPI):
+        try:
+            yield
+        finally:
+            source.close()
+
+    api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None,
+                  lifespan=lifespan)
 
     def problem(request: Request, exc: ApiError) -> JSONResponse:
         body = Failure(request_id=request.state.request_id, error=exc.problem)
