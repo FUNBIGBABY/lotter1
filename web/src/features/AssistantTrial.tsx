@@ -18,6 +18,7 @@ import './candidateRows.css'
 export type TrialProps = TrialContext & {
   csrf?: string
   switchTemporary: (enabled: boolean) => void
+  clearReadOnlyRows: () => void
   paused: boolean
   history: readonly Draw[]
   saved: readonly Ticket[]
@@ -25,7 +26,7 @@ export type TrialProps = TrialContext & {
   active: string | null
   changed?: boolean
   onRemove: () => void
-  onPlace: (ticket: Ticket, rules: Draft) => string
+  onPlace: (ticket: Ticket, rules: Draft, usedTemporaryMemory: boolean) => string
 }
 
 type Session = {
@@ -37,6 +38,7 @@ type Session = {
   earlier: ReactNode
   navigation: (pending: boolean) => ReactNode
   preferences?: (props: PanelProps) => ReactNode
+  viewTemporary?: () => void
   hasPreferences: boolean
   memoryBusy: boolean
   read: typeof readQuota
@@ -63,6 +65,17 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const sender = useRef<AbortController | null>(null)
   const channel = useRef<BroadcastChannel | null>(null)
   const revision = useRef(0)
+  const authorized = !!session?.viewTemporary
+  useLayoutEffect(() => {
+    if (session?.temporary) setNotice('')
+    if (session?.temporary && !authorized) {
+      // A revoked grant must not survive in quick results, editable rows or the
+      // next request's draft. Unrelated temporary turns remain available.
+      sender.current?.abort('preference-revoked')
+      setTurns(previous => previous.filter(turn => !turn.memory))
+      props.clearReadOnlyRows()
+    }
+  }, [session?.temporary, authorized, props.clearReadOnlyRows])
   useLayoutEffect(() => {
     // Even editing then undoing while a request is in flight invalidates that response.
     revision.current++
@@ -127,7 +140,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const last = turns.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
   function place(turn: Turn) {
     if (paused || !turn.ticket) return
-    const error = props.onPlace(turn.ticket, turn.instruction.draft)
+    const error = props.onPlace(turn.ticket, turn.instruction.draft, !!(session?.temporary && turn.memory))
     setNotice(error)
     if (!error) setOpen(false)
   }
@@ -137,7 +150,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     !['once', 'apply'].includes(intent.kind)
 
   function applyMemory(typed = false) {
-    if (!session?.hasPreferences) return setNotice('请先开启偏好记忆并保存号码。')
+    if (!session?.hasPreferences) return setNotice(session?.temporary ? '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
     void send({ action: filled ? 'suggest' : 'complete', draft, label: '按我的偏好' }, typed)
   }
 
@@ -147,7 +160,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (!command && intent) {
       if (intent.kind === 'error') return setNotice(intent.message)
       if (intent.kind === 'once') line = intent.text
-      else if (session?.preferences) {
+      else if (session?.temporary && session.viewTemporary && intent.kind === 'query') {
+        setText('')
+        setNotice('')
+        session.viewTemporary()
+        return
+      } else if (session?.viewTemporary && intent.kind === 'apply') {
+        return applyMemory(true)
+      } else if (session?.preferences && !session.temporary) {
         if (intent.kind === 'apply') return applyMemory(true)
         setNotice('')
         setText('')
@@ -161,7 +181,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         }
         guestHint = '仅用于本次。登录并开启偏好记忆后，才能长期保存。'
       } else {
-        return setNotice(session?.temporary ? '临时对话不读写长期偏好。' : '请先登录并开启偏好记忆。')
+        if (session?.viewTemporary) return setNotice('临时对话不会修改长期偏好。请在普通对话管理偏好。')
+        return setNotice(session?.temporary ? '临时对话不读写长期偏好。可以开启「本次使用已有偏好」临时只读。' : '请先登录并开启偏好记忆。')
       }
     }
     const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(line, draft)
@@ -197,7 +218,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue, toIssue, draft: instruction.draft },
         version, action, '', variant.current, history, controller.signal, session?.suggest)
-      if (sender.current !== controller) return
+      if (sender.current !== controller || controller.signal.aborted) return
       if (revision.current !== version) {
         setNotice('试选或走势范围已变化，本次结果未展示。')
         return
@@ -208,7 +229,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         memory: result.note,
         statistics: action === 'analyze' ? result.statistics : undefined }])
     } catch (error) {
-      if (sender.current === controller) {
+      if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
         setNotice(error instanceof TrialError || error instanceof AccountError
           ? error.message : '本次结果待核实，请先查看剩余次数。')
       }
@@ -242,7 +263,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       {reload}
     </div>
     <p className="assistant-hint" aria-live="polite">
-      {session && (session.temporary ? '临时对话不存档。' : '普通对话会保存至试用账号。')}{status}
+      {session && (session.temporary ? authorized ? '临时对话不存档，偏好仅本次只读。' : '临时对话不存档。' : '普通对话会保存至试用账号。')}{status}
     </p>
     <div className="assistant-actions">
       <button className="assistant-send" type="button" disabled={disabled || filled} aria-busy={sending}

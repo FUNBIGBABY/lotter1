@@ -5,7 +5,7 @@ import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
 import { checkedQuota, explain, verifyCandidate } from './assistantTrialApi'
 import type { Turn } from './AssistantChat'
-import { MemoryError, memoryNote, type Memory } from './preferenceApi'
+import { MemoryError, memoryNote, type Memory, type TemporaryMemory } from './preferenceApi'
 
 type Api = components['schemas']
 export type Conversation = Api['ConversationSummary']
@@ -42,19 +42,23 @@ export async function accountQuota(csrf: string, signal: AbortSignal) {
 }
 
 export async function sendTurn(csrf: string, target: Destination, input: Api['SuggestionInput'], signal: AbortSignal,
-  memory?: Memory, confirmLocked = false) {
+  memory?: Memory | TemporaryMemory, confirmLocked = false) {
   const { temporary, current } = target
   check(!temporary || !current)
-  check(!memory || (memory.enabled && !temporary && input.action !== 'analyze'))
+  const grant = memory && 'temporary_grant' in memory ? memory.temporary_grant : undefined
+  check(!memory || (memory.enabled && temporary === !!grant && input.action !== 'analyze'))
+  check(!confirmLocked || memory)
   const body: Omit<Api['ConversationInput'], 'confirm_locked'> & { confirm_locked?: boolean } = {
     mode: temporary ? 'temporary' : 'ordinary', conversation_id: current?.id ?? null,
     base_version: current?.version ?? 0, suggestion: { ...input, message: '' },
     ...(memory && { memory_version: memory.version }),
+    ...(grant && { temporary_grant: grant }),
     ...(memory && confirmLocked && { confirm_locked: true }),
   }
-  const turnError = (code?: string) => code?.startsWith('MEMORY_') ? new MemoryError(code) : failure(code)
+  const turnError = (code?: string) => code?.startsWith('MEMORY_') ||
+    (grant && (code === 'SESSION_CHANGED' || code === 'PREFERENCE_UNAVAILABLE')) ? new MemoryError(code) : failure(code)
   const reply = await accountRequest<Api['ConversationReply']>(root + '/suggest', 'POST', csrf, body, signal,
-    turnError, crypto.randomUUID())
+    turnError, { idempotencyKey: crypto.randomUUID() })
   const { conversation } = reply
   if (temporary) check(conversation === null)
   else {

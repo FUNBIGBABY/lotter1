@@ -1,13 +1,15 @@
 """Server-authored, issue-scoped conversation turns. No free text or identity in requests."""
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import UUID4, AwareDatetime, Field, model_validator
 
 from .assistant_models import SuggestionInput, SuggestionResult
 from .models import Model, Revision
 from .preference_models import MemoryUse, Version
+
+GrantId = Annotated[UUID4, Field(strict=False)]
 
 
 class ConversationInput(Model):
@@ -17,7 +19,8 @@ class ConversationInput(Model):
     suggestion: SuggestionInput = Field(
         description="message 留空。仅 analyze 的 draft 为 null，suggest 的 pick 与 locked 必须相同"
     )
-    memory_version: Version | None = Field(default=None, description="普通选号按此版本读取偏好，留空不读取")
+    memory_version: Version | None = Field(default=None, description="选号按此版本读取偏好，留空不读取")
+    temporary_grant: GrantId | None = Field(default=None, description="仅临时选号读取偏好时提供，须匹配本次授权版本")
     confirm_locked: bool = Field(default=False, description="明确确认本次优先使用锁定号码")
 
     @model_validator(mode="after")
@@ -26,8 +29,10 @@ class ConversationInput(Model):
             raise ValueError("会话编号与版本不符")
         if self.mode == "temporary" and self.conversation_id is not None:
             raise ValueError("临时对话不能引用普通会话")
-        if self.memory_version is not None and (self.mode != "ordinary" or self.suggestion.action == "analyze"):
-            raise ValueError("只有普通选号可以使用长期偏好")
+        if (self.temporary_grant is not None) != (self.mode == "temporary" and self.memory_version is not None):
+            raise ValueError("临时对话使用偏好时需要配对的授权和版本，普通对话不能携带临时授权")
+        if self.memory_version is not None and self.suggestion.action == "analyze":
+            raise ValueError("分析走势不能使用长期偏好")
         if self.confirm_locked and self.memory_version is None:
             raise ValueError("确认锁定冲突时必须指明偏好版本")
         if self.suggestion.message:

@@ -1,10 +1,10 @@
-import { useLayoutEffect, useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { newId, validDraft } from '../domain/book'
 import { apply, createHistory, type Draft, type History, type Mode } from '../domain/picker'
 import type { Color } from '../domain/chart'
 import { ticketKey, type Ticket } from '../domain/tickets'
 
-type Row = { id: string; history: History }
+type Row = { id: string; history: History; usedTemporaryMemory: boolean }
 type Stack = { scope: string; selected: string | null; rows: Row[]; ordinary?: Stack }
 
 function emptyStack(scope: string): Stack {
@@ -35,7 +35,7 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
       if (active) focus(null)
       if (main !== history) saveMain(history)
     } else {
-      setStack({ ...current, selected: id, rows: rows.map(row => row.id === id ? { id, history } : row) })
+      setStack({ ...current, selected: id, rows: rows.map(row => row.id === id ? { ...row, history } : row) })
     }
   }
 
@@ -55,7 +55,7 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     }))
   }
 
-  function place(ticket: Ticket, rules: Draft): string {
+  function place(ticket: Ticket, rules: Draft, usedTemporaryMemory = false): string {
     if (blocked || !scope) return '请先核实当前期次和保存状态。'
     const key = ticketKey(ticket)
     const candidate: Draft = { pick: ticket, origin: 'ai', locked: rules.locked, excluded: rules.excluded }
@@ -80,7 +80,7 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     } else {
       const id = newId()
       const history = { ...createHistory(), present: candidate }
-      setStack({ ...current, selected: id, rows: [...rows, { id, history }] })
+      setStack({ ...current, selected: id, rows: [...rows, { id, history, usedTemporaryMemory }] })
     }
     return ''
   }
@@ -91,8 +91,16 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     if (!enabled && current.ordinary) setStack(current.ordinary)
   }
 
+  const clearReadOnlyRows = useCallback(() => {
+    setStack(previous => {
+      if (!previous.ordinary) return previous
+      const rows = previous.rows.filter(row => !row.usedTemporaryMemory)
+      return { ...previous, rows, selected: rows.some(row => row.id === previous.selected) ? previous.selected : null }
+    })
+  }, [])
+
   return {
-    active, main: main.present, history: selected?.history ?? main, switchTemporary,
+    active, main: main.present, history: selected?.history ?? main, switchTemporary, clearReadOnlyRows,
     candidates: rows.map(row => ({ id: row.id, draft: row.history.present })),
     label: active ? 'AI 选号 ' + (index + 1) : main.present.origin === 'ai' ? '本期选号 · AI' : '本期选号',
     change: (history: History) => update(active, history), choose, focus, remove, place,

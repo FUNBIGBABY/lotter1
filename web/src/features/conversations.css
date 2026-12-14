@@ -10,11 +10,33 @@
 .conversation-current { padding-block: 10px 5px; color: #904322; font-weight: 600; }
 .conversation-nav.transient {
   grid-template-columns: 1fr auto; background: #fff4dd; padding-block: 9px;
-  border-block: 1px solid #f7e4c3; margin-bottom: 8px;
+  border-block: 1px solid #f7e4c3;
 }
 .conversation-nav.transient strong, .conversation-nav.transient span { display: block; }
 .conversation-nav.transient span { font-size: 12px; margin-top: 2px; }
 .conversation-nav.transient button { color: #86401d; padding: 0 12px; background: #fff; border: 1px solid #efd5bb; }
+.temporary-memory {
+  background: white; padding: 2px var(--chat-pad) 7px; color: #743d23; font-size: 13px;
+}
+.temporary-memory [role=switch], .temporary-tools {
+  display: flex; align-items: center; width: 100%; gap: 8px; min-height: 40px;
+}
+.temporary-memory [role=switch] span { font-weight: 650; }
+.temporary-memory small { margin-left: auto; color: #78594a; font-size: 12px; }
+.temporary-memory i { border-radius: 20px; width: 36px; padding: 3px; background: #b59e8f; }
+.temporary-memory i::before {
+  content: ''; display: block; background: white; width: 15px; height: 15px; border-radius: 50%;
+}
+.temporary-memory [aria-checked=true] i { background: #ba4621; }
+.temporary-memory [aria-checked=true] i::before { margin-left: auto; }
+.temporary-memory [aria-checked=true] small { color: #983b16; font-weight: 600; }
+.temporary-tools { justify-content: space-between; }
+.temporary-tools button { gap: 5px; min-height: 38px; color: #983b16; font-weight: 600; }
+.temporary-tools button + button { padding: 0 10px; background: #fff3e6; border-radius: 9px; }
+.temporary-memory p {
+  background: #fff4e8; color: #893817; border-radius: 9px; padding: 7px 10px;
+  overflow-y: auto; max-height: 14dvh; overscroll-behavior: contain;
+}
 .chat-earlier { margin: 0 auto; padding: 0 12px; }
 .chat-sheet .chat-readonly { color: #99541d; margin-bottom: 0; }
 dialog.conversation-browser {
@@ -57,4 +79,10 @@ dialog.conversation-browser:not([open]) { display: none; }
   .conversation-current { display: none; }
   .conversation-nav { padding-bottom: 4px; }
   .conversation-nav button { min-height: 32px; }
+  .temporary-memory { padding-block: 0; }
+  .temporary-memory [role=switch], .temporary-tools, .temporary-tools button { min-height: 32px; }
+}
+@media (max-height: 530px) and (min-width: 570px) {
+  .temporary-memory:has(.temporary-tools) { display: grid; grid-template-columns: auto 1fr; column-gap: 18px; }
+  .temporary-memory p { grid-column: 1 / -1; }
 }

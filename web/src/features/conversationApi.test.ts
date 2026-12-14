@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { accountQuota, deleteConversation, listConversations, openConversation, sendTurn } from './conversationApi'
 import { AccountError } from '../data/accountRequest'
-import { MemoryError, readMemory, writeMemory, type Memory } from './preferenceApi'
+import { MemoryError, readMemory, revokeTemporary, temporaryMemory, writeMemory, type Memory } from './preferenceApi'
 
 const csrf = 'd'.repeat(64)
 const item = { id: crypto.randomUUID(), title: '第 2026142 期 · 另选一组', version: 1, updated_at: '2026-12-14T08:00:00Z' }
@@ -40,6 +40,70 @@ const avoid = { color: 'blue', num: 1, choice: 'exclude' } as const
 const memory: Memory = { enabled: true, version: 4, items: [keep, avoid] }
 const usage = { version: 4, applied: [keep], skipped: [avoid] }
 const ordinary = { temporary: false, current: null }
+const temporary = { temporary: true, current: null }
+const grant = { ...memory, temporary_grant: crypto.randomUUID(), expires_in: 1800 }
+
+it('临时授权的开启、复核与撤销始终绑定登录，查询不重新申请，编号不进网址', async () => {
+  mock.mockResolvedValueOnce(reply(grant)).mockResolvedValueOnce(reply({ ...grant, expires_in: 1200 }))
+    .mockResolvedValueOnce(reply({ revoked: true }))
+  const approved = await temporaryMemory(csrf)
+  expect(approved).toEqual(grant)
+  expect((await temporaryMemory(csrf, approved, signal)).expires_in).toBe(1200)
+  await revokeTemporary(csrf, approved.temporary_grant)
+  const token = { temporary_grant: grant.temporary_grant }
+  expect(mock.mock.calls.map(([url, init]) => {
+    expect(url).toBe('/api/v1/me/conversations/temporary-memory')
+    expect(init).toMatchObject({ cache: 'no-store', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
+    return [init?.method, JSON.parse(String(init?.body))]
+  })).toEqual([['POST', {}], ['POST', token], ['DELETE', token]])
+  expect(mock.mock.calls[2][1]?.keepalive).toBe(true)
+})
+
+it.each([
+  { temporary_grant: crypto.randomUUID() }, { temporary_grant: null }, { version: 0 }, { version: 5 },
+  { enabled: false, items: [] }, { items: [avoid] }, { expires_in: 1801 }, { expires_in: 0 }, { expires_in: 1.1 },
+])('拒绝过期、串号或与原版不一致的只读授权 %#', async change => {
+  mock.mockResolvedValueOnce(reply({ ...grant, ...change }))
+  await expect(temporaryMemory(csrf, grant, signal)).rejects.toThrow(MemoryError)
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+
+it('已撤销的授权不自动重开，普通会话和走势分析禁止携带临时凭据', async () => {
+  mock.mockResolvedValueOnce(reply({ error: { code: 'MEMORY_GRANT_INVALID' } }, 409))
+  await expect(sendTurn(csrf, temporary, input, signal, grant)).rejects.toThrow(/授权已失效/)
+  await expect(sendTurn(csrf, ordinary, input, signal, grant)).rejects.toThrow()
+  await expect(sendTurn(csrf, temporary, { ...input, action: 'analyze', draft: null }, signal, grant)).rejects.toThrow()
+  await expect(temporaryMemory(csrf, { ...grant, temporary_grant: '' })).rejects.toThrow()
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+
+it('临时选号只附加本次凭据和版本，拒绝意外存档、凭空出现的偏好或未核实授权', async () => {
+  const response = { conversation: null, result, memory: usage }
+  mock.mockResolvedValueOnce(reply(response)).mockResolvedValueOnce(reply({ ...response, conversation: item }))
+    .mockResolvedValueOnce(reply(response)).mockResolvedValueOnce(reply({ conversation: null, result }))
+  const send = () => sendTurn(csrf, temporary, input, signal, grant)
+  expect((await send()).note).toContain('保留红球 02')
+  expect(JSON.parse(String(mock.mock.calls[0][1]?.body))).toEqual({
+    mode: 'temporary', conversation_id: null, base_version: 0, suggestion: turn.suggestion,
+    temporary_grant: grant.temporary_grant, memory_version: grant.version,
+  })
+  await expect(send()).rejects.toThrow()
+  await expect(sendTurn(csrf, temporary, input, signal)).rejects.toThrow()
+  await expect(send()).rejects.toThrow()
+})
+
+it('撤销期间迟到的只读查询与建议不能交给下一轮对话', async () => {
+  for (const view of [true, false]) {
+    const controller = new AbortController()
+    mock.mockImplementationOnce(async () => {
+      controller.abort()
+      return reply(view ? grant : { conversation: null, result, memory: usage })
+    })
+    const task = view ? temporaryMemory(csrf, grant, controller.signal) :
+      sendTurn(csrf, temporary, input, controller.signal, grant)
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' })
+  }
+})
 
 it('开关和偏好分两次提交，必须绑定会话和前一版本，关闭时不能提交号码', async () => {
   const off = { enabled: false, version: 2, items: [] }

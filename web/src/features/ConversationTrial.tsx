@@ -7,6 +7,7 @@ import {
 } from './conversationApi'
 import type { Turn } from './AssistantChat'
 import { PreferencePanel } from './PreferencePanel'
+import { TemporaryPreferences, useTemporaryMemory } from './TemporaryPreferences'
 import { usePreferenceMemory } from './usePreferenceMemory'
 import { MemoryError } from './preferenceApi'
 import './conversations.css'
@@ -131,7 +132,7 @@ function Navigation(props: NavProps) {
   const { thread, sending, switchTo } = props
   const [history, setHistory] = useState(false)
   return thread.temporary ? <div className="conversation-nav transient">
-    <div><strong>临时对话</strong><span>不存历史，不读写偏好</span></div>
+    <div><strong>临时对话</strong><span>不存历史，不修改偏好</span></div>
     <button onClick={() => switchTo({ notice: '临时对话已结束，已确认的选注仍保留。' })}>结束临时对话</button>
   </div> : <>
     <div className="conversation-nav" role="group" aria-label="管理会话">
@@ -154,8 +155,9 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
   const reader = useRef<AbortController | null>(null)
   const read = useCallback((signal: AbortSignal) => accountQuota(csrf, signal), [csrf])
   const memory = usePreferenceMemory(thread.temporary ? undefined : csrf)
-  const saved = !thread.temporary && !memory.error && memory.current?.enabled && memory.current.items.length
-    ? memory.current : undefined
+  const access = useTemporaryMemory(thread.temporary ? csrf : undefined)
+  const state = thread.temporary ? access.current : memory.error ? undefined : memory.current
+  const saved = state?.enabled && state.items.length ? state : undefined
   useLayoutEffect(() => () => reader.current?.abort(), [])
 
   function switchTo(next: Partial<Thread>) {
@@ -189,21 +191,30 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
     variant: (thread.current?.version ?? 0) % 100, notice: thread.notice, read,
     earlier: thread.before && <button className="chat-earlier" onClick={earlier}>{more || '查看更早消息'}</button>,
     navigation: sending => <Navigation csrf={csrf} thread={thread} sending={sending} switchTo={switchTo} />,
-    hasPreferences: !!saved, memoryBusy: memory.busy,
-    preferences: thread.temporary ? undefined : panel => <PreferencePanel {...panel} memory={memory} />,
+    hasPreferences: !!saved, memoryBusy: thread.temporary ? access.busy : memory.busy,
+    viewTemporary: thread.temporary && access.current ? access.view : undefined,
+    preferences: panel => thread.temporary ? <TemporaryPreferences {...panel} access={access} />
+      : <PreferencePanel {...panel} memory={memory} />,
     suggest: async (input, signal) => {
+      if (thread.temporary) access.hideDetails()
       const rules = input.action === 'analyze' ? undefined : saved
       const submit = (confirmed = false) => sendTurn(csrf, thread, input, signal, rules, confirmed)
-      const { conversation, result, note } = await submit().catch(async error => {
-        signal.throwIfAborted()
-        if (!(error instanceof MemoryError)) throw error
-        if (error.code === 'MEMORY_LOCK_CONFLICT') {
-          if (window.confirm(error.message)) return submit(true)
-          throw new AccountError('已取消本次选号，锁定号码和偏好未变。')
-        }
-        void memory.refresh()
-        throw error
-      })
+      const { conversation, result, note } = await submit()
+        .catch(error => {
+          signal.throwIfAborted()
+          if (!(error instanceof MemoryError) || error.code !== 'MEMORY_LOCK_CONFLICT') throw error
+          if (!window.confirm(error.message)) throw new AccountError('已取消本次选号，锁定号码和偏好未变。')
+          signal.throwIfAborted()
+          return submit(true)
+        })
+        .catch(error => {
+          signal.throwIfAborted()
+          if (error instanceof MemoryError) {
+            if (thread.temporary) access.reject(error)
+            else void memory.refresh()
+          }
+          throw error
+        })
       signal.throwIfAborted()
       if (conversation) setThread(old => old.serial === thread.serial ? { ...old, current: conversation } : old)
       return { result, note }

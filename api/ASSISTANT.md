@@ -141,4 +141,4 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 [A08、A11 和 A17 游客联调](../web/scripts/check-chat.mjs)加 `--chat`，验证两种视口下的范围分析、生日确认、主行与多条候选、虚线对齐、重复号码、迟到回复和跨期核对。检查浏览器只向本机请求，数据库没有新增聊天消息。 游客说「以后都带上 08」只用于本次选号，会提示登录并开启记忆。浏览器不请求账号偏好接口。
 
-[I04 账号会话试用版](./ACCOUNT.md#conversations)复用模拟器、计次和候选校验，使用单独的账号接口。[I05 长期记忆](./ACCOUNT.md#preferences)只用于主动开启后的账号普通对话。I06 再接入临时对话的单次只读授权。I07 再按授权、预算与数据边界决定真实调用范围。
+[I04 账号会话试用版](./ACCOUNT.md#conversations)复用模拟器、计次和候选校验，使用单独的账号接口。[I05 长期记忆](./ACCOUNT.md#preferences)由用户在普通对话主动开启和管理。[I06 临时对话](./ACCOUNT.md#temporary-memory)需单独授权本次只读。未授权时不读取偏好表，始终禁止修改。I07 再按授权、预算与数据边界决定真实调用范围。

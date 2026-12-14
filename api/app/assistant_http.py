@@ -73,7 +73,8 @@ class AssistantService:
 
     @asynccontextmanager
     async def suggest(self, request: Request, data: SuggestionInput, subject: bytes,
-                      idempotency_key: str) -> AsyncIterator[SuggestionResult]:
+                      idempotency_key: str, *, before_generate: Callable[[], None] | None = None
+                      ) -> AsyncIterator[SuggestionResult]:
         """An error during delivery (including a failed history write) restores the slot."""
         if request.query_params or request.headers.getlist("idempotency-key") != [idempotency_key]:
             raise ApiError(422, "INVALID_QUERY", "请仅提供一个请求编号且不要携带查询参数")
@@ -93,6 +94,9 @@ class AssistantService:
         await run_in_threadpool(meter.reserve, subject, key)
         state, charge = "failed", 0
         try:
+            if before_generate is not None:
+                # A grant can expire or be revoked during a reservation lock wait.
+                await run_in_threadpool(before_generate)
             require_enabled()
             # Once dispatched, keep both reservations until cost is known.
             state, charge = "uncertain", None

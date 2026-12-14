@@ -449,7 +449,7 @@
                 "type": "null"
               }
             ],
-            "description": "普通选号按此版本读取偏好，留空不读取",
+            "description": "选号按此版本读取偏好，留空不读取",
             "title": "Memory Version"
           },
           "mode": {
@@ -463,6 +463,19 @@
           "suggestion": {
             "$ref": "#/components/schemas/SuggestionInput",
             "description": "message 留空。仅 analyze 的 draft 为 null，suggest 的 pick 与 locked 必须相同"
+          },
+          "temporary_grant": {
+            "anyOf": [
+              {
+                "format": "uuid4",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅临时选号读取偏好时提供，须匹配本次授权版本",
+            "title": "Temporary Grant"
           }
         },
         "required": [
@@ -1611,6 +1624,7 @@
               "MEMORY_DISABLED",
               "MEMORY_VERSION_CONFLICT",
               "MEMORY_LOCK_CONFLICT",
+              "MEMORY_GRANT_INVALID",
               "PREFERENCE_UNAVAILABLE",
               "GUEST_REQUIRED",
               "QUOTA_EXHAUSTED",
@@ -2036,6 +2050,13 @@
           "request_id"
         ],
         "title": "SheetResponse",
+        "type": "object"
+      },
+      "StartTemporaryMemory": {
+        "additionalProperties": false,
+        "description": "明确开启本次临时对话的只读授权，发送空对象。",
+        "properties": {},
+        "title": "StartTemporaryMemory",
         "type": "object"
       },
       "State": {
@@ -2724,6 +2745,93 @@
           "change"
         ],
         "title": "SyncReceipt",
+        "type": "object"
+      },
+      "TemporaryGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "temporary_grant": {
+            "format": "uuid4",
+            "title": "Temporary Grant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "temporary_grant"
+        ],
+        "title": "TemporaryGrant",
+        "type": "object"
+      },
+      "TemporaryMemory": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "const": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "expires_in": {
+            "description": "剩余有效秒数，查询和使用均不续期",
+            "maximum": 1800.0,
+            "minimum": 1.0,
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Preference"
+            },
+            "maxItems": 49,
+            "title": "Items",
+            "type": "array"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "temporary_grant": {
+            "format": "uuid4",
+            "title": "Temporary Grant",
+            "type": "string"
+          },
+          "version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "enabled",
+          "version",
+          "items",
+          "temporary_grant",
+          "expires_in"
+        ],
+        "title": "TemporaryMemory",
+        "type": "object"
+      },
+      "TemporaryMemoryRevoked": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "revoked": {
+            "const": true,
+            "title": "Revoked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request_id",
+          "revoked"
+        ],
+        "title": "TemporaryMemoryRevoked",
         "type": "object"
       },
       "VerifyInput": {
@@ -3910,6 +4018,214 @@
           }
         },
         "summary": "获取账号模拟建议，仅普通会话保存本轮消息"
+      }
+    },
+    "/api/v1/me/conversations/temporary-memory": {
+      "delete": {
+        "operationId": "revokeTemporaryMemory",
+        "parameters": [
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemporaryGrant"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporaryMemoryRevoked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "仅撤销本次临时对话的只读授权，不修改账号设置"
+      },
+      "post": {
+        "operationId": "readTemporaryMemory",
+        "parameters": [
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StartTemporaryMemory"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TemporaryGrant"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporaryMemory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "明确开启或按原授权查询本次临时对话的只读偏好"
       }
     },
     "/api/v1/me/conversations/{id}": {

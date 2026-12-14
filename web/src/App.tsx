@@ -109,7 +109,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   const blocked = !!controls?.blocked || !!controls?.locked
   const accessible = !conversations || (identity && controls?.remote)
   const scope = Assistant && accessible && next && data.source === 'sample' && !session?.locked
-    ? next.code + ':' + data.generation : ''
+    ? next.code + ':' + data.generation + ':' + (identity ?? '') : ''
   const candidates = useRows(scope, main, changeDraft, blocked, notify)
   const rows = scope ? candidates : undefined
   const picker = usePicker(rows?.history ?? main, rows?.change ?? changeDraft,
@@ -248,7 +248,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
         </SelectionBar>
         {Assistant && next && rows && <Suspense fallback={null}>
           <Assistant key={scope} issue={next.code} generation={data.generation}
-            csrf={identity} switchTemporary={rows.switchTemporary}
+            csrf={identity} switchTemporary={rows.switchTemporary} clearReadOnlyRows={rows.clearReadOnlyRows}
             fromIssue={analysis.history[0].code} toIssue={analysis.history.at(-1)!.code}
             draft={picker.draft} paused={picker.blocked || !!session?.readonly || !!controls?.remote?.unavailable ||
               analysis.status === 'loading' || !!editor.tool}
@@ -256,9 +256,9 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             changed={session?.assistantChanged} onRemove={() => {
               if (rows.active) rows.remove(rows.active)
               picker.changeMode('pick')
-            }} onPlace={(ticket, draft) => {
+            }} onPlace={(ticket, draft, usedTemporaryMemory) => {
               try { session?.guard(next.code) } catch { return '当前期次已变化，请重新核实。' }
-              const error = rows.place(ticket, draft)
+              const error = rows.place(ticket, draft, usedTemporaryMemory)
               if (!error) {
                 picker.changeMode('pick')
                 requestAnimationFrame(() => document.querySelector('.picker[data-active=true]')?.scrollIntoView({

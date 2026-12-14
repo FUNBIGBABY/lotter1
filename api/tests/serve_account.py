@@ -96,7 +96,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
     script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
-    if suite in ("imports", "retry", "deletion", "rollout", "boundaries", "conversations", "preferences"):
+    if suite not in ("account", "sheets"):
         args.append("--" + suite)
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -165,9 +165,26 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "boundaries": (1, 0, 2, 1, 0, 2, 6),
             "conversations": (1, 0, 1, 0, 0, 0, 1),
             "preferences": (1, 0, 0, 0, 0, 0, 0),
+            "temporary-memory": (2, 0, 0, 0, 0, 0, 0),
         }[suite]
         if counts != expected:
             raise RuntimeError(f"Unexpected trial counts: {counts} (expected {expected})")
+        if suite == "temporary-memory":
+            accounts = conn.execute("""
+                SELECT u.memory_enabled, u.memory_version, p.color, p.num, p.choice
+                  FROM shicai.app_user u LEFT JOIN shicai.preference p ON u.id=p.user_id
+                 ORDER BY u.email_key
+            """).fetchall()
+            if accounts != [(True, 4, "red", 16, "keep"), (False, 0, None, None, None)]:
+                raise RuntimeError("Temporary requests must never change the saved rules or switch")
+            # One completed request was held at HTTP delivery while the user withdrew consent.
+            totals = conn.execute("""
+                SELECT (SELECT count(*) FROM shicai.conversation), (SELECT count(*) FROM shicai.message),
+                       count(*), count(*) FILTER (WHERE state='success'), count(DISTINCT subject_mac)
+                  FROM shicai.ai_request
+            """).fetchone()
+            if totals != (0, 0, 5, 5, 1):
+                raise RuntimeError(f"Unexpected temporary history or accounting data: {totals}")
         if suite == "preferences":
             state = conn.execute("""
                 SELECT memory_enabled, memory_version,
@@ -219,7 +236,9 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if deleted != (2, 2, 1, 4, 3, 10):
                 raise RuntimeError("Unexpected deletion events, remaining marks or retained import keys")
-    if suite == "preferences":
+    if suite == "temporary-memory":
+        print(f"{browser} OK: A30/A31, 2 devices, 2 accounts, 5 metered requests, 0 stored messages")
+    elif suite == "preferences":
         print(f"{browser} OK: A09/A17/A24, 2 devices, 10 memory changes, 5 requests, memory off and empty")
     elif suite == "conversations":
         print(f"{browser} OK: A25, 2 devices, 6 metered requests, 1 confirmed pick, no history after deletion")
@@ -242,14 +261,17 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
         check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None,
         check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off",
-        conversations: bool = False, check_conversations: str | None = None, check_preferences: str | None = None):
+        conversations: bool = False, check_conversations: str | None = None, check_preferences: str | None = None,
+        check_temporary_memory: str | None = None):
     suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
               "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout,
-              "boundaries": check_boundaries, "conversations": check_conversations, "preferences": check_preferences}
+              "boundaries": check_boundaries, "conversations": check_conversations, "preferences": check_preferences,
+              "temporary-memory": check_temporary_memory}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
-    conversations = bool(check_conversations or check_preferences) or conversations
-    if browser and conversations and not (check_conversations or check_preferences):
-        raise ValueError("Use --check-conversations or --check-preferences for the conversation trial")
+    if suite in ("conversations", "preferences", "temporary-memory"):
+        conversations = True
+    elif browser and conversations:
+        raise ValueError("Use --check-conversations, --check-preferences or --check-temporary-memory for this trial")
     public = WEB / ("dist-conversation" if conversations else "dist-sync")
     if not (public / "index.html").is_file() or public.is_symlink():
         raise RuntimeError("Build the trial first with npm --prefix web run build:" +
@@ -357,4 +379,5 @@ if __name__ == "__main__":
     checks.add_argument("--check-boundaries", choices=("chrome", "webkit"), help="Check account replay and cutoff")
     checks.add_argument("--check-conversations", choices=("chrome", "webkit"), help="Check ordinary and temporary chats")
     checks.add_argument("--check-preferences", choices=("chrome", "webkit"), help="Check account preference isolation")
+    checks.add_argument("--check-temporary-memory", choices=("chrome", "webkit"), help="Check temporary read-only grants")
     run(**vars(parser.parse_args()))

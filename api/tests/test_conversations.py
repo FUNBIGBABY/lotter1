@@ -28,6 +28,7 @@ pytestmark = pytest.mark.anyio
 ORIGIN = "https://trial.example"
 ROOT = "me/conversations"
 QUOTA, SEND = ROOT + "/quota", ROOT + "/suggest"
+GRANT = ROOT + "/temporary-memory"
 USER = Identity(uuid4(), "alice@example.invalid")
 EMPTY = {"reds": [], "blue": None}
 PICK = {"reds": [8, 16], "blue": None}
@@ -98,6 +99,8 @@ async def test_routes_require_opt_in_and_all_three_services(trial):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN + "/api/v1/") as http:
         error(await http.get(ROOT), 404, "NOT_FOUND")
         error(await send(http), 404, "NOT_FOUND")
+        for method in ("POST", "DELETE"):
+            error(await http.request(method, GRANT, json={}), 404, "NOT_FOUND")
     error(await trial.http.get("assistant/quota"), 404, "NOT_FOUND")
     error(await trial.http.post("assistant/suggest", json=DATA), 404, "NOT_FOUND")
 
@@ -106,7 +109,8 @@ async def test_routes_require_opt_in_and_all_three_services(trial):
 async def test_every_operation_requires_write_stage_even_before_validation(trial, stage):
     trial.gate.set_stage(stage)
     trial.auth.store.session.reset_mock()
-    for method, route in [("GET", ROOT), ("GET", QUOTA), ("POST", SEND), ("GET", DETAIL), ("DELETE", DETAIL)]:
+    for method, route in [("GET", ROOT), ("GET", QUOTA), ("POST", SEND), ("GET", DETAIL), ("DELETE", DETAIL),
+                          ("POST", GRANT), ("DELETE", GRANT)]:
         error(await trial.http.request(method, route), 503, "ACCOUNT_PAUSED")
     trial.auth.store.session.assert_not_called()
     assert not trial.sheets.mock_calls
@@ -127,6 +131,8 @@ async def test_all_endpoints_require_verified_session_and_csrf_even_for_private_
             for path in ROOT, DETAIL, QUOTA:
                 error(await http.get(path), 403, "SESSION_CHANGED")
         error(await http.delete(DETAIL + "?version=3"), 403, "SESSION_CHANGED")
+        error(await http.post(GRANT, json={}), 403, "SESSION_CHANGED")
+        error(await http.request("DELETE", GRANT, json={"temporary_grant": str(uuid4())}), 403, "SESSION_CHANGED")
         error(await send(http), 403, "SESSION_CHANGED")
         error(await send(http, TEMP), 403, "SESSION_CHANGED")
     assert not trial.sheets.mock_calls

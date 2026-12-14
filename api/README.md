@@ -6,7 +6,7 @@
 
 **[I01–I03 本机模拟助手](./ASSISTANT.md)**　在仓库根目录运行 `npm --prefix web run build:assistant`，进入 `api/` 执行 `.venv/Scripts/python.exe -m app.assistant_trial --enable --web`，访问 [127.0.0.1:8011](http://127.0.0.1:8011/)。先用 `GET /api/v1/assistant/quota` 核对余量，再带游客 Cookie 和唯一的 `Idempotency-Key` 调用 `POST /api/v1/assistant/suggest`。默认用内存，也可连接[独立计次库](./migrations/README.md#quota)。可在[聊天面板](./ASSISTANT.md#chat)补齐、比较或放置候选。固定样本模拟，不访问真实模型或账号。常规 API、游客、回放及账号试用服务均不挂载这两个接口。
 
-**[I04–I05 账号会话试用版](./ACCOUNT.md#conversations)**　独立构建 `npm --prefix web run build:conversation`。使用模拟收件箱和一次性 PostgreSQL，启动时加 `--conversations --stage write`。登录后切到账号号码单，可继续或删除普通会话，或开启不存档的临时对话。此构建的助手使用 `/api/v1/me/conversations` 系列接口。 普通对话可主动开启[长期偏好](./ACCOUNT.md#preferences)，开关和选号偏好通过 `/api/v1/me/preferences` 分开确认。
+**[I04–I06 账号会话试用版](./ACCOUNT.md#conversations)**　独立构建 `npm --prefix web run build:conversation`。使用模拟收件箱和一次性 PostgreSQL，启动时加 `--conversations --stage write`。登录后切到账号号码单，可继续或删除普通会话，或开启不存档的临时对话。此构建的助手使用 `/api/v1/me/conversations` 系列接口。普通对话可主动开启[长期偏好](./ACCOUNT.md#preferences)，开关和选号偏好通过 `/api/v1/me/preferences` 分开确认。临时对话支持[本次只读授权](./ACCOUNT.md#temporary-memory)，不会修改长期偏好。
 
 **U03–U09 登录、选号、同步与导入**　[账号试用与验收](./ACCOUNT.md)使用单独的账号构建、模拟收件箱和隔离数据库。完整 OpenAPI 另外描述 `/auth/code`、`/auth/verify`、`/auth/register`、`/session` 及 `/me` 下的号码单、[历史查询与删除](./ACCOUNT.md#deletion)、变化游标、草稿、收藏、分析和[游客记录导入](./ACCOUNT.md#import)接口，包含[逐项结果与原请求重试](./ACCOUNT.md#retry)。账号路由仅在显式注入对应服务时开放。以下常规开发和游客服务不提供登录。
 

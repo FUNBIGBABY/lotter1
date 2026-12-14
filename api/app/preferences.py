@@ -1,4 +1,4 @@
-"""Short transactions for opt-in account memory. Temporary chats never enter this module."""
+"""Short transactions for opt-in account memory. Authorized temporary chats have read-only access."""
 
 from __future__ import annotations
 
@@ -74,6 +74,15 @@ def _replace(conn: Connection, user: UUID, items: list[Preference]) -> None:
 class PreferenceStore:
     store: SheetStore
     user: UUID
+
+    def recheck(self, version: int, guard: Callable[[], None]) -> None:
+        """Verify a temporary read again without fetching the numbers a second time."""
+        try:
+            with self.store._transaction(self.user) as conn:
+                check_memory(conn, self.user, version)
+                guard()
+        except SheetError:
+            raise unavailable() from None
 
     def state(self, request_id: UUID, guard: Callable[[], None], *, update: PreferenceUpdate | None = None,
               expected: int | None = None) -> PreferenceState:

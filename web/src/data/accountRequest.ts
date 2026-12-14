@@ -1,7 +1,8 @@
 // Account requests must never follow a redirect or reuse a cached response.
 export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   csrf: string | undefined, input: object | undefined, signal: AbortSignal | undefined,
-  failure: (code?: string, retryAfter?: number) => Error, idempotencyKey?: string): Promise<T> {
+  failure: (code?: string, retryAfter?: number) => Error,
+  options: { idempotencyKey?: string; keepalive?: boolean } = {}): Promise<T> {
   const controller = new AbortController()
   signal?.throwIfAborted()
   const cancel = () => controller.abort()
@@ -10,10 +11,11 @@ export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | '
   try {
     const response = await fetch('/api/v1/' + path, {
       signal: controller.signal, method, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      keepalive: options.keepalive,
       headers: {
         ...(input ? { 'Content-Type': 'application/json' } : {}),
         ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
       },
       body: input ? JSON.stringify(input) : undefined,
     })

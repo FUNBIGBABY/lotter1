@@ -17,6 +17,7 @@ from .preferences import PreferenceStore, add_preference_routes
 from .service import ApiError
 from .sheet_store import SheetStore
 from .sheets import account
+from .temporary_memory import TemporaryGrants, add_temporary_memory_routes, owner_digest
 
 PREFIX = "/api/v1/me/conversations"
 
@@ -26,6 +27,8 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
     router = APIRouter(prefix=PREFIX, route_class=AccountRoute, responses={
         status: {"model": AuthFailure} for status in (403, 404, 409, 422, 500, 503)
     })
+    grants = TemporaryGrants()
+    add_temporary_memory_routes(router, auth, sheets, grants)
 
     def identity(request: Request, csrf: str, **query: int | None) -> ConversationStore:
         if any(value is not None and request.query_params.get(key, str(value)) != str(value)
@@ -54,6 +57,9 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             # Reject stale or foreign history before spending any budget. Recheck under the write lock.
             await run_in_threadpool(history.check, body.conversation_id, body.base_version)
         epoch = service.runtime.epoch
+        preferences = PreferenceStore(history.store, history.user)
+        key = body.temporary_grant
+        owner = owner_digest(history.user, x_csrf_token) if key else None
 
         def guard():
             # Recheck after generation and any write-lock wait. A session may have been revoked.
@@ -61,17 +67,25 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
                 raise AuthError("SESSION_CHANGED")
             if epoch != service.runtime.epoch or not service.runtime.enabled:
                 raise ApiError(503, "ASSISTANT_DISABLED", "模拟助手已停用，仍可手选与存图")
+            if key:
+                grants.require(key, owner, body.memory_version)
+
+        def recheck():
+            preferences.recheck(body.memory_version, guard)
 
         suggestion, memory = body.suggestion, None
         if body.memory_version is not None:
-            snapshot = await run_in_threadpool(PreferenceStore(history.store, history.user).state,
-                                               request.state.request_id, guard, expected=body.memory_version)
+            if key:
+                grants.require(key, owner, body.memory_version)
+            snapshot = await run_in_threadpool(preferences.state, request.state.request_id, guard,
+                                               expected=body.memory_version)
             suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
-        async with service.suggest(request, suggestion, history.subject(), idempotency_key) as result:
+        async with service.suggest(request, suggestion, history.subject(), idempotency_key,
+                                   before_generate=recheck if key else None) as result:
             if body.mode == "ordinary":
                 summary = await run_in_threadpool(history.append, body, result, guard, memory=memory)
             else:
-                await run_in_threadpool(guard)
+                await run_in_threadpool(recheck if key else guard)
                 summary = None
             return ConversationReply(request_id=request.state.request_id, conversation=summary, result=result,
                                      memory=memory)
