@@ -38,6 +38,19 @@ describe('本机号码单和草稿', () => {
     expect(changed.draft).toBe(two.draft)
   })
 
+  it('同期只对正式选注去重，草稿和不同名称的收藏可以使用相同的组合', () => {
+    const added = successful(saveEntry(book, draft))
+    const reversed = { ...first, reds: [...first.reds].reverse() }
+    expect(saveEntry(added, { pick: reversed, origin: 'random' })).toBe('这组号码已在本期号码单中')
+    const duplicate = { ...added.picks[0], id: 'duplicate', origin: 'random' as const }
+    expect(() => validateBook({ ...added, picks: [...added.picks, duplicate] })).toThrow('本机选号记录无效')
+    const saved = successful(saveFavorite({ ...added, draft }, '周二', first))
+    const more = successful(saveFavorite(saved, '周四', reversed))
+    expect(more.favorites.map(item => item.name)).toEqual(['周二', '周四'])
+    expect(more.draft).toBe(draft)
+    expect(successful(saveEntry(emptyBook('2026144'), draft)).picks[0]).toMatchObject(first)
+  })
+
   it('收藏命名去除空白，允许独立修改名称和号码，调用后修改草稿不污染原值', () => {
     const added = successful(saveEntry(book, draft))
     const saved = successful(saveFavorite(added, '  常用  ', added.picks[0]))

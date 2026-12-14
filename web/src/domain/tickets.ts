@@ -7,18 +7,26 @@ export type Hits = { reds: readonly number[]; blue: boolean }
 
 // Validate at the boundary. Sorting a copy keeps the original draft and past snapshots intact.
 export function toTicket(pick: Selection): Ticket | null {
-  if (pick.reds.length !== 6 || pick.blue === null || !Number.isInteger(pick.blue)
+  if (!Array.isArray(pick?.reds) || pick.reds.length !== 6 || pick.blue === null || !Number.isInteger(pick.blue)
     || pick.blue < 1 || pick.blue > 16) return null
   const reds = [...pick.reds].sort((a, b) => a - b)
   if (reds.some((n, i) => !Number.isInteger(n) || n < 1 || n > 33 || n === reds[i - 1])) return null
   return { reds, blue: pick.blue }
 }
 
+export function ticketKey(pick: Selection): string | null {
+  const ticket = toTicket(pick)
+  return ticket ? ticket.reds.join(',') + '+' + ticket.blue : null
+}
+
+export function ticketIndex(sheet: Sheet, code: string, pick: Selection): number {
+  if (sheet.code !== code) return -1
+  const key = ticketKey(pick)
+  return key === null ? -1 : sheet.picks.findIndex(entry => entry.blue === pick.blue && ticketKey(entry) === key)
+}
+
 export function containsTicket(sheet: Sheet, code: string, pick: Ticket) {
-  if (sheet.code !== code) return false
-  const key = (entry: Ticket) => toTicket(entry)?.reds.join(',')
-  const reds = key(pick)
-  return reds !== undefined && sheet.picks.some(p => p.blue === pick.blue && key(p) === reds)
+  return ticketIndex(sheet, code, pick) !== -1
 }
 
 // Accept only a validated, matching draw. Never change the saved sheet on a correction.

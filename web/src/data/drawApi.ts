@@ -1,6 +1,6 @@
 import { hasResult, type Draw } from '../domain/draw'
 import type { components, operations } from './api.generated'
-import type { ReadonlyDataset } from './draws'
+import type { DrawDataset, ReadonlyDataset } from './draws'
 
 type Api = components['schemas']
 type Issue = Api['Issue']
@@ -8,6 +8,7 @@ type Query = operations['getDraws']['parameters']['query']
 
 class Changed extends Error {}
 export class DrawFailure extends Error {}
+export class IssueWriteError extends Error {}
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw new DrawFailure('期次或号码未通过校验，请稍后重试。')
@@ -49,17 +50,50 @@ async function request<T>(url: string, signal: AbortSignal): Promise<T> {
   return res.json()
 }
 
+function currentIssue(state: Api['State']) {
+  const { source, generation, current_issue: current } = state
+  const now = instant(state.server_now)
+  check((source === 'sample' || source === 'snapshot') && Number.isSafeInteger(generation) && generation > 0)
+  if (current === null) return null
+  const next = draw(current)
+  const cutoff = instant(current.cutoff_at)
+  check(current.schedule_state === 'verified' && current.result_state === 'pending' &&
+    instant(current.selection_from) <= now && now < cutoff)
+  return { next, remaining: cutoff - now }
+}
+
+// Preflight a confirmed-sheet mutation. Only public issue metadata is requested.
+// The callback rechecks elapsed time after waiting for the IndexedDB transaction.
+export async function checkSheetWindow(data: DrawDataset): Promise<() => void> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 6000)
+  const started = performance.now()
+  try {
+    const state = await request<Api['State']>('/api/v1/state', controller.signal)
+    const active = currentIssue(state)
+    if (!active || state.source !== data.source || active.next.code !== data.next.code ||
+      active.next.date !== data.next.date || state.generation < data.generation) {
+      throw new IssueWriteError('期次安排已变化，本期号码单未修改。请刷新核对当前期。')
+    }
+    // The development sample clock is frozen until the next simulated phase.
+    return () => {
+      if (state.source === 'snapshot' && performance.now() - started >= active.remaining) {
+        throw new IssueWriteError('已到本期截止时间，号码单未修改。请刷新核对当前期。')
+      }
+    }
+  } catch (error) {
+    if (error instanceof IssueWriteError) throw error
+    throw new IssueWriteError('暂时无法核实当前期，号码单未修改。请检查连接后重试。')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function loadWindow(signal: AbortSignal): Promise<ReadonlyDataset> {
   const state = await request<Api['State']>('/api/v1/state', signal)
-  const { source, generation, server_now: serverNow, history_count: count, current_issue: current } = state
-  const now = instant(serverNow)
-  check((source === 'sample' || source === 'snapshot') && Number.isSafeInteger(generation) && generation > 0)
+  const { source, generation, server_now: serverNow, history_count: count } = state
+  const next = currentIssue(state)?.next ?? null
   check(Number.isInteger(count) && count >= 0 && count <= 100)
-  const next = current === null ? null : draw(current)
-  if (current) {
-    check(current.schedule_state === 'verified' && current.result_state === 'pending' &&
-      instant(current.selection_from) <= now && now < instant(current.cutoff_at))
-  }
   const latest = state.latest_draw === null ? null : draw(state.latest_draw)
   if (latest) check(hasResult(latest))
   const pending = new Map<string, Draw>()

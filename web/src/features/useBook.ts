@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookConflictError, readBook, writeBook } from '../data/bookStore'
+import { checkSheetWindow, IssueWriteError } from '../data/drawApi'
+import type { DrawDataset } from '../data/draws'
 import { emptyBook, hasDraft, newId, saveEntry, type Book } from '../domain/book'
 import { createHistory, type History } from '../domain/picker'
 
@@ -13,11 +15,13 @@ function restoreHistory(book: Book): History {
   return history
 }
 
-export function useBook(code: string) {
+export function useBook(dataset: DrawDataset) {
+  const code = dataset.next.code
   const [book, setBook] = useState(() => emptyBook(code))
   const [history, setHistory] = useState(() => createHistory())
   const [status, setStatus] = useState<Status>('loading')
   const [busy, setBusy] = useState(false)
+  const [issueError, setIssueError] = useState('')
   const [removal, setRemoval] = useState<Removal | null>(null)
   const [other, setOther] = useState<Book | null>(null)
   const committed = useRef<Book | null>(null)
@@ -56,7 +60,10 @@ export function useBook(code: string) {
       const { version, favoritesVersion } = committed.current
       const data = { ...next, version, favoritesVersion }
       try {
-        const saved = await writeBook(data, scope)
+        const guard = scope === 'sheet' && dataset.source !== 'offline'
+          ? await checkSheetWindow(dataset) : undefined
+        const saved = await writeBook(data, scope, guard)
+        if (scope === 'sheet') setIssueError('')
         if (scope === 'favorites') data.favoritesVersion = saved
         else data.version = saved
         committed.current = data
@@ -67,7 +74,14 @@ export function useBook(code: string) {
         }
         return true
       } catch (error) {
-        if (error instanceof BookConflictError) {
+        if (error instanceof IssueWriteError) {
+          // Only the sheet operation failed. Earlier draft saves are still valid.
+          setBook(committed.current)
+          setDirty(false)
+          setIssueError(error.message)
+          queue.current = Promise.resolve(true)
+          setStatus(version || favoritesVersion ? 'saved' : 'ready')
+        } else if (error instanceof BookConflictError) {
           const latest = await readBook(code).catch(() => null)
           setOther(latest)
           setStatus(latest ? 'conflict' : 'failed')
@@ -130,7 +144,8 @@ export function useBook(code: string) {
     try {
       const latest = await readBook(code)
       const previous = committed.current
-      if (latest.version !== (previous?.version ?? 0) || latest.favoritesVersion !== (previous?.favoritesVersion ?? 0)) {
+      if ((previous && latest.sourceId !== previous.sourceId) || latest.version !== (previous?.version ?? 0)
+        || latest.favoritesVersion !== (previous?.favoritesVersion ?? 0)) {
         setOther(latest)
         setStatus('conflict')
       } else if (dirty) {
@@ -154,32 +169,31 @@ export function useBook(code: string) {
   async function resolve(keepDraft: boolean) {
     if (!other || blocked) return
     setBusy(true)
-    if (!keepDraft) {
-      try {
-        // Another tab may have changed the sheet again during comparison.
-        load(await readBook(code))
-      } catch {
-        setOther(null)
-        setStatus('failed')
-      } finally {
-        setBusy(false)
+    try {
+      const latest = await readBook(code)
+      if (!keepDraft) return load(latest)
+      // Independent favorite changes can be adopted. A new sheet needs a fresh comparison.
+      if (latest.sourceId !== other.sourceId || latest.version !== other.version) {
+        setOther(latest)
+        return
       }
-      return
+      const merged = { ...latest, draft: book.draft }
+      committed.current = latest
+      setOther(null)
+      setRemoval(null)
+      setBook(merged)
+      queue.current = Promise.resolve(true)
+      await enqueue(merged, 'draft')
+    } catch {
+      setOther(null)
+      setStatus('failed')
+    } finally {
+      setBusy(false)
     }
-    // Explicitly adopt the newer sheet and favorites. Compare versions again
-    // when saving this page's draft in case another tab has since edited it.
-    const merged = { ...other, draft: book.draft }
-    committed.current = other
-    setOther(null)
-    setRemoval(null)
-    setBook(merged)
-    queue.current = Promise.resolve(true)
-    await enqueue(merged, 'draft')
-    setBusy(false)
   }
 
   return { book, history, status, blocked, warning, change, commit, confirm, remove, undoRemoval,
-    removal, other, retry, resolve, dirty }
+    removal, other, retry, resolve, dirty, issueError }
 }
 
 export type BookControls = ReturnType<typeof useBook>

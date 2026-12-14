@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { previewHistory, previewNext } from '../data/preview'
 import { createPreviewClock, events } from '../../../fixtures/preview-clock'
-import { checkSheet, containsTicket, parseSample, toTicket } from './tickets'
+import { checkSheet, containsTicket, parseSample, ticketIndex, ticketKey, toTicket } from './tickets'
 
 const draw = previewHistory.at(-1)!
 const first = { reds: [1, 5, 8, 15, 23, 30], blue: 8 }
@@ -15,8 +15,22 @@ describe('号码单', () => {
     expect(containsTicket(single, draw.code, first)).toBe(true)
     expect(containsTicket(single, draw.code, other)).toBe(false)
     expect(containsTicket(single, previewNext.code, first)).toBe(false)
+    expect(ticketKey(reversed)).toBe(ticketKey(first))
+    expect(ticketKey(other)).not.toBe(ticketKey(first))
+    expect(ticketIndex(single, draw.code, other)).toBe(-1)
+    expect(ticketIndex(single, previewNext.code, first)).toBe(-1)
+    expect(ticketIndex(sheet, draw.code, other)).toBe(1)
+    expect(ticketIndex(sheet, draw.code, reversed)).toBe(0)
     expect(toTicket(reversed)).toEqual(first)
     expect(reversed.reds[0]).toBe(30)
+  })
+  it('只定位第一条有效匹配，红蓝互换后不再重复', () => {
+    const swapped = { reds: [1, 5, 9, 15, 23, 30], blue: 8 }
+    expect(ticketKey(swapped)).not.toBe(ticketKey(other))
+    expect(ticketIndex(sheet, draw.code, swapped)).toBe(-1)
+    const rows = { ...sheet, picks: [{ reds: [], blue: 8 }, reversed, first] }
+    expect(ticketIndex(rows, draw.code, first)).toBe(1)
+    expect(ticketIndex(rows, draw.code, { reds: [], blue: 8 })).toBe(-1)
   })
   it('拒绝不完整、重复或非法球号', () => {
     for (const pick of [
@@ -24,7 +38,11 @@ describe('号码单', () => {
       { ...first, blue: 1.2 }, { ...first, reds: [1,2,3,4,5,5] },
       { ...first, reds: [0,1,2,3,4,5] }, { ...first, reds: [2,3,4,5,6,34] },
       { ...first, reds: [1,2,3,4,5] }, { ...first, reds: [1,2,3,4,5,NaN] },
-    ]) expect(toTicket(pick)).toBeNull()
+    ]) {
+      expect(toTicket(pick)).toBeNull()
+      expect(ticketKey(pick)).toBeNull()
+      expect(ticketIndex(sheet, draw.code, pick)).toBe(-1)
+    }
   })
   it('A12 逐注分色核对，红 08 不能因蓝 08 开出而计入', () => {
     expect(draw.code).toBe('2026142')

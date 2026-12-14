@@ -32,7 +32,8 @@ export function BookStatus({ controls, inDialog = false }: { controls: BookContr
     return <span data-testid="book-status" className="book-status"><Icon size={14} />{labels[status]}</span>
   }
   return <div data-testid={inDialog ? undefined : 'book-status'} className="book-warning" role="alert">
-    <div><AlertCircle size={16} />{labels[status]}</div>
+    <div><AlertCircle size={16} />{other && book.sourceId && other.sourceId !== book.sourceId
+      ? '本机存储已重建，本页更改未保存。' : labels[status]}</div>
     {inDialog && other ? <p>可先复制输入的内容，再关闭面板，在选号栏下方选择要保留的记录。</p>
       : other ? <>
         {dirty && <div className="compare-drafts">

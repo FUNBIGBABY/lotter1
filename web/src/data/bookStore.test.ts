@@ -20,19 +20,19 @@ const stored = { visitor, header, drafts: [scratch], picks: [second, first], fav
 describe('本机选号记录', () => {
   it('按确认顺序还原，单独保存草稿不改变选注与收藏版本', () => {
     expect(decodeBook(code, stored)).toEqual({
-      code, version: 4, favoritesVersion: 1, draft, picks: [entry, other], favorites: [favorite],
+      code, sourceId: 'local', version: 4, favoritesVersion: 1, draft, picks: [entry, other], favorites: [favorite],
     })
   })
 
   it('其他期仅共享收藏，已清空的本期和收藏仍保留各自版本', () => {
     const next = '2026144'
     expect(decodeBook(next, { visitor, drafts: [], picks: [], favorites: [saved] })).toEqual({
-      ...emptyBook(next), favoritesVersion: 1, favorites: [favorite],
+      ...emptyBook(next), sourceId: 'local', favoritesVersion: 1, favorites: [favorite],
     })
     expect(decodeBook(code, {
       header: { ...header, count: 0, draftId: null }, visitor: { ...visitor, count: 0 },
       drafts: [], picks: [], favorites: [],
-    })).toEqual({ ...emptyBook(code), version: 4, favoritesVersion: 1 })
+    })).toEqual({ ...emptyBook(code), sourceId: 'local', version: 4, favoritesVersion: 1 })
   })
 
   it('草稿缺失、错期、标识不匹配或版本过期时拒绝恢复', () => {

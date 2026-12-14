@@ -1,4 +1,4 @@
-import { emptyBook, validateBook, type Book, type Entry, type Favorite } from '../domain/book'
+import { emptyBook, validateBook, validateLibrary, type Book, type Entry, type Favorite, type Library } from '../domain/book'
 import { transact } from './database'
 
 export class BookConflictError extends Error {
@@ -49,10 +49,13 @@ function ordered<T>(rows: Row<T>[], version: number, count: number): T[] {
   })
 }
 
-function favoritesFor(visitor: Visitor, rows: Row<Favorite>[]) {
+function libraryFor(visitor: Visitor, rows: Row<Favorite>[]): Library {
   if (!visitor || visitor.key !== 'visitor' || !validStamp(visitor)
     || typeof visitor.sourceId !== 'string' || !visitor.sourceId.trim()) throw new Error('本机来源记录无效')
-  return ordered(rows, visitor.version, visitor.count)
+  const library = { sourceId: visitor.sourceId, favoritesVersion: visitor.version,
+    favorites: ordered(rows, visitor.version, visitor.count) }
+  validateLibrary(library)
+  return library
 }
 
 export function decodeBook(code: string, { visitor, header, drafts, picks, favorites }: StoredBook): Book {
@@ -61,7 +64,7 @@ export function decodeBook(code: string, { visitor, header, drafts, picks, favor
     code, version: header?.version ?? 0,
     draft: draftFor(code, header, drafts),
     picks: ordered(picks, header?.picksVersion ?? 0, header?.count ?? 0),
-    favorites: favoritesFor(visitor, favorites), favoritesVersion: visitor.version,
+    ...libraryFor(visitor, favorites),
   }
   validateBook(book)
   return book
@@ -90,7 +93,17 @@ function nextStamp(version: number, expected: number): Stamp {
   return { schemaVersion: 1, version: version + 1, updatedAt: Date.now() }
 }
 
-function writeFavorites(book: Book) {
+// A trial has no issue key. Explicitly opening the library only reads these two stores.
+export function readFavorites(): Promise<Library> {
+  return transact(['meta', 'favorites'], 'readonly', tx => {
+    const visitor = tx.objectStore('meta').get('visitor')
+    const rows = tx.objectStore('favorites').getAll()
+    return { last: rows, apply: () => libraryFor(visitor.result, rows.result) }
+  })
+}
+
+export function writeFavorites(book: Library) {
+  validateLibrary(book)
   return transact(['meta', 'favorites'], 'readwrite', tx => {
     const meta = tx.objectStore('meta')
     const favorites = tx.objectStore('favorites')
@@ -99,11 +112,11 @@ function writeFavorites(book: Book) {
     return {
       last: rows,
       apply() {
-        const previous = favoritesFor(visitor.result, rows.result)
-        validateBook({ ...emptyBook(book.code), favorites: previous })
+        const previous = libraryFor(visitor.result, rows.result)
+        if (previous.sourceId !== book.sourceId) throw new BookConflictError()
         const stamp = nextStamp(visitor.result.version, book.favoritesVersion)
         meta.put({ ...visitor.result, ...stamp, count: book.favorites.length })
-        previous.forEach(item => favorites.delete(item.id))
+        previous.favorites.forEach(item => favorites.delete(item.id))
         book.favorites.forEach((data, position) => favorites.add({ ...stamp, position, data }))
         return stamp.version
       },
@@ -113,12 +126,14 @@ function writeFavorites(book: Book) {
 
 // Draft changes advance the issue version without rewriting the confirmed entries.
 // Sheet changes atomically replace the ordered entries and consume only this draft.
-export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorites'): Promise<number> {
+export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorites',
+  checkWindow?: () => void): Promise<number> {
   validateBook(book)
   if (scope === 'favorites') return writeFavorites(book)
   const { code, draft } = book
-  const stores = scope === 'sheet' ? ['sheets', 'drafts', 'picks'] : ['sheets', 'drafts']
+  const stores = scope === 'sheet' ? ['meta', 'sheets', 'drafts', 'picks'] : ['meta', 'sheets', 'drafts']
   return transact(stores, 'readwrite', tx => {
+    const visitor = tx.objectStore('meta').get('visitor')
     const sheets = tx.objectStore('sheets')
     const drafts = tx.objectStore('drafts')
     const picks = scope === 'sheet' ? tx.objectStore('picks') : null
@@ -128,6 +143,7 @@ export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorite
     return {
       last: savedPicks ?? savedDrafts,
       apply() {
+        if (!book.sourceId || visitor.result?.sourceId !== book.sourceId) throw new BookConflictError()
         const current: Header | undefined = header.result
         const previous = draftFor(code, current, savedDrafts.result)
         const stamp = nextStamp(current?.version ?? 0, book.version)
@@ -135,6 +151,7 @@ export async function writeBook(book: Book, scope: 'draft' | 'sheet' | 'favorite
         const picksVersion = current?.picksVersion ?? 0
         const entries = savedPicks ? ordered<Entry>(savedPicks.result, picksVersion, count) : []
         validateBook({ ...emptyBook(code), draft: previous, picks: entries })
+        if (picks) checkWindow?.()
         if (previous) drafts.delete(previous.id)
         if (draft) drafts.add({ ...stamp, code, data: draft })
         if (picks) {

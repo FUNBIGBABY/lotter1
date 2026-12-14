@@ -1,12 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowUpRight, ChevronRight, FlaskConical, PencilLine, Plus, Star, Tickets, Trash2, Undo2,
+  ArrowDown, ArrowUpRight, ChevronRight, CopyCheck, FlaskConical, PencilLine, Plus, Star, Tickets, Trash2, Undo2,
 } from 'lucide-react'
 import { digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { ExportSheet } from '../domain/exportSheet'
-import { maxName, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
-import { parseSample, toTicket, type Ticket } from '../domain/tickets'
+import { maxName, saveEntry, saveFavorite, type Book, type Entry, type Favorite } from '../domain/book'
+import { parseSample, ticketIndex, toTicket, type Ticket } from '../domain/tickets'
 import type { BookControls } from './useBook'
 import { BookStatus } from './BookStatus'
 import { Dialog } from './PreviewDialog'
@@ -14,10 +14,10 @@ import { Numbers } from './Numbers'
 import { ExportButtons, SheetPreview } from './SheetExport'
 import { TicketCheck } from './TicketCheck'
 
-type FormView =
-  | { page: 'edit'; entry: Entry }
+export type FavoriteForm =
   | { page: 'favorite'; entry?: Ticket; from: 'tickets' | 'favorites' }
   | { page: 'editFavorite'; entry: Favorite }
+type FormView = { page: 'edit'; entry: Entry } | FavoriteForm
 export type BookView = { page: 'tickets' | 'favorites' | 'check' }
   | { page: 'export'; sheet: ExportSheet } | FormView
 type Props = {
@@ -43,7 +43,7 @@ function UndoRemoval({ controls, favorites = false }: { controls: BookControls; 
   </div>
 }
 
-function TicketRows({ controls, review, show, dialog = false }: Props & { dialog?: boolean }) {
+function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: Props & { dialog?: boolean; duplicate?: number }) {
   const { book, blocked, warning, remove } = controls
   const favorites = new Set(book.favorites.map(format))
   return <>
@@ -51,7 +51,8 @@ function TicketRows({ controls, review, show, dialog = false }: Props & { dialog
     {book.picks.map((entry, i) => {
       const label = '第' + (i + 1) + '注'
       const starred = favorites.has(format(entry))
-      return <div key={entry.id} className="book-row" data-testid={dialog ? 'ticket-entry' : 'saved-ticket'}>
+      return <div key={entry.id} className="book-row" data-testid={dialog ? 'ticket-entry' : 'saved-ticket'}
+        id={dialog ? undefined : 'entry-' + i} tabIndex={dialog ? undefined : -1} data-duplicate={duplicate === i}>
         <div className="book-meta">
           <strong>第 {digits(i + 1)} 注</strong><span>{origins[entry.origin]}</span>
         </div>
@@ -87,32 +88,56 @@ function BookLinks({ controls, show, next }: Props) {
 
 export function BookShelf(props: Props) {
   const { controls } = props
-  const { book, warning } = controls
+  const { book, warning, issueError } = controls
+  const duplicate = ticketIndex(book, book.code, controls.history.present.pick)
+  function locate() {
+    const entry = document.getElementById('entry-' + duplicate)
+    entry?.focus({ preventScroll: true })
+    entry?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }
   return <section className="surface book-shelf" aria-label="已确认号码">
+    {duplicate >= 0 && <div className="duplicate-hint" data-testid="duplicate-hint" aria-live="polite">
+      <CopyCheck size={16} /><span>与本期第 {digits(duplicate + 1)} 注重复，请调整号码</span>
+      <button type="button" onClick={locate}>查看原注<ArrowDown size={14} /></button>
+    </div>}
+    {issueError && <p className="book-warning" role="alert">{issueError}</p>}
     {warning && <BookStatus controls={controls} />}
     <div className="book-head">
       <h2><Tickets size={19} />本期号码单<span>{book.picks.length} 注</span></h2>
       {!warning && <BookStatus controls={controls} />}
       <BookLinks {...props} />
     </div>
-    <TicketRows {...props} />
+    <div className="sheet-info"><strong>第 {book.code} 期</strong><span>{props.next.date} 开奖</span>
+      <span>仅保存在本浏览器，清除网站数据后无法找回</span>
+    </div>
+    <TicketRows {...props} duplicate={duplicate} />
     {!book.picks.length && controls.removal?.scope !== 'sheet' && <p className="shelf-empty">选满 6 个红球和 1 个蓝球，点击「加入号码单」即可保存到这里。</p>}
   </section>
 }
 
-function Favorites({ controls, show, review }: Props) {
-  const { book, blocked, warning, remove, history } = controls
-  const current = toTicket(history.present.pick)
+type FavoriteProps = {
+  favorites: readonly Favorite[]
+  current: Ticket | null
+  blocked: boolean
+  warning: boolean
+  trial?: boolean
+  show: (form: FavoriteForm) => void
+  review: (item: Favorite) => void
+  remove: (id: string) => void
+  children?: ReactNode
+}
+
+export function Favorites({ favorites, current, show, review, remove, blocked, warning, trial, children }: FavoriteProps) {
   return <>
     <div className="book-head">
-      <p>共 {book.favorites.length} 组 · 使用后填入草稿</p>
+      <p>共 {favorites.length} 组 · 使用后填入{trial ? '临时试选' : '草稿'}</p>
       <button className="check-open" disabled={blocked || warning}
         onClick={() => show({ page: 'favorite', from: 'favorites', entry: current ?? undefined })}>
         <Plus size={15} />{current ? '收藏当前选号' : '新增常用号码'}
       </button>
     </div>
-    <UndoRemoval controls={controls} favorites />
-    {book.favorites.map((favorite, i) => {
+    {children}
+    {favorites.map((favorite, i) => {
       const label = '收藏第' + (i + 1) + '组'
       return <div className="book-row favorite-row" key={favorite.id} data-testid="favorite-entry">
         <strong>{favorite.name}</strong>
@@ -123,48 +148,53 @@ function Favorites({ controls, show, review }: Props) {
           <button title="编辑收藏" aria-label={'编辑' + label} disabled={blocked || warning}
             onClick={() => show({ page: 'editFavorite', entry: favorite })}><PencilLine /></button>
           <button title="删除收藏" aria-label={'删除' + label} disabled={blocked || warning}
-            onClick={() => remove(favorite.id, 'favorites')}><Trash2 /></button>
+            onClick={() => remove(favorite.id)}><Trash2 /></button>
         </div>
       </div>
     })}
-    {!book.favorites.length && <p className="library-empty">还没有常用号码。可以直接新增，或点号码旁的星标收藏。</p>}
+    {!favorites.length && <p className="library-empty">还没有常用号码。可以直接新增，也可以收藏选满的一组号码。</p>}
+    <p className="library-note">常用号码可跨期使用，仅保存在当前浏览器。清除网站数据后无法找回。</p>
   </>
 }
 
-function EditForm({ controls, form, show }: Pick<Props, 'controls' | 'show'> & { form: FormView }) {
-  const { book, blocked, commit, warning } = controls
+type EditorProps = {
+  form: FormView
+  book?: Book
+  blocked: boolean
+  warning: boolean
+  back: () => void
+  save: (ticket: Ticket, name: string) => Promise<string>
+  done: () => void
+}
+
+export function EditForm({ form, book, blocked, warning, back, save, done }: EditorProps) {
+  const element = useRef<HTMLFormElement>(null)
   const [value, setValue] = useState(() => form.entry ? format(form.entry) : '')
   const [name, setName] = useState(() => form.page === 'editFavorite' ? form.entry.name : '')
   const [error, setError] = useState('')
   const ticket = parseSample(value)
   const editingTicket = form.page === 'edit'
+  const duplicate = book && editingTicket && ticket ? ticketIndex(book, book.code, ticket) : -1
   const isNew = form.page === 'favorite'
-  const back = () => show({ page: isNew ? form.from : editingTicket ? 'tickets' : 'favorites' })
 
   async function submit() {
+    if (blocked || warning) return
     if (!ticket) return setError('请输入 6 个不同的红球（01–33）和 1 个蓝球（01–16）')
-    if (editingTicket) {
-      const origin = format(ticket) === format(form.entry) ? form.entry.origin
-        : form.entry.origin === 'manual' ? 'manual' : 'mixed'
-      const message = await commit(saveEntry(book, { pick: ticket, origin }, form.entry.id), 'sheet')
-      if (message) return setError(message)
-      show({ page: 'tickets' })
-    } else {
-      const next = saveFavorite(book, name, ticket, form.page === 'editFavorite' ? form.entry.id : undefined)
-      const message = await commit(next, 'favorites')
-      if (message) return setError(message)
-      show({ page: 'favorites' })
-    }
+    const message = await save(ticket, name)
+    // The dialog may have been dismissed during the issue check.
+    if (!element.current) return
+    if (message) return setError(message)
+    done()
   }
 
-  return <form className="edit-form" onSubmit={e => { e.preventDefault(); void submit() }}>
+  return <form ref={element} className="edit-form" onSubmit={e => { e.preventDefault(); void submit() }}>
     {!editingTicket && <label>收藏名称
-      <input value={name} placeholder="例如 周末常用" autoComplete="off" maxLength={maxName}
+      <input value={name} readOnly={blocked} placeholder="例如 周末常用" autoComplete="off" maxLength={maxName}
         onChange={e => { setName(e.target.value); setError('') }} />
     </label>}
     {(!isNew || !form.entry) && <>
       <label>组合号码
-        <input type="text" value={value} autoComplete="off" maxLength={60}
+        <input type="text" value={value} readOnly={blocked} autoComplete="off" maxLength={60}
           placeholder="01 05 08 15 23 30 + 08"
           onChange={e => { setValue(e.target.value); setError('') }} />
       </label>
@@ -172,7 +202,8 @@ function EditForm({ controls, form, show }: Pick<Props, 'controls' | 'show'> & {
     </>}
     {ticket && <div className="edit-preview"><Numbers pick={ticket} /></div>}
     <p>{editingTicket ? '仅修改这一注，当前草稿和常用号码保持不变。' : '常用号码单独保存，修改收藏不会改变已确认的号码。'}</p>
-    {error && <p role="alert">{error}</p>}
+    {error ? <p role="alert">{error}</p> : book && editingTicket && duplicate >= 0 && book.picks[duplicate].id !== form.entry.id &&
+      <p role="alert">与本期第 {digits(duplicate + 1)} 注重复，请调整号码</p>}
     <div className="form-actions">
       <button type="button" className="secondary" disabled={blocked} onClick={back}>取消</button>
       <button type="submit" className="primary" disabled={blocked || warning}>{isNew ? '保存收藏' : '保存修改'}</button>
@@ -184,6 +215,15 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
   const { controls, show } = props
   const { book, warning } = controls
   const back = () => show({ page: 'tickets' })
+  function save(form: FormView, ticket: Ticket, name: string) {
+    if (form.page === 'edit') {
+      const origin = format(ticket) === format(form.entry) ? form.entry.origin
+        : form.entry.origin === 'manual' ? 'manual' : 'mixed'
+      return controls.commit(saveEntry(book, { pick: ticket, origin }, form.entry.id), 'sheet')
+    }
+    const next = saveFavorite(book, name, ticket, form.page === 'editFavorite' ? form.entry.id : undefined)
+    return controls.commit(next, 'favorites')
+  }
   if (view.page === 'export') return <Dialog className="export-dialog" title={titles.export} close={close}>
     <SheetPreview sheet={view.sheet} back={back} />
   </Dialog>
@@ -191,6 +231,8 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
     {view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
+        {controls.issueError && (view.page === 'tickets' || view.page === 'edit') &&
+          <div className="book-warning" role="alert">{controls.issueError}</div>}
         {view.page === 'tickets' && <>
           <div className="book-head">
             <p>第 {book.code} 期 · 共 {book.picks.length} 注</p>
@@ -204,10 +246,17 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
         </>}
         {view.page === 'favorites' && <>
           <button className="book-back" onClick={back}>返回号码单</button>
-          <Favorites {...props} />
+          <Favorites favorites={book.favorites} current={toTicket(controls.history.present.pick)} show={show}
+            review={props.review} blocked={controls.blocked} warning={warning}
+            remove={id => controls.remove(id, 'favorites')}>
+            <UndoRemoval controls={controls} favorites />
+          </Favorites>
         </>}
         {(view.page === 'favorite' || view.page === 'edit' || view.page === 'editFavorite') &&
-          <EditForm controls={controls} show={show} form={view} />}
+          <EditForm book={book} form={view} blocked={controls.blocked} warning={warning}
+            save={(ticket, name) => save(view, ticket, name)}
+            done={() => show({ page: view.page === 'edit' ? 'tickets' : 'favorites' })}
+            back={() => show({ page: view.page === 'favorite' ? view.from : view.page === 'edit' ? 'tickets' : 'favorites' })} />}
       </div>}
   </Dialog>
 }

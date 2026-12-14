@@ -7,7 +7,9 @@ import type { DrawDataset, ReadonlyDataset } from './data/draws'
 import type { Entry, Favorite } from './domain/book'
 import { hasResult } from './domain/draw'
 import { createHistory } from './domain/picker'
+import { toTicket } from './domain/tickets'
 import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
+import { TrialFavorites } from './features/TrialFavorites'
 import { useBook, type BookControls } from './features/useBook'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
@@ -29,7 +31,7 @@ function DrawStatus({ data, refresh }: { data: ReadonlyDataset; refresh?: () => 
   const review = data.history.filter(d => d.resultState === 'review')
   return <div className="draw-status">
     {data.next ? <strong>当前试选 第 {data.next.code} 期</strong> :
-      <strong>下期安排待核实，暂停确认。试选和标记仅本页有效。</strong>}
+      <strong>下期安排待核实，暂停确认。试选和标记不会自动保存。</strong>}
     {waiting.length > 0 && <span>第 {waiting.map(d => d.code).join('、')} 期已截止，等待官方结果</span>}
     {review.length > 0 && <span>第 {review.map(d => d.code).join('、')} 期核验中</span>}
     <span className="draw-source">
@@ -51,7 +53,7 @@ export function App({ data, retry }: AppProps) {
 
 // Mount the persistent book only for a known issue. A trial must never open another issue's drafts.
 function IssueWorkspace({ data }: { data: DrawDataset }) {
-  const controls = useBook(data.next.code)
+  const controls = useBook(data)
   return <Workspace data={data} controls={controls} />
 }
 
@@ -62,12 +64,13 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
   const [link, setLink] = useState(true)
   const [zoom, setZoom] = useState(false)
   const [focus, setFocus] = useState(false)
-  const [panel, setPanel] = useState<Panel | BookView | 'archive' | null>(null)
+  const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | null>(null)
   const [trial, setTrial] = useState(() => createHistory())
   const saved = controls?.book.picks ?? []
   const [message, setMessage] = useState('')
   const timer = useRef<number | undefined>(undefined)
-  const picker = usePicker(controls?.history ?? trial, controls?.change ?? setTrial,
+  const changeDraft = controls?.change ?? setTrial
+  const picker = usePicker(controls?.history ?? trial, changeDraft,
     controls?.blocked ?? false, !!panel || !!editor.tool, notify)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -94,14 +97,13 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
   }
 
   function review(item: Entry | Favorite) {
-    if (!controls) return
     setPanel(null)
     if (picker.started || picker.hasRules) {
-      return notify('已有试选或规则，请先清空或加入号码单')
+      return notify(controls ? '已有试选或规则，请先清空或加入号码单' : '已有试选或规则，请先清空后再使用')
     }
     if (editor.tool) analysis.dispatch({ type: 'tool', tool: null })
     picker.changeMode('pick')
-    controls.change(createHistory(item, 'origin' in item ? item.origin : 'manual'))
+    changeDraft(createHistory(item, 'origin' in item ? item.origin : 'manual'))
     requestAnimationFrame(() => document.querySelector('.picker')?.scrollIntoView({ block: 'center', inline: 'nearest' }))
   }
 
@@ -174,14 +176,16 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
             connected={connected} link={link} zoom={zoom} onLink={() => setLink(!link)} />
         </section>
 
-        <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null} addTicket={addTicket} />
+        <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null}
+          addTicket={addTicket} openFavorites={() => setPanel('trialFavorites')} />
         {bookProps && <BookShelf {...bookProps} />}
       </main>
       <footer><ShieldCheck size={14} />{data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
       {panel === 'archive' ? <AnalysisArchive data={data} close={close}
         unsaved={analysis.status === 'unavailable' || analysis.status === 'conflict'} /> :
-        typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
+        panel === 'trialFavorites' ? <TrialFavorites current={toTicket(picker.draft.pick)} review={review} close={close} /> :
+          typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
       {bookProps && panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
     </div>
   )

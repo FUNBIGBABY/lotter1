@@ -1,4 +1,4 @@
-import { Check, Dices, Plus, Trash2, X } from 'lucide-react'
+import { Check, Dices, Plus, Star, Trash2, X } from 'lucide-react'
 import { digits } from '../domain/chart'
 import { LockBadge } from './PickerTools'
 import { lockedBall, type Picker } from './usePicker'
@@ -8,9 +8,10 @@ type Props = {
   code: string | null
   paused: boolean
   addTicket: () => void
+  openFavorites: () => void
 }
 
-export function SelectionBar({ picker, code, paused, addTicket }: Props) {
+export function SelectionBar({ picker, code, paused, addTicket, openFavorites }: Props) {
   const { draft, mode, act, choose, started, filled, hasRules } = picker
   const { reds, blue } = draft.pick
   const totals = '已选 ' + reds.length + ' 个红球，' + Number(!!blue) + ' 个蓝球'
@@ -18,7 +19,7 @@ export function SelectionBar({ picker, code, paused, addTicket }: Props) {
   return <section className="surface selection" aria-label="当前选号" inert={paused}>
     <div className="selection-label">
       <h2>{code ? '本期选号' : '临时试选'}</h2>
-      <span>{code ? '第 ' + code + ' 期' : '仅本页有效'}</span>
+      <span>{code ? '第 ' + code + ' 期' : '可手动收藏'}</span>
     </div>
     <div className="selected-slots" aria-label={totals}>
       {Array.from({ length: 7 }, (_, i) => {
@@ -47,9 +48,9 @@ export function SelectionBar({ picker, code, paused, addTicket }: Props) {
       <button className="secondary" onClick={() => act({ type: 'random' })}>
         <Dices size={18} />{filled ? '换一注' : started ? '随机补齐' : '随机一注'}
       </button>
-      {code && <button className="primary" onClick={addTicket}>
+      {code ? <button className="primary" onClick={addTicket}>
         {filled ? <Check size={18} /> : <Plus size={18} />}加入号码单
-      </button>}
+      </button> : <button className="secondary" onClick={openFavorites}><Star size={16} />常用号码</button>}
     </div>
   </section>
 }

@@ -1,20 +1,23 @@
 import type { Selection } from './chart'
 import type { Draft, Origin } from './picker'
-import { containsTicket, toTicket, type Ticket } from './tickets'
+import { containsTicket, ticketKey, toTicket, type Ticket } from './tickets'
 
 export type Entry = Ticket & { id: string; origin: Origin }
 export type Favorite = Ticket & { id: string; name: string }
-export type Book = {
+export type Library = {
+  sourceId: string | null
+  favoritesVersion: number
+  favorites: readonly Favorite[]
+}
+export type Book = Library & {
   code: string
   version: number
-  favoritesVersion: number
   draft: (Draft & { id: string }) | null
   picks: readonly Entry[]
-  favorites: readonly Favorite[]
 }
 
 export function emptyBook(code: string): Book {
-  return { code, version: 0, favoritesVersion: 0, draft: null, picks: [], favorites: [] }
+  return { code, sourceId: null, version: 0, favoritesVersion: 0, draft: null, picks: [], favorites: [] }
 }
 
 export function newId() {
@@ -47,7 +50,7 @@ export function saveEntry(book: Book, { pick, origin }: Pick<Draft, 'pick' | 'or
   return { ...book, picks: [...book.picks, { ...ticket, id: newId(), origin }], draft: null }
 }
 
-export function saveFavorite(book: Book, name: string, pick: Selection, editId?: string): Book | string {
+export function saveFavorite<T extends Library>(book: T, name: string, pick: Selection, editId?: string): T | string {
   const ticket = toTicket(pick)
   if (!ticket) return '请先选满 6 个红球和 1 个蓝球'
   if (!name.trim() || name.trim().length > maxName) return '请输入 1 至 ' + maxName + ' 个字的收藏名称'
@@ -80,21 +83,36 @@ function validDraft(d: Draft) {
     && hasDraft(d)
 }
 
+function validId(ids: Set<string>, id: string) {
+  if (typeof id !== 'string' || !id.trim() || ids.has(id)) return false
+  ids.add(id)
+  return true
+}
+
+export function validateLibrary({ favorites, favoritesVersion }: Library, ids = new Set<string>()) {
+  if (!Number.isSafeInteger(favoritesVersion) || favoritesVersion < 0 || !Array.isArray(favorites)
+    || !favorites.every(f => validId(ids, f.id) && sorted(f.reds, 33, 6) && toTicket(f)
+      && typeof f.name === 'string' && !!f.name.trim() && f.name.length <= maxName)) {
+    throw new Error('本机常用号码无效')
+  }
+}
+
 // Validate stored data before it can be used as a draft or included in a new transaction.
 export function validateBook(book: Book) {
-  const { code, version, favoritesVersion, draft, picks, favorites } = book
+  const { code, version, draft, picks } = book
   const ids = new Set<string>()
-  const validId = (id: string) => {
-    if (typeof id !== 'string' || !id.trim() || ids.has(id)) return false
-    ids.add(id)
+  const confirmed = new Set<string>()
+  const validRow = (r: Entry) => {
+    if (!validId(ids, r.id) || !sorted(r.reds, 33, 6)) return false
+    const key = ticketKey(r)
+    if (key === null || confirmed.has(key)) return false
+    confirmed.add(key)
     return true
   }
-  const validRow = (r: Entry | Favorite) => validId(r.id) && sorted(r.reds, 33, 6) && !!toTicket(r)
   if (typeof code !== 'string' || !/^\d+$/.test(code)
-    || ![version, favoritesVersion].every(v => Number.isSafeInteger(v) && v >= 0)
-    || !(draft === null || (validId(draft.id) && validDraft(draft)))
-    || !Array.isArray(picks) || !Array.isArray(favorites)
-    || !picks.every(p => validRow(p) && validOrigin(p.origin))
-    || !favorites.every(f => validRow(f) && typeof f.name === 'string'
-      && !!f.name.trim() && f.name.length <= maxName)) throw new Error('本机选号记录无效')
+    || !Number.isSafeInteger(version) || version < 0
+    || !(draft === null || (validId(ids, draft.id) && validDraft(draft)))
+    || !Array.isArray(picks)
+    || !picks.every(p => validRow(p) && validOrigin(p.origin))) throw new Error('本机选号记录无效')
+  validateLibrary(book, ids)
 }
