@@ -65,14 +65,14 @@ function visitorSource(visitor: Visitor): string {
   return visitor.sourceId
 }
 
-function libraryFor(visitor: Visitor, rows: Row<Favorite>[]): Library {
+export function libraryFor(visitor: Visitor, rows: Row<Favorite>[]): Library {
   const library = { sourceId: visitorSource(visitor), favoritesVersion: visitor.version,
     favorites: ordered(rows, visitor.version, visitor.count) }
   validateLibrary(library)
   return library
 }
 
-function decodeSheet(code: string, library: Library, { header, drafts, picks }: StoredSheet): Book {
+export function decodeSheet(code: string, library: Library, { header, drafts, picks }: StoredSheet): Book {
   if (picks.some(row => row.code !== code)) throw new Error('选注与期次不匹配')
   const book = {
     code, version: header?.version ?? 0,

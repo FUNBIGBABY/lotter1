@@ -24,10 +24,17 @@ function failure(code?: string) {
 
 const issue = (code: string) => typeof code === 'string' && /^\d+$/.test(code)
 const uuid = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+// Only imported draft copies have a compound key. Writes still address the
+// primary draft by issue, so a copy can never replace it during a pull.
+export function copyIssue(key: string) {
+  if (typeof key !== 'string') return
+  const parts = key.split(':')
+  if (parts.length === 2 && issue(parts[0]) && uuid(parts[1])) return parts[0]
+}
 function changeOf(change: Api['SyncChange']): Change {
   const { entity, key, version, removed, value } = change
   if (!Number.isSafeInteger(version) || version < 0 || typeof removed !== 'boolean' ||
-    (entity === 'favorite' ? !uuid(key) : !issue(key)) ||
+    (entity === 'favorite' ? !uuid(key) : !issue(key) && !(entity === 'draft' && copyIssue(key))) ||
     (entity !== 'sheet' && removed !== (value === null))) throw failure()
   const record = { entity, key, version, value } as Change
   switch (record.entity) {

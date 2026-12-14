@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import type { ReadonlyDataset } from '../data/draws'
 import { hasResult } from '../domain/draw'
@@ -8,10 +8,11 @@ import { ResultStamp } from './ResultStamp'
 export type Panel = 'history' | 'guide'
 const names = { history: '开奖历史', guide: '使用指南' }
 
-type DialogProps = { title: string; close: () => void; children: ReactNode; className?: string }
+type DialogProps = { title: string; close: () => void; children: ReactNode; className?: string; busy?: boolean }
 const guest = import.meta.env.MODE === 'guest'
-export function Dialog({ title, close, children, className }: DialogProps) {
+export function Dialog({ title, close, children, className, busy }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
   useEffect(() => {
     const element = ref.current!
     element.showModal()
@@ -19,11 +20,12 @@ export function Dialog({ title, close, children, className }: DialogProps) {
   }, [])
 
   return (
-    <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={close}
-      onClick={e => { if (e.target === ref.current) close() }}>
+    <dialog ref={ref} className={className} aria-labelledby={titleId}
+      onCancel={event => { event.preventDefault(); if (!busy) close() }}
+      onClick={e => { if (!busy && e.target === ref.current) close() }}>
       <div className="dialog-header">
-        <h2 id="dialog-title">{title}</h2>
-        <button type="button" onClick={close} aria-label="关闭" className="icon-button"><X size={19} /></button>
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" disabled={busy} onClick={close} aria-label="关闭" className="icon-button"><X size={19} /></button>
       </div>
       {children}
     </dialog>
@@ -57,6 +59,7 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
           <p>「常用号码」里可以命名、修改和使用收藏。试选或使用收藏只会复制到空白草稿，不会改动原记录。请先确认或清空已有草稿。</p>
           {import.meta.env.MODE === 'account' ? <>
             <p>本机号码单和账号号码单各自保留草稿、收藏及标记。账号模式下这些记录会同步，登录时未完成的本机草稿仍在本机。关闭标签页前请确认同步成功。</p>
+            <p>在「我的账号」点「导入本机记录」，勾选后确认才会上传。本机原件会保留。同一期有两份不同草稿时，可以把本机版另存到「导入的草稿」里。</p>
             <p>点刷新图标可读取其他设备的更改。若保存结果不确定，点「重试原操作」核实。若提示版本冲突，请先载入最新号码单，再决定是否修改。截止后可在「账号历史」查看或保存图片。</p>
           </> : <p>记录只保存在当前浏览器和访问地址下，清除网站数据会删除记录。看到「已保存」后再离开。遇到其他页面同时编辑，请比较两边的草稿再决定使用哪一份。</p>}
           {data.source !== 'offline' && <>

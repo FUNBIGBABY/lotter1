@@ -36,7 +36,9 @@ export function usePersonalRecords(sync?: SyncReplica, code?: string) {
     if (!change.value) continue
     if (change.entity === 'favorite') favorites.push({ ...change.value, id: change.key })
     if (change.entity === 'analysis') records.push({ ...change.value, target: change.key, version: change.version })
-    if (change.entity === 'draft' && change.key !== code) older.push({ code: change.key, draft: change.value })
+    if (change.entity === 'draft' && change.key !== code && !change.key.includes(':')) {
+      older.push({ code: change.key, draft: change.value })
+    }
   }
   const analysis: AnalysisSync = {
     loading: snapshot.loading, records,

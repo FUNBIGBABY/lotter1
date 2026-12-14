@@ -1,11 +1,12 @@
-// Run via tests.serve_account --check-sheets only, with a disposable local database.
+// Run via tests.serve_account --check-sheets or --check-imports with a disposable local database.
 import { existsSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
 import { savePersonal, checkReconnect, checkArchive, synced } from './check-sync.mjs'
+import { checkImports } from './check-imports.mjs'
 
-const [engine, origin, inbox] = process.argv.slice(2)
+const [engine, origin, inbox, suite] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
   throw new Error('Run through the isolated account preview')
 }
@@ -15,7 +16,7 @@ async function fixture(action) {
   process.stdout.write(action + '\n')
   expect((await replies.next()).value).toBe('ok')
 }
-const output = 'test-results/sheets-' + engine + '/'
+const output = 'test-results/' + (suite === '--imports' ? 'imports-' : 'sheets-') + engine + '/'
 await mkdir(output, { recursive: true })
 const system = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
 const browser = engine === 'webkit' ? await webkit.launch() :
@@ -46,7 +47,7 @@ async function device(width) {
   await expect(row(p)).toHaveAttribute('data-code', '2026142')
   return p
 }
-async function login(p, address, isNew, hasLocalDraft = false) {
+async function signIn(p, address, isNew) {
   await button(p, '登录').click()
   await p.getByLabel('邮箱', { exact: true }).fill(address + '@example.invalid')
   await button(p, '获取验证码').click()
@@ -55,7 +56,10 @@ async function login(p, address, isNew, hasLocalDraft = false) {
   await code.fill((await readFile(inbox, 'utf8')).trim().split(/\r?\n/)[1])
   await button(p, '验证并继续').click()
   if (isNew) await button(p, '确认创建账号').click()
-  if (!hasLocalDraft) await ready(p)
+}
+async function login(p, address, isNew) {
+  await signIn(p, address, isNew)
+  await ready(p)
 }
 async function logout(p) {
   await button(p, '我的账号').click()
@@ -73,14 +77,15 @@ async function refresh(p, code) {
   await ready(p)
 }
 
-try {
+async function checkSheets() {
   const desk = await device(1366)
   await button(desk, '随机一注').click()
   await button(desk, '加入号码单').click()
   await expect(tickets(desk)).toHaveCount(1)
   const original = await tickets(desk).locator('.ball').allTextContents()
   await row(desk).locator('[data-ball="red-3"]').click()
-  await login(desk, 'alice', true, true)
+  await signIn(desk, 'alice', true)
+  await button(desk, '暂不导入').click()
   await expect(button(desk, '本机号码单')).toHaveAttribute('aria-pressed', 'true')
   await expect(draft(desk)).toHaveText(['03'])
   await expect(tickets(desk).locator('.ball')).toHaveText(original)
@@ -251,6 +256,11 @@ try {
   await expect(desk.getByTestId('trial-row')).toBeVisible()
   await expect(temporary).toHaveCount(0)
   await expect(desk.getByTestId('mark-circle')).toHaveCount(0)
+}
+
+try {
+  if (suite === '--imports') await checkImports({ device, signIn, login, logout, ready, fixture, shot })
+  else await checkSheets()
   expect(errors).toEqual([])
   process.stdout.write('done\n')
 } finally {

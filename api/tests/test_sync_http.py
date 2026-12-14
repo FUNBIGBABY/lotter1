@@ -36,6 +36,13 @@ LINE = {"kind": "line", "id": str(uuid4()), "a": POINT, "b": {"code": ISSUE, "co
 CIRCLE = {"kind": "circle", "id": str(uuid4()), "a": POINT}
 ANALYSIS = {"startCode": "02026132", "endCode": "02026141", "connected": False, "marks": [CIRCLE, LINE]}
 SAVED = {**ANALYSIS, "updatedAt": 1797200000000}
+IMPORT = {
+    **BASE_WRITE, "source_id": str(uuid4()),
+    "picks": [{"id": str(uuid4()), "issue": ISSUE, "origin": "manual", **PICK}],
+    "drafts": [{"id": str(uuid4()), "issue": ISSUE, "mode": "copy", "value": DRAFT}],
+    "favorites": [{"id": FAVORITE_ID, "value": FAVORITE}],
+    "analyses": [{"issue": ISSUE, "value": ANALYSIS}],
+}
 
 
 @pytest.fixture
@@ -50,10 +57,12 @@ def auth():
 
 @pytest.fixture
 def store(monkeypatch):
-    from app import sync_store
+    from app import guest_import, sync_store
 
     backend = Mock(spec=SheetStore)
     backend.read_sync, backend.write_sync = Mock(), Mock()
+    backend.write_import = Mock()
+    monkeypatch.setattr(guest_import, "apply", backend.write_import)
     monkeypatch.setattr(sync_store, "changes", backend.read_sync)
     monkeypatch.setattr(sync_store, "mutate", backend.write_sync)
     return backend
@@ -99,6 +108,7 @@ async def test_guest_build_omits_sync_routes(auth):
         app = create_app(sample_feed(), auth=option)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
             rejected(await client.get("me/changes"), 404, "NOT_FOUND")
+            rejected(await client.post("me/imports", json=IMPORT), 404, "NOT_FOUND")
             for path in (DRAFT_PATH, ANALYSIS_PATH, FAVORITE_PATH):
                 rejected(await client.put(path, json={**BASE_WRITE, "value": None}), 404, "NOT_FOUND")
 
@@ -176,6 +186,7 @@ async def test_private_reads_and_writes_require_same_browser_session(http, auth,
     else:
         http.headers["Host"] = "other.example"
     rejected(await http.get("me/changes"), 403, "SESSION_CHANGED")
+    rejected(await http.post("me/imports", json=IMPORT), 403, "SESSION_CHANGED")
     for path in (DRAFT_PATH, FAVORITE_PATH, ANALYSIS_PATH):
         rejected(await http.put(path, json={**BASE_WRITE, "value": None}), 403, "SESSION_CHANGED")
     assert not store.mock_calls
@@ -246,3 +257,36 @@ async def test_sync_failures_never_include_storage_details(http, store, caplog):
     store.read_sync.side_effect = RuntimeError(USER.email)
     rejected(await http.get("me/changes"), 500, "INTERNAL_ERROR")
     assert USER.email not in caplog.text
+
+
+async def test_import_uses_authenticated_user_and_returns_counts_only(http, store):
+    store.write_import.return_value = dict(revision=4, imported=3, skipped=1)
+    assert payload(await http.post("me/imports", json=IMPORT)) == store.write_import.return_value
+    service, user, body = store.write_import.call_args.args
+    assert service is store and user == USER.user_id and body.model_dump(mode="json") == IMPORT
+    store.write_import.side_effect = SheetError("IMPORT_CONFLICT")
+    response = await http.post("me/imports", json=IMPORT)
+    rejected(response, 409, "IMPORT_CONFLICT")
+    assert IMPORT["source_id"] not in response.text and FAVORITE["name"] not in response.text
+    store.write_import.reset_mock()
+    rejected(await http.post("me/imports?user_id=other", json=IMPORT))
+    http.headers["Origin"] = ORIGIN + ".elsewhere"
+    rejected(await http.post("me/imports", json=IMPORT), 403, "SESSION_CHANGED")
+    store.write_import.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [
+    dict(source_id="guest"), dict(base_version=True), dict(user_id=str(USER.user_id)), dict(memory=True),
+    dict(picks=[], drafts=[], favorites=[], analyses=[]),
+    dict(picks=[{**IMPORT["picks"][0], "reds": PICK["reds"][::-1]}]),
+    dict(drafts=[{**IMPORT["drafts"][0], "mode": "overwrite"}]),
+    dict(drafts=[{**IMPORT["drafts"][0], "issue": "20"}]),
+    dict(drafts=[{**IMPORT["drafts"][0], "value": {**DRAFT, "locked": PICK}}]),
+    dict(analyses=[dict(issue=ISSUE, value=SAVED)]), dict(analyses=IMPORT["analyses"] * 2),
+    dict(analyses=[*IMPORT["analyses"], dict(issue="22", value=ANALYSIS)]),
+    dict(picks=IMPORT["picks"] * 2), dict(favorites=IMPORT["favorites"] * 2),
+    dict(favorites=[dict(id=str(uuid4()), value=FAVORITE) for _ in range(501)]),
+])
+async def test_import_checks_complete_batch_before_storage(http, store, invalid):
+    rejected(await http.post("me/imports", json={**IMPORT, **invalid}))
+    store.write_import.assert_not_called()

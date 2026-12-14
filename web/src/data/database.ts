@@ -21,6 +21,8 @@ export async function hasDatabase(): Promise<boolean> {
   return databases.some(db => db.name === databaseName())
 }
 
+export class NoLocalDatabase extends Error {}
+
 function openDatabase(existingOnly: boolean): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) throw new Error('当前浏览器不支持本机存储')
@@ -32,7 +34,8 @@ function openDatabase(existingOnly: boolean): Promise<IDBDatabase> {
     }
     request.onupgradeneeded = event => {
       if (blocked || existingOnly) {
-        if (existingOnly) reject(new Error(event.oldVersion ? '本机数据版本不匹配，未修改原记录。' : '本机还没有号码单。'))
+        if (existingOnly) reject(event.oldVersion ? new Error('本机数据版本不匹配，未修改原记录。')
+          : new NoLocalDatabase('本机还没有号码单。'))
         return request.transaction!.abort()
       }
       const db = request.result

@@ -55,11 +55,16 @@ def finish_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes,
             INSERT INTO shicai.change_log(user_id, revision, entity, entity_key, removed)
             VALUES (%s, %s, %s, %s, %s)
         """, [(user_id, revision, entity, key, removed) for entity, key, removed in events])
+    save_receipt(conn, user_id, request_id, mac, revision, accepted_at, *events[0][:2])
+
+
+def save_receipt(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes, revision: int,
+                 accepted_at: datetime, entity: str, key: str) -> None:
     conn.execute("""
         INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity,
                                          entity_key, revision, accepted_at)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
-    """, (user_id, request_id, mac, events[0][0], events[0][1], revision, accepted_at))
+    """, (user_id, request_id, mac, entity, key, revision, accepted_at))
 
 
 def _validate(action, request_id, base_version, pick_id, reds, blue, origin):

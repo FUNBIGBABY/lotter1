@@ -7,7 +7,7 @@ const pick = (p, n) => row(p).locator('[data-ball="red-' + n + '"]').click()
 const selected = p => row(p).locator('[aria-pressed=true] .digit')
 const dialog = p => p.getByRole('dialog')
 export const synced = p => expect(p.getByTestId('sync-status')).toContainText('已同步')
-async function pull(p) {
+export async function pull(p) {
   const updated = p.waitForResponse(r => r.url().includes('/me/changes?after='))
   await button(p, '刷新账号号码单').click()
   expect((await updated).ok()).toBe(true)

@@ -38,13 +38,19 @@ def _read(conn: Connection, user_id: UUID, wanted: set[Key] | None = None) -> di
         """, (user_id, codes, codes)):
             put("sheet", code, version, None, deleted)
 
-    if (codes := keys("draft")) != []:
+    if (draft_keys := keys("draft")) != []:
+        # Only the main slot has a bare issue number. A copy has its own
+        # change-log pointer and must not leak into a page for the main slot.
+        ids = None if draft_keys is None else [
+            UUID(key.split(":", 1)[1]) if ":" in key else primary_draft(user_id, key)
+            for key in draft_keys
+        ]
         for item, code, version, origin, reds, blue, rules in conn.execute("""
             SELECT id, code, version, origin, reds, blue::smallint, rules FROM shicai.draft
-            WHERE user_id=%s AND (%s::text[] IS NULL OR code=ANY(%s::text[]))
-        """, (user_id, codes, codes)):
-            if item == primary_draft(user_id, code):
-                put("draft", code, version, dict(origin=origin, pick=dict(reds=reds, blue=blue), **rules))
+            WHERE user_id=%s AND (%s::uuid[] IS NULL OR id=ANY(%s::uuid[]))
+        """, (user_id, ids, ids)):
+            key = code if item == primary_draft(user_id, code) else f"{code}:{item}"
+            put("draft", key, version, dict(origin=origin, pick=dict(reds=reds, blue=blue), **rules))
 
     if (ids := keys("favorite")) != []:
         for item, version, name, reds, blue in conn.execute("""
@@ -176,10 +182,10 @@ def _save_analysis(conn, user_id, target, value, revision, stamp):
         """, rows)
 
 
-def _save_draft(conn, user_id, code, value, revision, stamp):
+def _save_draft(conn, user_id, code, value, revision, stamp, *, copy_id: UUID | None = None):
     from psycopg.types.json import Jsonb
 
-    item = primary_draft(user_id, code)
+    item = copy_id or primary_draft(user_id, code)
     if value is None:
         conn.execute("DELETE FROM shicai.draft WHERE user_id=%s AND id=%s", (user_id, item))
         return

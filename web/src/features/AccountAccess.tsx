@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SyncReplica } from '../data/syncReplica'
 import { createPortal } from 'react-dom'
-import { CircleUserRound, HardDrive, LogOut, Mail, ShieldCheck, X } from 'lucide-react'
+import { CircleUserRound, FileInput, HardDrive, LogOut, Mail, NotebookPen, ShieldCheck, X } from 'lucide-react'
+import { GuestImport, ImportedDrafts } from './GuestImport'
 import {
   AuthFailure, getSession, logout, register, sendCode, verifyCode, type AuthSession,
 } from '../data/authApi'
@@ -9,7 +10,13 @@ import './account.css'
 import './accountHistory.css'
 
 export type AccountIdentity = AuthSession & { sync: SyncReplica; justSignedIn: boolean }
-type Props = { anchor: HTMLElement | null; onRecheck: () => void; onSession: (user: AccountIdentity | null) => void }
+type Props = {
+  anchor: HTMLElement | null
+  onRecheck: () => void
+  onSession: (user: AccountIdentity | null) => void
+  issue?: string
+  guard: (issue: string) => void
+}
 type Step = { kind: 'email' } | { kind: 'code'; id: string; expires: number } |
   { kind: 'create'; token: string }
 type Action = 'send' | 'verify' | 'create' | 'logout' | 'switch'
@@ -18,11 +25,12 @@ const remaining = (deadline: number, now: number) => Math.max(0, Math.ceil((dead
 
 // Keep the dialog above the issue-keyed workspace. Only its trigger moves when
 // the chart switches issues while a visitor is checking their mailbox.
-export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
+export default function AccountAccess({ anchor, onRecheck, onSession, issue, guard }: Props) {
   const [session, setSession] = useState<AuthSession | null>(null)
   const [offline, setOffline] = useState(false)
   const [notice, setNotice] = useState('')
   const [open, setOpen] = useState(false)
+  const [panel, setPanel] = useState<{ token: string; kind: 'auto' | 'manual' | 'copies' } | null>(null)
   const [step, setStep] = useState<Step>({ kind: 'email' })
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
@@ -47,6 +55,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
   useLayoutEffect(() => {
     if (previous.current && sync !== previous.current) previous.current.forget()
     previous.current = sync
+    setPanel(current => current?.token === token ? current : null)
   }, [sync])
   const retryIn = cooldown.email === email.trim() ? remaining(cooldown.until, now) : 0
   const expiresIn = step.kind === 'code' ? remaining(step.expires, now) : 0
@@ -199,9 +208,10 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
       if (signal.aborted) return
       latest = next
       signedIn.current = next.email ? next.csrf : ''
+      if (next.email) setPanel({ token: next.csrf, kind: 'auto' })
       setSession(next)
       channel.current?.postMessage('refresh')
-      finish(action === 'switch' ? '' : next.email ? '已登录，本机记录未上传' : '已退出登录', action === 'switch')
+      finish(action === 'switch' ? '' : next.email ? '已登录' : '已退出登录', action === 'switch')
     } catch (failure) {
       if (signal.aborted) return
       const reason = failure instanceof AuthFailure ? failure : null
@@ -240,16 +250,26 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
   }
 
   const action = step.kind === 'email' ? 'send' : step.kind === 'code' ? 'verify' : 'create'
+  function show(kind: 'manual' | 'copies') {
+    if (!token) return
+    setOpen(false)
+    setPanel({ token, kind })
+  }
   return <>
     {anchor && createPortal(<button type="button" className="account-entry" aria-haspopup="dialog"
       aria-label={account ? '我的账号' : '登录'} onClick={() => {
         setNotice('')
+        setPanel(null)
         setOpen(true)
         void refresh()
       }}>
       <CircleUserRound size={17} /><span>{account ? '账号' : '登录'}</span>
     </button>, anchor)}
     {notice && <div className="toast" role="status">{notice}</div>}
+    {sync && account && token && panel?.token === token && (panel.kind === 'copies'
+      ? <ImportedDrafts key={token} issue={issue} sync={sync} guard={guard} close={() => setPanel(null)} />
+      : <GuestImport key={token} automatic={panel.kind === 'auto'} email={account} csrf={token}
+        sync={sync} issue={issue} guard={guard} close={() => setPanel(null)} />)}
     {open && <dialog className="account-dialog" ref={dialog} aria-labelledby="account-title"
       onCancel={event => { event.preventDefault(); cancel() }}
       onClick={event => { if (event.target === event.currentTarget) cancel() }}>
@@ -266,8 +286,12 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
           <button type="button" className="secondary" data-initial onClick={() => void refresh()}>重试</button>
         </> : !session ? <p role="status">正在核实登录状态…</p> : account ? <>
           <div className="account-address"><Mail size={18} />{account}</div>
-          <p><HardDrive size={16} />在账号模式下，选号、草稿、收藏和标记可跨设备同步。原有本机记录未上传。</p>
+          <p><HardDrive size={16} />在账号模式下，选号、草稿、收藏和标记可跨设备同步。登录不会自动上传本机记录。</p>
           <p><ShieldCheck size={16} />AI 长期记忆未开启。</p>
+          <div className="import-links">
+            <button disabled={!!busy} onClick={() => show('manual')}><FileInput size={16} />导入本机记录</button>
+            <button disabled={!!busy} onClick={() => show('copies')}><NotebookPen size={16} />导入的草稿</button>
+          </div>
           <p className="account-switch-note">切换账号会先退出当前账号。</p>
           {error && <p role="alert">{error}</p>}
           <div className="account-actions">
@@ -305,7 +329,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
           </> : <>
             <div className="account-address"><ShieldCheck size={18} />{email}</div>
             <p>邮箱已验证。确认后将使用此邮箱创建账号并登录。取消后仍可继续选号。</p>
-            <p>账号模式会同步草稿、收藏和标记。原有本机记录不会上传，AI 长期记忆保持关闭。</p>
+            <p>账号模式会同步草稿、收藏和标记。本机记录需另行确认才会导入，AI 长期记忆保持关闭。</p>
           </>}
           {step.kind !== 'create' && <p className="account-trial" id="account-trial">
             本机演练不发送真实邮件。请在模拟收件箱查看验证码，文件位置见启动终端。

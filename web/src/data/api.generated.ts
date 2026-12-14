@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按本机预览中确认的范围一次导入游客记录 */
+        post: operations["importGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/issues/{issue}": {
         parameters: {
             query?: never;
@@ -465,6 +482,88 @@ export interface components {
              */
             draw_date: string;
         };
+        /** ImportAnalysis */
+        ImportAnalysis: {
+            /** Issue */
+            issue: string;
+            value: components["schemas"]["SyncAnalysis"];
+        };
+        /** ImportDraft */
+        ImportDraft: {
+            /** Id */
+            id: string;
+            /** Issue */
+            issue: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "primary" | "copy" | "replace";
+            value: components["schemas"]["SyncDraft"];
+        };
+        /** ImportFavorite */
+        ImportFavorite: {
+            /** Id */
+            id: string;
+            value: components["schemas"]["SyncFavorite"];
+        };
+        /** ImportInput */
+        ImportInput: {
+            /**
+             * Analyses
+             * @description 每期一份，合计最多 1000 个图形
+             */
+            analyses: components["schemas"]["ImportAnalysis"][];
+            /**
+             * Base Version
+             * @description 预览时的账号同步游标
+             */
+            base_version: number;
+            /** Drafts */
+            drafts: components["schemas"]["ImportDraft"][];
+            /** Favorites */
+            favorites: components["schemas"]["ImportFavorite"][];
+            /** Picks */
+            picks: components["schemas"]["ImportPick"][];
+            /**
+             * Request Id
+             * Format: uuid
+             * @description 本次操作的唯一编号，重试时保持不变
+             */
+            request_id: string;
+            /** Source Id */
+            source_id: string;
+        };
+        /** ImportPick */
+        ImportPick: {
+            /** Blue */
+            blue: number;
+            /** Id */
+            id: string;
+            /** Issue */
+            issue: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "manual" | "mixed" | "random";
+            /** Reds */
+            reds: number[];
+        };
+        /** ImportResult */
+        ImportResult: {
+            /** Imported */
+            imported: number;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Revision */
+            revision: number;
+            /** Skipped */
+            skipped: number;
+        };
         /** Issue */
         Issue: {
             /** Blue */
@@ -754,7 +853,10 @@ export interface components {
              * @enum {string}
              */
             entity: "draft" | "favorite" | "analysis" | "sheet";
-            /** Key */
+            /**
+             * Key
+             * @description 主草稿使用期号，并存草稿使用 期号:副本UUID。收藏使用 UUID，其他使用期号
+             */
             key: string;
             /** Removed */
             removed: boolean;
@@ -1515,6 +1617,78 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    importGuest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportResult"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

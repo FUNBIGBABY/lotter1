@@ -483,6 +483,232 @@
         "title": "HistoryIssue",
         "type": "object"
       },
+      "ImportAnalysis": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "pattern": "^[0-9]+$",
+            "title": "Issue",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/SyncAnalysis"
+          }
+        },
+        "required": [
+          "issue",
+          "value"
+        ],
+        "title": "ImportAnalysis",
+        "type": "object"
+      },
+      "ImportDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "issue": {
+            "pattern": "^[0-9]+$",
+            "title": "Issue",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "primary",
+              "copy",
+              "replace"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/SyncDraft"
+          }
+        },
+        "required": [
+          "id",
+          "issue",
+          "mode",
+          "value"
+        ],
+        "title": "ImportDraft",
+        "type": "object"
+      },
+      "ImportFavorite": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/SyncFavorite"
+          }
+        },
+        "required": [
+          "id",
+          "value"
+        ],
+        "title": "ImportFavorite",
+        "type": "object"
+      },
+      "ImportInput": {
+        "additionalProperties": false,
+        "properties": {
+          "analyses": {
+            "description": "每期一份，合计最多 1000 个图形",
+            "items": {
+              "$ref": "#/components/schemas/ImportAnalysis"
+            },
+            "maxItems": 100,
+            "title": "Analyses",
+            "type": "array"
+          },
+          "base_version": {
+            "description": "预览时的账号同步游标",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/ImportDraft"
+            },
+            "maxItems": 1,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "favorites": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFavorite"
+            },
+            "maxItems": 500,
+            "title": "Favorites",
+            "type": "array"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPick"
+            },
+            "maxItems": 500,
+            "title": "Picks",
+            "type": "array"
+          },
+          "request_id": {
+            "description": "本次操作的唯一编号，重试时保持不变",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "source_id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "base_version",
+          "source_id",
+          "picks",
+          "drafts",
+          "favorites",
+          "analyses"
+        ],
+        "title": "ImportInput",
+        "type": "object"
+      },
+      "ImportPick": {
+        "additionalProperties": false,
+        "properties": {
+          "blue": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Blue",
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "issue": {
+            "pattern": "^[0-9]+$",
+            "title": "Issue",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "mixed",
+              "random"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "title": "Reds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reds",
+          "blue",
+          "origin",
+          "id",
+          "issue"
+        ],
+        "title": "ImportPick",
+        "type": "object"
+      },
+      "ImportResult": {
+        "additionalProperties": false,
+        "properties": {
+          "imported": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Imported",
+            "type": "integer"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "skipped": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "revision",
+          "imported",
+          "skipped"
+        ],
+        "title": "ImportResult",
+        "type": "object"
+      },
       "Issue": {
         "additionalProperties": false,
         "properties": {
@@ -1317,6 +1543,7 @@
             "type": "string"
           },
           "key": {
+            "description": "主草稿使用期号，并存草稿使用 期号:副本UUID。收藏使用 UUID，其他使用期号",
             "title": "Key",
             "type": "string"
           },
@@ -2564,6 +2791,97 @@
           }
         },
         "summary": "按期倒序读取有正式选注的已截止期次"
+      }
+    },
+    "/api/v1/me/imports": {
+      "post": {
+        "operationId": "importGuest",
+        "parameters": [
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按本机预览中确认的范围一次导入游客记录"
       }
     },
     "/api/v1/me/issues/{issue}": {

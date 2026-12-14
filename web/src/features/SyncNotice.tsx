@@ -11,7 +11,7 @@ const names = { draft: '草稿', favorite: '常用号码', analysis: '分析标�
 function balls(reds: readonly number[], blue: number | null) {
   return [reds.length && '红 ' + reds.map(digits).join(' '), blue && '蓝 ' + digits(blue)].filter(Boolean).join(' · ')
 }
-function describe(value: Change['value'], target: string) {
+export function describe(value: Change['value'], target: string) {
   if (!value) return '已清空'
   if ('marks' in value) return value.marks.map(m => pointLabel(m.a, target) +
     (m.kind === 'line' ? ' → ' + pointLabel(m.b, target) : ' 圈号')).join('、')

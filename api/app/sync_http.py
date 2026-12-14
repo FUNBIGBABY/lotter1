@@ -6,8 +6,9 @@ from uuid import UUID
 from fastapi import APIRouter, FastAPI, Query, Request
 from pydantic import Field, model_validator
 
-from . import sync_store
+from . import guest_import, sync_store
 from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
+from .guest_import import ImportInput, ImportResult
 from .models import Code, Model, Revision
 from .sheet_store import SheetStore
 from .sheets import SheetMutation, Version, account
@@ -32,7 +33,7 @@ class AnalysisInput(SheetMutation):
 
 class SyncChange(Model):
     entity: Literal["draft", "favorite", "analysis", "sheet"]
-    key: str
+    key: str = Field(description="主草稿使用期号，并存草稿使用 期号:副本UUID。收藏使用 UUID，其他使用期号")
     version: Revision
     removed: bool
     value: SyncDraft | SyncFavorite | SyncAnalysisRecord | None = Field(
@@ -69,6 +70,12 @@ def add_sync_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore |
     router = APIRouter(prefix="/api/v1/me", responses={
         status: {"model": AuthFailure} for status in (403, 409, 422, 500, 503)
     })
+
+    @router.post("/imports", operation_id="importGuest", summary="按本机预览中确认的范围一次导入游客记录")
+    def import_guest(body: ImportInput, request: Request, x_csrf_token: CsrfHeader) -> ImportResult:
+        store, user_id = account(auth, sheets, request, x_csrf_token)
+        result = guest_import.apply(store, user_id, body)
+        return ImportResult(request_id=request.state.request_id, **result)
 
     @router.get("/changes", operation_id="getChanges", summary="按账号版本读取变化，首次或旧游标返回完整记录")
     def read_changes(request: Request, x_csrf_token: CsrfHeader,

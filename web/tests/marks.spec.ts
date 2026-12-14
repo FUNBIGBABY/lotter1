@@ -152,21 +152,32 @@ test('键盘撤销、恢复、取消起点和重新加载分析范围', async ({
 test.describe('手机标记', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-  test('横滑不误画，转屏后圈线对齐，刷新可找回当期分析', async ({ page }) => {
+  test('横滑不误画，转屏后圈线对齐，刷新可找回当期分析', async ({ page, browserName }) => {
     await page.goto('/')
     await button(page, '标记工具').tap()
     const cell = ball(page, '2026139', 'red-6')
     const rect = (await cell.boundingBox())!
     const x = rect.x + rect.width / 2
     const y = rect.y + rect.height / 2
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-    for (let step = 1; step <= 6; step++) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 20 * step, y }] })
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await cdp.detach()
     const grid = page.getByTestId('grid-scroll')
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      for (let step = 1; step <= 6; step++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 20 * step, y }] })
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await cdp.detach()
+    } else {
+      // WebKit has no CDP touch input. Exercise the drag guard with a
+      // synthetic scroll and a trailing click that must not draw a circle.
+      const touch = { pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }
+      await cell.dispatchEvent('pointerdown', touch)
+      await cell.dispatchEvent('pointermove', { ...touch, clientX: x - 120 })
+      await grid.evaluate(el => el.scrollBy(120, 0))
+      await cell.dispatchEvent('pointerup', { ...touch, clientX: x - 120 })
+      await cell.dispatchEvent('click', { detail: 1, clientX: x - 120, clientY: y })
+    }
     await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBeGreaterThan(30)
     await button(page, '跳到红球 01').tap()
     await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBe(0)

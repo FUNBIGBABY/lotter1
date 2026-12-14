@@ -115,6 +115,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
       ? <App key={data.next?.code ?? 'trial'} data={data} session={session} retry={!data.next ? retry : undefined} />
       : <HistoryOnly data={data} retry={retry} />}
     {AccountAccess && <Suspense fallback={null}><AccountAccess anchor={anchor} onRecheck={refresh}
+      issue={session.readonly ? undefined : data.next?.code} guard={session.guard}
       onSession={setIdentity} /></Suspense>}
   </>
 }

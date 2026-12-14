@@ -76,10 +76,12 @@ def trial_feed(cluster: Cluster) -> Feed:
     return Feed("sample", read, lambda: datetime.now(BEIJING))
 
 
-def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, sheets: bool):
+def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, suite: str):
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
-    script = "scripts/check-sheets.mjs" if sheets else "scripts/check-account.mjs"
+    script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
+    if suite == "imports":
+        args.append("--imports")
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             for line in proc.stdout:
@@ -94,7 +96,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
                         """)
                 elif action == "cutoff":
                     publish_trial(cluster, cutoff=True)
-                elif action == "queue-cutoff" and sheets:
+                elif action == "queue-cutoff" and suite == "sheets":
                     # Hold the account lock before the browser starts its final
                     # edit. Publish the cutoff only when the edit is queued.
                     with cluster.connect() as conn, conn.transaction():
@@ -133,17 +135,24 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
                    (SELECT count(*) FROM shicai.favorite), (SELECT count(*) FROM shicai.analysis),
                    (SELECT count(*) FROM shicai.pick)
         """).fetchone()
-        expected = (2, 0, 1, 2, 1, 2, 5) if sheets else (2, 0, 0, 0, 0, 0, 0)
+        expected = {
+            "account": (2, 0, 0, 0, 0, 0, 0),
+            "sheets": (2, 0, 1, 2, 1, 2, 5),
+            "imports": (2, 0, 1, 2, 1, 1, 1),
+        }[suite]
         if counts != expected:
             raise RuntimeError("Unexpected session or private data remaining after the trial")
-    if sheets:
+    if suite == "imports":
+        print(f"{browser} OK: A10/A26, 2 accounts, 0 sessions, 1 pick, 2 drafts, 1 favorite, 1 analysis")
+    elif suite == "sheets":
         print(f"{browser} OK: A14/A21/A23, 2 accounts, 0 sessions, 1 sheet, 5 picks, 2 drafts, 1 favorite, 2 analyses")
     else:
         print(f"{browser} OK: A16, 2 accounts, 0 active sessions, 0 uploads")
 
 
-def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None):
-    browser = check or check_sheets
+def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
+        check_imports: str | None = None):
+    browser = check or check_sheets or check_imports
     public = WEB / "dist-sync"
     if not (public / "index.html").is_file() or public.is_symlink():
         raise RuntimeError("Build the trial first with npm --prefix web run build:account")
@@ -179,7 +188,8 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
                     raise RuntimeError("Preview did not start")
                 time.sleep(0.05)
             if browser:
-                browser_check(browser, cluster, origin, inbox, sheets=bool(check_sheets))
+                suite = "imports" if check_imports else "sheets" if check_sheets else "account"
+                browser_check(browser, cluster, origin, inbox, suite=suite)
             else:
                 print(f"Local preview: {origin}/\nSimulated inbox: {inbox}\n"
                       "Type cutoff and press Enter to close 2026142. Ctrl+C to stop and discard.", flush=True)
@@ -206,4 +216,5 @@ if __name__ == "__main__":
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check", choices=("chrome", "webkit"), help="Run the A16 browser checks and exit")
     checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Check account sheets and sync")
+    checks.add_argument("--check-imports", choices=("chrome", "webkit"), help="Check guest preview and draft conflicts")
     run(**vars(parser.parse_args()))

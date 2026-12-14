@@ -1,0 +1,227 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { CheckCircle2, Cloud, HardDrive, NotebookPen, Star, Tickets } from 'lucide-react'
+import { AccountError } from '../data/accountRequest'
+import {
+  chooseRecords, compareRecords, countRecords, draftCopies, importRecords, type Choices, type Comparison,
+} from '../data/guestImport'
+import { readGuestRecords, type GuestRecords } from '../data/guestRecords'
+import { getSheet } from '../data/sheetApi'
+import { slot, type SyncReplica } from '../data/syncReplica'
+import { createHistory, type Draft } from '../domain/picker'
+import { Dialog } from './PreviewDialog'
+import { describe } from './SyncNotice'
+import './guestImport.css'
+
+type Props = {
+  issue?: string
+  guard: (issue: string) => void
+  sync: SyncReplica
+  close: () => void
+}
+type Preview = { local: GuestRecords; plan: Comparison; issue?: string; cursor: number }
+const origins = { manual: '手选', mixed: '混合', random: '随机' }
+const emptyChoices = { selection: false, favorites: false, analyses: false }
+const changed = '本机记录、账号或期次已有变化。请重新预览后选择。'
+
+function DraftText({ value }: { value: Draft }) {
+  return <span>{origins[value.origin]} · {describe(value, '')}</span>
+}
+
+export function ImportedDrafts({ sync, issue, guard, close }: Props) {
+  const snapshot = useSyncExternalStore(sync.subscribe, sync.getSnapshot)
+  const [checked, setChecked] = useState(false)
+  useEffect(() => {
+    let active = true
+    // Another tab may have changed the session while this page was hidden.
+    void sync.refresh().then(() => { if (active) setChecked(true) })
+    return () => { active = false }
+  }, [sync])
+  const copies = checked && snapshot.status !== 'offline' ? draftCopies(snapshot.items) : []
+  const [error, setError] = useState('')
+  function copy(from: string, value: Draft) {
+    if (!issue || sync.getSnapshot() !== snapshot) return
+    const current = snapshot.items.get(slot('draft', issue))
+    if (current?.value && !window.confirm('替换第 ' + issue + ' 期账号草稿？导入的副本会保留。')) return
+    try { guard(issue) } catch { return setError('期次已变化，请先核实期次。') }
+    sync.set('draft', issue, from === issue ? value : createHistory(value.pick, value.origin).present)
+    close()
+  }
+  return <Dialog title="导入的草稿" className="import-dialog" close={close}>
+    <div className="import-body">
+      {snapshot.status === 'offline' ? <p role="alert">暂时无法同步，请联网后再试。</p>
+        : !checked || snapshot.loading ? <p role="status">正在读取账号草稿…</p>
+        : !copies.length ? <p>还没有另存的副本。导入时选择「两份都保留」，即可在这里找到本机版。</p>
+        : <p>这里只列出另存的副本。复制后副本仍在，跨期只带入号码。确认加入账号号码单后才算正式选注。</p>}
+      {error && <p role="alert">{error}</p>}
+      {copies.map(item => <section key={item.id} data-testid="imported-draft" className="import-copy">
+        <strong>第 {item.issue} 期</strong>
+        <DraftText value={item.value} />
+        <button className="secondary" disabled={!issue || snapshot.status !== 'ready' ||
+          (issue !== item.issue && !item.value.pick.blue && !item.value.pick.reds.length)}
+          onClick={() => copy(item.issue, item.value)}>复制到本期账号草稿</button>
+      </section>)}
+    </div>
+  </Dialog>
+}
+
+function PreviewOptions({ preview: { plan, local, issue }, choices, onChange }: {
+  preview: Preview; choices: Choices; onChange: (next: Choices) => void
+}) {
+  const { picks, draft, conflict, favorites, analyses, markCount, closed, repeated } = plan
+  const skippedAnalyses = local.analyses.length - analyses.length
+  const skippedFavorites = local.favorites.length - favorites.length
+  const categories = [
+    { key: 'selection', name: '选号记录', icon: Tickets, summary: local.picks.length + ' 注 · ' + local.drafts.length + ' 份草稿',
+      available: !!(picks.length || draft) && picks.length <= 500,
+      note: [picks.length > 500 ? '超过单次 500 注上限，暂留本机' :
+        (picks.length || draft) && '第 ' + issue + ' 期可导入 ' + [picks.length && picks.length + ' 注', draft && '1 份草稿'].filter(Boolean).join('、'),
+      closed && closed + ' 项已截止或期次待核实，留在本机', repeated && repeated + ' 项账号已有，自动跳过'] },
+    { key: 'favorites', name: '常用号码', icon: Star, summary: local.favorites.length + ' 组',
+      available: !!favorites.length && favorites.length <= 500,
+      note: [favorites.length > 500 && '超过单次 500 组上限，暂留本机', skippedFavorites && skippedFavorites + ' 组同名同号，自动跳过'] },
+    { key: 'analyses', name: '走势图标记', icon: NotebookPen, summary: local.analyses.length + ' 期 · ' +
+      local.analyses.reduce((n, item) => n + item.value.marks.length, 0) + ' 个标记',
+      available: !!analyses.length && analyses.length <= 100 && markCount <= 1000,
+      note: [(analyses.length > 100 || markCount > 1000) && '超过单次 100 期或 1000 个标记上限，暂留本机',
+        skippedAnalyses && skippedAnalyses + ' 期账号已有分析，保留账号原图'] },
+  ] as const
+  return <>
+    {categories.map(({ key, name, icon: Icon, summary, available, note }) =>
+      <label className="import-category" key={key}>
+        <input type="checkbox" aria-label={name} disabled={!available} checked={choices[key]}
+          onChange={e => onChange({ ...choices, [key]: e.target.checked, ...(key === 'selection' && { draft: undefined }) })} />
+        <span><span className="import-label"><Icon size={16} />{name}<b>{summary}</b></span>
+          {note.some(Boolean) && <small>{note.filter(Boolean).join('。')}</small>}
+        </span>
+      </label>)}
+    {draft && conflict && <fieldset className="import-conflict">
+      <legend>第 {issue} 期有两份不同的草稿</legend>
+      <div data-testid="guest-draft"><strong><HardDrive size={14} />本机</strong><DraftText value={draft.value} /></div>
+      <div data-testid="primary-draft"><strong><Cloud size={14} />账号</strong><DraftText value={conflict} /></div>
+      {choices.selection ? <>
+        {([['copy', '两份都保留', '账号草稿不变，本机版另存为副本'],
+          ['keep', '保留账号草稿', '本机草稿不上传'],
+          ['replace', '使用本机草稿', '将替换当前账号草稿']] as const).map(([mode, label, note]) =>
+          <label key={mode}>
+            <input type="radio" name="draft" aria-label={label} checked={choices.draft === mode}
+              onChange={() => onChange({ ...choices, draft: mode })} />
+            <span>{label}<small>{note}</small></span>
+          </label>)}
+      </> : <p>勾选「选号记录」后，可选择保留方式。</p>}
+    </fieldset>}
+  </>
+}
+
+export function GuestImport({ automatic, email, csrf, sync, issue, guard, close }: Props & {
+  automatic: boolean; email: string; csrf: string
+}) {
+  const snapshot = useSyncExternalStore(sync.subscribe, sync.getSnapshot)
+  const [attempt, setAttempt] = useState(0)
+  const [preview, setPreview] = useState<Preview>()
+  const [choices, setChoices] = useState<Choices>(emptyChoices)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ imported: number; skipped: number }>()
+  const sending = useRef<AbortController | null>(null)
+  useLayoutEffect(() => () => sending.current?.abort(), [])
+  const dismiss = useEffectEvent(close)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    async function load() {
+      const local = await readGuestRecords()
+      if (signal.aborted) return
+      if (!countRecords(local) && automatic) return dismiss()
+      if (automatic && !attempt) await sync.flush()
+      else await sync.refresh()
+      signal.throwIfAborted()
+      const { items, cursor, status } = sync.getSnapshot()
+      if (cursor === undefined || status !== 'ready') {
+        throw new AccountError('请先联网并完成账号同步，再重新预览。')
+      }
+      // Only the public current issue can require a sheet read. No local
+      // identifiers, numbers, counts or older issue codes leave the browser.
+      const row = issue && items.get(slot('sheet', issue))
+      const sheet = row ? await getSheet(row.key, csrf, signal) : null
+      if (row && row.version !== sheet?.version) throw new AccountError(changed)
+      if (!signal.aborted) setPreview({ local, issue, cursor,
+        plan: compareRecords(local, items, sheet?.closed ? undefined : issue, sheet?.picks ?? []) })
+    }
+    load().catch(reason => {
+      if (!signal.aborted) setError(reason instanceof AccountError ? reason.message : '无法完整读取本机记录，请检查浏览器存储。')
+    })
+    return () => controller.abort()
+  }, [attempt, sync, csrf, automatic])
+
+  const selected = preview && chooseRecords(preview.plan, choices)
+  const count = selected ? countRecords(selected) : 0
+  const missing = !!(choices.selection && preview?.plan.conflict && !choices.draft)
+  const stale = preview && (snapshot.cursor !== preview.cursor || snapshot.status !== 'ready' || issue !== preview.issue)
+  const warning = error || (stale && !busy ? changed : '')
+  const keepOnly = !count && choices.selection && choices.draft === 'keep'
+
+  async function submit() {
+    if (!preview || !selected || !preview.local.sourceId || sending.current || warning || missing) return
+    if (!count) return close()
+    const controller = new AbortController()
+    sending.current = controller
+    const { signal } = controller
+    setBusy(true)
+    try {
+      const latest = await readGuestRecords()
+      signal.throwIfAborted()
+      const now = sync.getSnapshot()
+      if (now.cursor !== preview.cursor || now.status !== 'ready' ||
+          JSON.stringify(latest) !== JSON.stringify(preview.local)) throw new AccountError(changed)
+      if (issue && (selected.picks.length || selected.drafts.length)) {
+        try { guard(issue) } catch { throw new AccountError(changed) }
+      }
+      const receipt = await importRecords(csrf, preview.local.sourceId, preview.cursor, selected, signal)
+      if (signal.aborted) return
+      setResult(receipt)
+      void sync.refresh()
+    } catch (reason) {
+      if (!signal.aborted) setError(reason instanceof AccountError ? reason.message : '本机记录读取失败，请重新预览。')
+    } finally {
+      if (!signal.aborted) setBusy(false)
+      sending.current = null
+    }
+  }
+
+  if (automatic && !preview && !error) return null
+  return <Dialog title="导入本机记录" className="import-dialog" close={close} busy={busy}>
+    {result ? <div className="import-body import-done" role="status">
+      <CheckCircle2 size={34} />
+      <strong>{result.imported ? '已导入 ' + result.imported + ' 项' : '没有新增记录'}</strong>
+      {result.skipped > 0 && <p>跳过 {result.skipped} 项已处理的记录。重复导入不会再次创建副本或替换账号草稿。</p>}
+      {choices.draft === 'copy' && !result.skipped && <p>在「我的账号」的「导入的草稿」中查看另存的副本。</p>}
+      <p>本机原件已保留。切到账号模式可查看同步结果。</p>
+    </div> : <div className="import-body">
+      <div className="import-destination"><Cloud size={17} />导入到 <strong>{email}</strong></div>
+      {!preview ? !error && <p role="status">正在核对本机与账号记录…</p>
+        : !countRecords(preview.local) ? <p>当前浏览器还没有可导入的本机记录。</p>
+        : <>
+          <p>仅上传勾选的记录，原件仍留在本机。</p>
+          <fieldset disabled={busy || !!warning}>
+            <PreviewOptions preview={preview} choices={choices} onChange={setChoices} />
+          </fieldset>
+          <p className="import-footnote">清除浏览器数据可能丢失本机记录。导入不含历史回放，也不会开启 AI 长期记忆。</p>
+        </>}
+    </div>}
+    <div className="import-footer">
+      {result ? <button className="primary" onClick={close}>完成</button> : <>
+        {warning && <p role="alert">{warning}</p>}
+        <button className="secondary" disabled={busy} onClick={close}>暂不导入</button>
+        {warning ? <button className="primary" onClick={() => {
+          setError('')
+          setChoices(emptyChoices)
+          setPreview(undefined)
+          setAttempt(n => n + 1)
+        }}>重新预览</button> :
+          <button className="primary" disabled={busy || missing || (!count && !keepOnly)} onClick={() => void submit()}>
+            {busy ? '正在导入…' : keepOnly ? '保留账号草稿' : '确认导入'}
+          </button>}
+      </>}
+    </div>
+  </Dialog>
+}
