@@ -1,0 +1,207 @@
+"""Per-account picks and cutoff history. Only a verified session supplies user_id."""
+
+from __future__ import annotations
+
+import hmac
+import json
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+from .db_pool import account_transaction, make_pool
+
+if TYPE_CHECKING:
+    from psycopg import Connection
+
+
+class SheetError(Exception):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def _validate(action, request_id, base_version, pick_id, reds, blue, origin):
+    if (not isinstance(request_id, UUID) or type(base_version) is not int or not 0 <= base_version < 2**53
+            or action not in ("add", "edit", "remove")
+            or (action == "add" and pick_id is not None)
+            or (action != "add" and not isinstance(pick_id, UUID))):
+        raise SheetError("INVALID_PICK")
+    if action == "remove":
+        if any(field is not None for field in (reds, blue, origin)):
+            raise SheetError("INVALID_PICK")
+    elif (not isinstance(reds, list) or len(reds) != 6
+          or not all(type(n) is int and 1 <= n <= 33 for n in reds) or reds != sorted(set(reds))
+          or type(blue) is not int or not 1 <= blue <= 16 or origin not in ("manual", "random", "mixed")):
+        raise SheetError("INVALID_PICK")
+
+
+def _read(conn: Connection, user_id: UUID, code: str) -> dict:
+    # A single snapshot keeps the version, cutoff and picks consistent even during edits.
+    rows = conn.execute("""
+        SELECT i.draw_date, coalesce(s.version, 0),
+               s.history_deleted_at IS NOT NULL OR NOT shicai.can_confirm(i, statement_timestamp()),
+               p.id, p.reds::integer[], p.blue::smallint, p.origin
+        FROM shicai.issue i
+        LEFT JOIN shicai.sheet s ON s.code=i.code AND s.user_id=%s
+        LEFT JOIN shicai.pick p ON p.code=s.code AND p.user_id=s.user_id AND s.history_deleted_at IS NULL
+        WHERE i.code=%s ORDER BY p.position
+    """, (user_id, code)).fetchall()
+    if not rows:
+        raise SheetError("SCHEDULE_UNKNOWN")
+    draw_date, version, closed = rows[0][:3]
+    picks = [dict(id=row[3], reds=row[4], blue=row[5], origin=row[6]) for row in rows if row[3] is not None]
+    return dict(code=code, draw_date=draw_date, version=version, closed=closed, picks=picks)
+
+
+def _prepare(conn: Connection, user_id, code, base_version, pick_id, reds, blue):
+    issue = conn.execute("SELECT schedule_state, sealed_at FROM shicai.lock_issue(%s)", (code,)).fetchone()
+    if not issue or (issue[0] != "verified" and issue[1] is None):
+        raise SheetError("SCHEDULE_UNKNOWN")
+    sheet = conn.execute("""
+        SELECT version, history_deleted_at FROM shicai.sheet WHERE user_id=%s AND code=%s FOR UPDATE
+    """, (user_id, code)).fetchone()
+    if sheet and sheet[1] is not None:
+        raise SheetError("ISSUE_CLOSED")
+    if base_version != (sheet[0] if sheet else 0):
+        raise SheetError("VERSION_CONFLICT")
+    if base_version == 2**53 - 1:
+        raise SheetError("SHEET_UNAVAILABLE")
+    picks = conn.execute("""
+        SELECT id, position, reds::integer[], blue::smallint FROM shicai.pick
+        WHERE user_id=%s AND code=%s ORDER BY position FOR UPDATE
+    """, (user_id, code)).fetchall()
+    if pick_id is not None and not any(row[0] == pick_id for row in picks):
+        raise SheetError("PICK_NOT_FOUND")
+    if any(row[0] != pick_id and row[2:] == (reds, blue) for row in picks):
+        raise SheetError("DUPLICATE_PICK")
+    return picks[-1][1] + 1 if picks else 1
+
+
+def _accept(conn: Connection, user_id, code):
+    # All row locks have been acquired. Use the same instant for the eligibility
+    # check, the pick and the receipt, even if a lock wait crossed the cutoff.
+    row = conn.execute("""
+        WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AS accepted_at)
+        INSERT INTO shicai.sheet AS s (user_id, code)
+        SELECT %s, i.code FROM shicai.issue i, stamp
+        WHERE i.code=%s AND shicai.can_confirm(i, stamp.accepted_at)
+        ON CONFLICT (user_id, code) DO UPDATE SET version=s.version+1
+        RETURNING (SELECT accepted_at FROM stamp)
+    """, (user_id, code)).fetchone()
+    if row is None:
+        raise SheetError("ISSUE_CLOSED")
+    return row[0]
+
+
+class SheetStore:
+    def __init__(self, dsn: str, secret: bytes):
+        if not isinstance(secret, bytes) or len(secret) < 32:
+            raise ValueError("号码单密钥至少需要 32 字节")
+        self._secret = secret
+        try:
+            import psycopg
+        except ImportError:
+            raise SheetError("SHEET_UNAVAILABLE") from None
+        try:
+            psycopg.conninfo.conninfo_to_dict(dsn)
+            self._pool = make_pool(dsn)
+            self._pool.open()
+        except (ImportError, ValueError, psycopg.Error):
+            raise SheetError("SHEET_UNAVAILABLE") from None
+
+    def close(self) -> None:
+        self._pool.close()
+
+    @contextmanager
+    def _transaction(self, user_id):
+        import psycopg
+
+        try:
+            with account_transaction(self._pool, user_id) as conn:
+                conn.execute("SET LOCAL search_path = pg_catalog, shicai")
+                conn.execute("SET LOCAL statement_timeout = '5s'")
+                if conn.execute("SELECT session_user, current_user").fetchone() != ("shicai_app", "shicai_app"):
+                    raise SheetError("SHEET_UNAVAILABLE")
+                yield conn
+        except psycopg.Error:
+            raise SheetError("SHEET_UNAVAILABLE") from None
+
+    def get(self, user_id: UUID, code: str) -> dict:
+        with self._transaction(user_id) as conn:
+            return _read(conn, user_id, code)
+
+    def history(self, user_id: UUID, before: str | None = None, limit: int = 20) -> dict:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise SheetError("INVALID_PICK")
+        with self._transaction(user_id) as conn:
+            cursor = None
+            if before is not None:
+                row = conn.execute("SELECT sort_key FROM shicai.issue WHERE code=%s", (before,)).fetchone()
+                if not row:
+                    raise SheetError("SCHEDULE_UNKNOWN")
+                cursor = row[0]
+            rows = conn.execute("""
+                SELECT s.code, i.draw_date, count(*)
+                FROM shicai.sheet s JOIN shicai.issue i ON i.code=s.code
+                JOIN shicai.pick p ON p.user_id=s.user_id AND p.code=s.code
+                WHERE s.user_id=%s AND s.history_deleted_at IS NULL
+                  AND (i.sealed_at IS NOT NULL OR
+                       (i.schedule_state='verified' AND i.cutoff_at <= statement_timestamp()))
+                  AND (%s::bigint IS NULL OR i.sort_key < %s)
+                GROUP BY i.sort_key, s.code, i.draw_date ORDER BY i.sort_key DESC LIMIT %s
+            """, (user_id, cursor, cursor, limit + 1)).fetchall()
+            items = [dict(code=code, draw_date=day, count=n) for code, day, n in rows[:limit]]
+            return dict(items=items, next_before=items[-1]["code"] if len(rows) > limit else None)
+
+    def write(self, user_id: UUID, code: str, *, action: str, request_id: UUID, base_version: int,
+              pick_id: UUID | None = None, reds: list[int] | None = None, blue: int | None = None,
+              origin: str | None = None) -> dict:
+        _validate(action, request_id, base_version, pick_id, reds, blue, origin)
+        payload = json.dumps([str(user_id), code, action, base_version, str(pick_id), reds, blue, origin],
+                             separators=(",", ":")).encode()
+        mac = hmac.digest(self._secret, b"sheet\0" + payload, "sha256")
+        with self._transaction(user_id) as conn:
+            account = conn.execute("SELECT sync_version FROM shicai.app_user WHERE id=%s FOR UPDATE",
+                                   (user_id,)).fetchone()
+            if not account:
+                raise SheetError("SHEET_UNAVAILABLE")
+            receipt = conn.execute("""
+                SELECT payload_mac, revision, accepted_at FROM shicai.write_receipt
+                WHERE user_id=%s AND request_id=%s
+            """, (user_id, request_id)).fetchone()
+            if receipt:
+                if not hmac.compare_digest(receipt[0], mac):
+                    raise SheetError("REQUEST_REUSED")
+                return dict(sheet=_read(conn, user_id, code), accepted_at=receipt[2], revision=receipt[1],
+                            replayed=True)
+
+            if account[0] >= 2**53 - 1:
+                raise SheetError("SHEET_UNAVAILABLE")
+            position = _prepare(conn, user_id, code, base_version, pick_id, reds, blue)
+            accepted = _accept(conn, user_id, code)
+            if action == "add":
+                conn.execute("""
+                    INSERT INTO shicai.pick(user_id, code, id, position, reds, blue, origin, accepted_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """, (user_id, code, uuid4(), position, reds, blue, origin, accepted))
+            elif action == "edit":
+                conn.execute("""
+                    UPDATE shicai.pick SET reds=%s, blue=%s, origin=%s, accepted_at=%s
+                    WHERE user_id=%s AND code=%s AND id=%s
+                """, (reds, blue, origin, accepted, user_id, code, pick_id))
+            else:
+                conn.execute("DELETE FROM shicai.pick WHERE user_id=%s AND code=%s AND id=%s",
+                             (user_id, code, pick_id))
+            revision = conn.execute("""
+                UPDATE shicai.app_user SET sync_version=sync_version+1 WHERE id=%s RETURNING sync_version
+            """, (user_id,)).fetchone()[0]
+            conn.execute("""
+                INSERT INTO shicai.change_log(user_id, revision, entity, entity_key, removed)
+                VALUES (%s, %s, 'sheet', %s, false)
+            """, (user_id, revision, code))
+            conn.execute("""
+                INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity,
+                                                 entity_key, revision, accepted_at)
+                VALUES (%s, %s, %s, 'sheet', %s, %s, %s)
+            """, (user_id, request_id, mac, code, revision, accepted))
+            return dict(sheet=_read(conn, user_id, code), accepted_at=accepted, revision=revision, replayed=False)

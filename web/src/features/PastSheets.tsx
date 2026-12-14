@@ -200,7 +200,7 @@ export function PastSheets({ data, controls, session, onOpenChange }: Props) {
     {notice && <div className="toast" aria-live="polite">{notice}</div>}
     {error && !opened ? retry : recent && <section className="past-strip" aria-label="往期选号">
       <button onClick={() => open(first.code)} disabled={busy} data-testid="past-open">
-        <LockKeyhole size={14} />{latest ? '上期号码单' : '往期号码单'}<ChevronRight size={14} />
+        <LockKeyhole size={14} />{session?.identity && '本机'}{latest ? '上期号码单' : '往期号码单'}<ChevronRight size={14} />
       </button>
       <span aria-live="polite">第 {first.code} 期 · {checked.has(first.code)
         ? <>已开奖 · 已核对 {first.picks.length} 注{(recent.resultVersion ?? 0) > 1 && <b className="revised">已更正</b>}</>

@@ -1,4 +1,5 @@
 import type { components } from './api.generated'
+import { AccountError, accountRequest } from './accountRequest'
 
 type Api = components['schemas']
 export type AuthSession = Pick<Api['SessionStatus'], 'email' | 'csrf'>
@@ -16,7 +17,7 @@ const messages = {
   AUTH_UNAVAILABLE: '暂时无法连接账号服务。请检查网络后重试。',
 }
 
-export class AuthFailure extends Error {
+export class AuthFailure extends AccountError {
   constructor(readonly code: keyof typeof messages, readonly retryAfter?: number) {
     super(messages[code])
   }
@@ -24,46 +25,11 @@ export class AuthFailure extends Error {
 
 type Input = Api['EmailInput'] | Api['VerifyInput'] | Api['RegisterInput']
 
-async function request<T>(path: string, signal?: AbortSignal, csrf?: string, input?: Input): Promise<T> {
-  const controller = new AbortController()
-  signal?.throwIfAborted()
-  const cancel = () => controller.abort()
-  signal?.addEventListener('abort', cancel, { once: true })
-  const timeout = window.setTimeout(cancel, 10000)
-  try {
-    const response = await fetch('/api/v1/' + path, {
-      signal: controller.signal, method: input ? 'POST' : csrf !== undefined ? 'DELETE' : 'GET',
-      credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: {
-        ...(input ? { 'Content-Type': 'application/json' } : {}),
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
-      body: input ? JSON.stringify(input) : undefined,
-    })
-    const body = await response.json()
-    controller.signal.throwIfAborted()
-    if (!body?.request_id || body.request_id !== response.headers.get('X-Request-ID') ||
-        response.headers.get('Cache-Control') !== 'no-store') {
-      throw new AuthFailure('AUTH_UNAVAILABLE')
-    }
-    if (!response.ok) {
-      const error: Api['AuthProblem'] | undefined = body.error
-      if (error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) {
-        const retry = error.retry_after
-        throw new AuthFailure(error.code as keyof typeof messages,
-          typeof retry === 'number' && Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined)
-      }
-      throw new AuthFailure('AUTH_UNAVAILABLE')
-    }
-    return body
-  } catch (error) {
-    signal?.throwIfAborted()
-    if (error instanceof AuthFailure) throw error
-    throw new AuthFailure('AUTH_UNAVAILABLE')
-  } finally {
-    signal?.removeEventListener('abort', cancel)
-    window.clearTimeout(timeout)
-  }
+function request<T>(path: string, signal?: AbortSignal, csrf?: string, input?: Input) {
+  return accountRequest<T>(path, input ? 'POST' : csrf !== undefined ? 'DELETE' : 'GET', csrf, input, signal,
+    (code, retry) => code && Object.hasOwn(messages, code)
+      ? new AuthFailure(code as keyof typeof messages, retry)
+      : new AuthFailure('AUTH_UNAVAILABLE'))
 }
 
 function sessionOf(value: Api['SessionStatus'], signedIn?: boolean): AuthSession {

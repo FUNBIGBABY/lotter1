@@ -7,6 +7,7 @@ import socket
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,17 +18,68 @@ from starlette.staticfiles import StaticFiles
 
 from app.auth import AuthService, masked
 from app.auth_store import AuthStore
+from app.db_draws import read_snapshot, write_snapshot
 from app.guest import follow_release
 from app.main import create_app
+from app.models import BEIJING, Snapshot
+from app.sheet_store import SheetStore
 from app.source import Feed, sample_feed
 from tests.native_postgres import API, Cluster, temporary_postgres
 
 WEB = API.parent / "web"
 
 
-def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, cutoff: threading.Event):
+def publish_trial(cluster: Cluster, *, cutoff: bool = False):
+    """Install the sample or move its adjacent windows together in the real trial database."""
+    with cluster.connect("shicai_sync") as conn, conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(1936222563, 2)")
+        if cutoff:
+            # Finish in-flight confirmations before choosing the new boundary.
+            conn.execute("SELECT code FROM shicai.issue WHERE schedule_state='verified' ORDER BY sort_key FOR UPDATE")
+        now = conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(BEIJING)
+        if cutoff:
+            sample = read_snapshot(conn)
+            if sample is None:
+                raise RuntimeError("Trial schedule has not been initialized")
+            current, upcoming = sample.issues[-2:]
+            if current.cutoff_at <= now:
+                return
+            current.cutoff_at = current.sealed_at = upcoming.selection_from = now
+            current.schedule_checked_at = upcoming.schedule_checked_at = now
+            sample.generation += 1
+        else:
+            sample = sample_feed("before").read()
+            # Move every date by whole days. The original 48-hour selection
+            # window will have between 1 and 25 hours left when the trial starts.
+            shift = timedelta(days=(now + timedelta(hours=1) - sample.issues[-2].cutoff_at).days + 1)
+            for issue in sample.issues:
+                issue.draw_date += shift
+                for field in ("selection_from", "cutoff_at", "schedule_checked_at",
+                              "sealed_at", "result_observed_at"):
+                    if (stamp := getattr(issue, field)) is not None:
+                        setattr(issue, field, stamp + shift)
+                for revision in issue.revisions:
+                    revision.checked_at += shift
+        sample.published_at = now
+        write_snapshot(conn, sample)
+
+
+def trial_feed(cluster: Cluster) -> Feed:
+    def read() -> Snapshot:
+        with cluster.connect("shicai_reader") as conn, conn.transaction():
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            snapshot = read_snapshot(conn)
+            if snapshot is None:
+                raise ValueError("Missing trial schedule")
+            return snapshot
+
+    return Feed("sample", read, lambda: datetime.now(BEIJING))
+
+
+def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, sheets: bool):
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
-    args = ["node", "scripts/check-account.mjs", browser, origin, str(inbox)]
+    script = "scripts/check-sheets.mjs" if sheets else "scripts/check-account.mjs"
+    args = ["node", script, browser, origin, str(inbox)]
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             for line in proc.stdout:
@@ -41,7 +93,24 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, cuto
                             WHERE consumed_at IS NULL
                         """)
                 elif action == "cutoff":
-                    cutoff.set()
+                    publish_trial(cluster, cutoff=True)
+                elif action == "queue-cutoff" and sheets:
+                    # Hold the account lock before the browser starts its final
+                    # edit. Publish the cutoff only when the edit is queued.
+                    with cluster.connect() as conn, conn.transaction():
+                        conn.execute("SELECT id FROM shicai.app_user FOR UPDATE")
+                        proc.stdin.write("ok\n")
+                        proc.stdin.flush()
+                        deadline = time.monotonic() + 8
+                        while not conn.execute("""
+                            SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
+                                AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                        """).fetchone()[0]:
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("Browser write did not reach the account lock")
+                            time.sleep(0.01)
+                        publish_trial(cluster, cutoff=True)
+                    continue
                 elif action == "resend":
                     with cluster.connect() as conn:
                         conn.execute("UPDATE shicai.auth_challenge SET issued_at = issued_at - interval '61 seconds'")
@@ -61,19 +130,25 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, cuto
             SELECT (SELECT count(*) FROM shicai.app_user),
                    (SELECT count(*) FROM shicai.auth_session WHERE revoked_at IS NULL),
                    (SELECT count(*) FROM shicai.sheet), (SELECT count(*) FROM shicai.draft),
-                   (SELECT count(*) FROM shicai.favorite), (SELECT count(*) FROM shicai.analysis)
+                   (SELECT count(*) FROM shicai.favorite), (SELECT count(*) FROM shicai.analysis),
+                   (SELECT count(*) FROM shicai.pick)
         """).fetchone()
-        if counts != (2, 0, 0, 0, 0, 0):
+        expected = (2, 0, 1, 0, 0, 0, 5) if sheets else (2, 0, 0, 0, 0, 0, 0)
+        if counts != expected:
             raise RuntimeError("Unexpected session or private data remaining after the trial")
-    print(f"{browser} OK: A16, 2 accounts, 0 active sessions, 0 uploads")
+    if sheets:
+        print(f"{browser} OK: A21, 2 accounts, 0 active sessions, 1 sheet, 5 picks")
+    else:
+        print(f"{browser} OK: A16, 2 accounts, 0 active sessions, 0 uploads")
 
 
-def run(pg_bin: Path, port: int, check: str | None):
-    public = WEB / "dist-account"
+def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None):
+    browser = check or check_sheets
+    public = WEB / "dist-sheets"
     if not (public / "index.html").is_file() or public.is_symlink():
         raise RuntimeError("Build the trial first with npm --prefix web run build:account")
     with socket.socket() as sock, temporary_postgres(pg_bin) as cluster:
-        sock.bind(("127.0.0.1", 0 if check else port))
+        sock.bind(("127.0.0.1", 0 if browser else port))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
         with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
             command.upgrade(Config(str(API / "alembic.ini")), "0003_auth")
@@ -87,19 +162,14 @@ def run(pg_bin: Path, port: int, check: str | None):
                 mail.write(f"{masked(email)}\n{code}\n")
             temp.replace(inbox)
 
-        cutoff = threading.Event()
-        before, after = sample_feed("before"), sample_feed("waiting")
-        feed = Feed("sample", before.read, lambda: after.now() if cutoff.is_set() else before.now())
+        publish_trial(cluster)
         secret = secrets.token_bytes(32)
         auth = AuthService(store=AuthStore(cluster.dsn("shicai_auth"), secret),
                            deliver=deliver, secret=secret, origin=origin)
-        app = create_app(feed, auth=auth, check_entry=follow_release(None))
+        sheets = SheetStore(cluster.dsn("shicai_app"), secrets.token_bytes(32))
+        app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, check_entry=follow_release(None))
         app.mount("/", StaticFiles(directory=public, html=True, follow_symlink=False))
         server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False, log_level="warning"))
-        if not check:
-            print(f"Local preview: {origin}/\nSimulated inbox: {inbox}\nCtrl+C to stop and discard.", flush=True)
-            server.run(sockets=[sock])
-            return
         worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         worker.start()
         try:
@@ -108,7 +178,22 @@ def run(pg_bin: Path, port: int, check: str | None):
                 if not worker.is_alive() or time.monotonic() > end:
                     raise RuntimeError("Preview did not start")
                 time.sleep(0.05)
-            browser_check(check, cluster, origin, inbox, cutoff)
+            if browser:
+                browser_check(browser, cluster, origin, inbox, sheets=bool(check_sheets))
+            else:
+                print(f"Local preview: {origin}/\nSimulated inbox: {inbox}\n"
+                      "Type cutoff and press Enter to close 2026142. Ctrl+C to stop and discard.", flush=True)
+                while worker.is_alive():
+                    try:
+                        if input().strip() == "cutoff":
+                            publish_trial(cluster, cutoff=True)
+                            print("2026142 closed. Refresh the page to select 2026143.", flush=True)
+                    except EOFError:
+                        while worker.is_alive():
+                            worker.join(timeout=1)
+        except KeyboardInterrupt:
+            if browser:
+                raise
         finally:
             server.should_exit = True
             worker.join(timeout=10)
@@ -117,6 +202,8 @@ def run(pg_bin: Path, port: int, check: str | None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
-    parser.add_argument("--port", type=int, default=5186)
-    parser.add_argument("--check", choices=("chrome", "webkit"), help="Run the browser checks and exit")
+    parser.add_argument("--port", type=int, default=5187)
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check", choices=("chrome", "webkit"), help="Run the A16 browser checks and exit")
+    checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Run the A21 browser checks and exit")
     run(**vars(parser.parse_args()))

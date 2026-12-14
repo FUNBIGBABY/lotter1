@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .auth import add_auth_routes
 from .main import create_app
+from .sheets import add_sheet_routes
 
 PATH = Path(__file__).resolve().parents[1] / "openapi.json"
 
@@ -13,6 +14,7 @@ def schema_text() -> str:
     # Describe all supported endpoints without enabling login in a guest server.
     api = create_app()
     add_auth_routes(api, None)
+    add_sheet_routes(api, None, None)
     return json.dumps(api.openapi(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 

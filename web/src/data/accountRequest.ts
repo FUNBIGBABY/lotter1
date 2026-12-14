@@ -1,0 +1,39 @@
+// Account requests must never follow a redirect or reuse a cached response.
+export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  csrf: string | undefined, input: object | undefined, signal: AbortSignal | undefined,
+  failure: (code?: string, retryAfter?: number) => Error): Promise<T> {
+  const controller = new AbortController()
+  signal?.throwIfAborted()
+  const cancel = () => controller.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const timeout = window.setTimeout(cancel, 10000)
+  try {
+    const response = await fetch('/api/v1/' + path, {
+      signal: controller.signal, method, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: {
+        ...(input ? { 'Content-Type': 'application/json' } : {}),
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      body: input ? JSON.stringify(input) : undefined,
+    })
+    const body = await response.json()
+    controller.signal.throwIfAborted()
+    if (!body?.request_id || body.request_id !== response.headers.get('X-Request-ID') ||
+        response.headers.get('Cache-Control') !== 'no-store') throw failure()
+    if (!response.ok) {
+      const { code, retry_after: retry } = body.error ?? {}
+      throw failure(typeof code === 'string' ? code : undefined,
+        Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined)
+    }
+    return body
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (error instanceof AccountError) throw error
+    throw failure()
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    window.clearTimeout(timeout)
+  }
+}
+
+export class AccountError extends Error {}

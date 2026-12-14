@@ -1,0 +1,59 @@
+.account-history-open, .history-back, .history-pages button {
+  min-height: 36px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #a53d18;
+}
+.history-back { margin: 5px 0; }
+.account-history .history-note, .history-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #745441;
+}
+.account-history .history-note {
+  padding: 10px 12px;
+  margin: 14px 0 4px;
+  background: #fff6ec;
+  border-radius: 9px;
+}
+.history-issue {
+  display: grid;
+  grid-template-columns: 1fr auto 7em auto;
+  text-align: left;
+  width: 100%;
+  padding: 13px 6px;
+  gap: 10px;
+  font-size: 13px;
+  color: #674935;
+}
+.history-issue + .history-issue, .history-pages { border-top: 1px solid var(--grid); }
+.history-issue strong { color: #382c24; font-size: 15px; font-weight: 650; }
+.account-history .outcome-heading { flex-wrap: wrap; gap: 4px; }
+.history-issue time, .account-history .outcome-heading time {
+  display: block;
+  font-size: 12px;
+  color: #786b62;
+}
+.history-issue span:nth-child(3) { text-align: right; }
+.history-issue svg { color: #ae6744; }
+.history-pages { justify-content: space-between; padding-top: 8px; }
+.history-feedback { text-align: center; padding: 20px 16px; color: #6c594b; }
+.history-feedback > svg { margin: 0 auto 12px; color: #bf572c; }
+.account-history .history-feedback strong { font-size: 16px; }
+.account-history .history-feedback p { margin: 4px auto 8px; font-size: 13px; text-wrap: balance; }
+@media (hover: hover) {
+  .account-history-open:hover, .history-back:hover, .history-pages button:enabled:hover { text-decoration: underline; }
+  .history-issue:hover { background: #fffbf6; }
+}
+@media (max-width: 480px) {
+  .history-issue { padding-inline: 0; gap: 5px; grid-template-columns: 1fr auto 6.5em auto; font-size: 12px; }
+  .history-issue strong { font-size: 14px; }
+  .account-history .dialog-header { padding: 12px 14px; }
+  .account-history .dialog-header h2 { font-size: 16px; }
+  .account-history .outcome-heading { font-size: 13px; }
+  .account-history .outcome-heading time { font-size: 11px; }
+  .account-history .past-ticket { flex-wrap: wrap; }
+}

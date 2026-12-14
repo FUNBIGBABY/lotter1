@@ -1,0 +1,80 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { getHistory, getSheet, writeSheet, type SheetChange } from './sheetApi'
+
+const fetchMock = vi.fn<typeof fetch>()
+const csrf = 'a'.repeat(64)
+const code = '2026142'
+const pick = { id: crypto.randomUUID(), reds: [1, 2, 3, 4, 5, 6], blue: 7, origin: 'manual' as const }
+const sheet = { code, draw_date: '2026-12-10', version: 1, closed: false, picks: [pick] }
+const receipt = { sheet, revision: 4, accepted_at: '2026-12-10T18:00:00+08:00', replayed: false }
+const item = { code, draw_date: sheet.draw_date, count: 1 }
+function reply(body: object, status = 200) {
+  const id = crypto.randomUUID()
+  return Response.json({ ...body, request_id: id }, {
+    status, headers: { 'X-Request-ID': id, 'Cache-Control': 'no-store' },
+  })
+}
+
+beforeEach(() => {
+  vi.stubGlobal('window', globalThis)
+  vi.stubGlobal('fetch', fetchMock.mockReset())
+})
+afterEach(() => vi.unstubAllGlobals())
+
+it('binds sheet reads and cursor pages to the current session', async () => {
+  fetchMock.mockResolvedValueOnce(reply(sheet)).mockResolvedValueOnce(reply({ items: [item], next_before: code }))
+  expect(await getSheet(code, csrf)).toEqual(sheet)
+  expect(await getHistory(csrf, '2026143')).toEqual({ items: [item], next_before: code })
+  expect(fetchMock.mock.calls.map(([path, config]) => {
+    expect(config).toMatchObject({ method: 'GET', cache: 'no-store', redirect: 'error',
+      credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
+    expect(config?.body).toBeUndefined()
+    return path
+  })).toEqual(['/api/v1/me/issues/2026142', '/api/v1/me/history?before=2026143'])
+})
+
+it('retains the original request id on an explicit retry and uses the newer sheet after a removal', async () => {
+  const request_id = crypto.randomUUID()
+  const removed = { ...sheet, version: 2, closed: true, picks: [] }
+  const change: SheetChange = { action: 'add', request_id, base_version: 0, entry: pick }
+  fetchMock.mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(reply({ ...receipt, replayed: true, sheet: removed }))
+  await expect(writeSheet(code, csrf, change)).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(await writeSheet(code, csrf, change)).toEqual({ replayed: true, sheet: removed })
+  for (const [, init] of fetchMock.mock.calls) {
+    expect(JSON.parse(String(init?.body))).toEqual({ request_id, base_version: 0,
+      reds: pick.reds, blue: pick.blue, origin: 'manual' })
+  }
+})
+
+it('sends only the changed row and version, never the other entries or device fields', async () => {
+  const base = { request_id: crypto.randomUUID(), base_version: 0 }
+  fetchMock.mockResolvedValueOnce(reply(receipt))
+    .mockResolvedValueOnce(reply({ ...receipt, sheet: { ...sheet, version: 2, picks: [] } }))
+  await writeSheet(code, csrf, { ...base, action: 'edit', entry: pick })
+  const remove = { request_id: crypto.randomUUID(), base_version: 1 }
+  await writeSheet(code, csrf, { ...remove, action: 'remove', id: pick.id })
+  const url = '/api/v1/me/issues/' + code + '/picks/' + pick.id
+  expect(fetchMock.mock.calls.map(([path, init]) => [path, init?.method, JSON.parse(String(init?.body))]))
+    .toEqual([[url, 'PUT', { ...base, reds: pick.reds, blue: pick.blue, origin: pick.origin }], [url, 'DELETE', remove]])
+})
+
+it('rejects mismatched issues, impossible dates, duplicate combinations and invalid cursors', async () => {
+  for (const invalid of [{ code: '2026141' }, { draw_date: '2026-02-30' }, { picks: [pick, { ...pick, id: crypto.randomUUID() }] }]) {
+    fetchMock.mockResolvedValueOnce(reply({ ...sheet, ...invalid }))
+    await expect(getSheet(code, csrf)).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
+  }
+  for (const invalid of [{ items: [item, item], next_before: null }, { items: [item], next_before: '20' },
+    { items: [{ ...item, count: 0 }], next_before: null }]) {
+    fetchMock.mockResolvedValueOnce(reply(invalid))
+    await expect(getHistory(csrf)).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
+  }
+})
+
+it('propagates conflicts without retrying or echoing untrusted details', async () => {
+  fetchMock.mockResolvedValueOnce(reply({ error: { code: 'VERSION_CONFLICT', message: 'private' } }, 409))
+  await expect(writeSheet(code, csrf, { request_id: crypto.randomUUID(), action: 'add', base_version: 1, entry: pick }))
+    .rejects.toMatchObject({ code: 'VERSION_CONFLICT', message: expect.stringContaining('其他设备') })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})

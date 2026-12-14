@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { App } from '../App'
 import type { ReadonlyDataset } from '../data/draws'
+import type { AuthSession } from '../data/authApi'
 import { initialClock, watchIssues } from '../data/issueClock'
 import { IssueWriteError } from '../data/drawApi'
 import { HistoryOnly } from './HistoryOnly'
@@ -25,6 +26,7 @@ export type IssueSession = {
   proceed?: () => void
   checking: boolean
   accountAnchor?: (element: HTMLSpanElement | null) => void
+  identity?: AuthSession | null
   replay?: StartReplay
   bookmark?: LiveReturn
   trial?: ReturnType<typeof import('../data/rolloverTrial').stage> & { advance: () => void }
@@ -43,6 +45,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const [data, setData] = useState(initial)
   const [hold, setHold] = useState<Hold>(null)
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null)
+  const [identity, setIdentity] = useState<AuthSession | null>(null)
   const watcher = useRef<ReturnType<typeof watchIssues> | null>(null)
 
   useEffect(() => {
@@ -68,6 +71,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const session: IssueSession = {
     locked, readonly: locked || !!clock.error, refresh, report: setHold,
     accountAnchor: AccountAccess ? setAnchor : undefined,
+    identity,
     checking: clock.checking,
     guard(code) {
       if (!watcher.current) throw new IssueWriteError('请等待期次重新核实。')
@@ -110,6 +114,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
     {data.history.length
       ? <App key={data.next?.code ?? 'trial'} data={data} session={session} retry={!data.next ? retry : undefined} />
       : <HistoryOnly data={data} retry={retry} />}
-    {AccountAccess && <Suspense fallback={null}><AccountAccess anchor={anchor} onRecheck={refresh} /></Suspense>}
+    {AccountAccess && <Suspense fallback={null}><AccountAccess anchor={anchor} onRecheck={refresh}
+      onSession={setIdentity} /></Suspense>}
   </>
 }

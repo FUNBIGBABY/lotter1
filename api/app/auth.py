@@ -114,15 +114,19 @@ class AuthService:
     def _csrf(self, scope: str, token: str) -> str:
         return hmac.digest(self._secret, f"csrf:{scope}:{token}".encode(), "sha256").hex()
 
-    def inspect(self, request: Request, csrf: str | None = None):
-        if request.query_params:
+    def inspect(self, request: Request, csrf: str | None = None, *, account: bool = False):
+        if request.query_params and not account:
             raise AuthError("INVALID_QUERY")
         if (request.headers.getlist("host") != [self.host]
                 or request.method != "GET" and request.headers.getlist("origin") != [self.origin]):
             raise AuthError("SESSION_CHANGED")
         token = request.cookies.get(self.session_name, "")
         user = self.store.session(token) if re.fullmatch(TOKEN, token) else None
-        if request.method != "GET":
+        # Private reads must bind to the same session as the tab. A different
+        # tab may have changed the cookie even if the masked emails match.
+        if account and not user:
+            raise AuthError("SESSION_CHANGED")
+        if account or request.method != "GET":
             guest = request.cookies.get(self.guest_name, "")
             expected = self._csrf("user", token) if user else self._csrf("guest", guest)
             if (not user and not re.fullmatch(TOKEN, guest)
@@ -130,7 +134,7 @@ class AuthService:
                     or request.headers.getlist("x-csrf-token") != [csrf]
                     or not hmac.compare_digest(expected, csrf)):
                 raise AuthError("SESSION_CHANGED")
-            if user and request.method != "DELETE":
+            if user and not account and request.method != "DELETE":
                 raise AlreadyLoggedIn()
         return user, token
 

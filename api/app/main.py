@@ -15,10 +15,13 @@ from .source import Feed, configured_feed
 
 if TYPE_CHECKING:
     from .auth import AuthService
+    from .sheet_store import SheetStore
 
 
 def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] | None = None,
-               auth: "AuthService | None" = None) -> FastAPI:
+               auth: "AuthService | None" = None, sheets: "SheetStore | None" = None) -> FastAPI:
+    if sheets is not None and auth is None:
+        raise ValueError("账号号码单需要登录服务")
     source = feed or configured_feed()
 
     @asynccontextmanager
@@ -27,6 +30,8 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
             yield
         finally:
             source.close()
+            if sheets is not None:
+                sheets.close()
             if auth is not None:
                 auth.store.close()
 
@@ -35,6 +40,9 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     if auth is not None:
         from .auth import add_auth_routes
         add_auth_routes(api, auth)
+    if sheets is not None:
+        from .sheets import add_sheet_routes
+        add_sheet_routes(api, auth, sheets)
 
     def problem(request: Request, exc: ApiError) -> JSONResponse:
         body = Failure(request_id=request.state.request_id, error=exc.problem)

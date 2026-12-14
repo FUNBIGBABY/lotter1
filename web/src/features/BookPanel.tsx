@@ -5,7 +5,7 @@ import {
 import { digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { ExportSheet } from '../domain/exportSheet'
-import { maxName, saveEntry, saveFavorite, type Book, type Entry, type Favorite } from '../domain/book'
+import { maxName, type Book, type Entry, type Favorite } from '../domain/book'
 import { parseSample, ticketIndex, toTicket, type Ticket } from '../domain/tickets'
 import type { BookControls } from './useBook'
 import { BookStatus } from './BookStatus'
@@ -17,7 +17,7 @@ import { TicketCheck } from './TicketCheck'
 export type FavoriteForm =
   | { page: 'favorite'; entry?: Ticket; from: 'tickets' | 'favorites' }
   | { page: 'editFavorite'; entry: Favorite }
-type FormView = { page: 'edit'; entry: Entry } | FavoriteForm
+type FormView = { page: 'edit'; entry: Entry; version?: number } | FavoriteForm
 export type BookView = { page: 'tickets' | 'favorites' | 'check' }
   | { page: 'export'; sheet: ExportSheet } | FormView
 type Props = {
@@ -63,13 +63,13 @@ function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: 
           <button title="放到图上试选" aria-label={'试选' + label} disabled={blocked || controls.locked} onClick={() => review(entry)}>
             <ArrowUpRight /><span>试选</span>
           </button>
-          <button title="修改这注号码" aria-label={'编辑' + label} disabled={blocked || warning || controls.readonly}
-            onClick={() => show({ page: 'edit', entry })}><PencilLine /><span>编辑</span></button>
+          <button title="修改这注号码" aria-label={'编辑' + label} disabled={blocked || warning || controls.readonly || controls.remote?.unavailable}
+            onClick={() => show({ page: 'edit', entry, version: controls.remote && book.version })}><PencilLine /><span>编辑</span></button>
           <button title={starred ? '已收藏，可另存一份' : '收藏为常用号码'} aria-label={'收藏' + label}
             disabled={blocked || warning} onClick={() => show({ page: 'favorite', entry, from: 'tickets' })}>
             <Star className={starred ? 'starred' : undefined} /><span>{starred ? '已收藏' : '收藏'}</span>
           </button>
-          <button title="从本期号码单移除" aria-label={'移除' + label} disabled={blocked || warning || controls.readonly}
+          <button title="从本期号码单移除" aria-label={'移除' + label} disabled={blocked || warning || controls.readonly || controls.remote?.unavailable}
             onClick={() => remove(entry.id, 'sheet')}><Trash2 /><span>移除</span></button>
         </div>
       </div>
@@ -83,7 +83,7 @@ function BookLinks({ controls, show, next, demo }: Props) {
     {!guest && !!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
       <FlaskConical size={15} />模拟核对
     </button>}
-    <ExportButtons sheet={controls.book} next={next} demo={demo} disabled={controls.blocked}
+    <ExportButtons sheet={controls.book} next={next} demo={demo} disabled={controls.blocked || !!controls.remote?.unavailable}
       preview={sheet => show({ page: 'export', sheet })} />
   </div>
 }
@@ -104,17 +104,18 @@ export function BookShelf(props: Props) {
     </div>}
     {issueError && <p className="book-warning" role="alert">{issueError}</p>}
     {warning && <BookStatus controls={controls} />}
+    {controls.remote?.notice}
     <div className="book-head">
-      <h2><Tickets size={19} />本期号码单<span>{book.picks.length} 注</span></h2>
+      <h2><Tickets size={19} />{controls.remote?.title ?? '本期号码单'}<span>{book.picks.length} 注</span></h2>
       {!warning && <BookStatus controls={controls} />}
       <BookLinks {...props} />
     </div>
     <div className="sheet-info"><strong>第 {book.code} 期</strong><span>{props.next.date} 开奖</span>
       {controls.readonly && <strong>只读 · 仍可导出</strong>}
-      <span>仅保存在本浏览器，清除网站数据后无法找回</span>
+      <span>{controls.remote?.info ?? '仅保存在本浏览器，清除网站数据后无法找回'}</span>
     </div>
     <TicketRows {...props} duplicate={duplicate} />
-    {!book.picks.length && controls.removal?.scope !== 'sheet' && <p className="shelf-empty">选满 6 个红球和 1 个蓝球，点击「加入号码单」即可保存到这里。</p>}
+    {!book.picks.length && !controls.remote?.unavailable && controls.removal?.scope !== 'sheet' && <p className="shelf-empty">选满 6 个红球和 1 个蓝球，点击「{controls.remote?.confirmLabel ?? '加入号码单'}」即可保存到这里。</p>}
   </section>
 }
 
@@ -214,26 +215,30 @@ export function EditForm({ form, book, blocked, warning, back, save, done }: Edi
   </form>
 }
 
-export function BookDialog({ view, close, ...props }: Props & { view: BookView; close: () => void }) {
+export function BookDialog({ view: requested, close, ...props }: Props & { view: BookView; close: () => void }) {
   const { controls, show } = props
   const { book, warning } = controls
+  // A conflict reload or a confirmed retry invalidates the old editor. Never
+  // submit its stale fields using the newest version of somebody else's edit.
+  const view: BookView = requested.page === 'edit' && requested.version !== undefined && requested.version !== book.version
+    ? { page: 'tickets' } : requested
   const back = () => show({ page: 'tickets' })
   function save(form: FormView, ticket: Ticket, name: string) {
     if (form.page === 'edit') {
       const origin = format(ticket) === format(form.entry) ? form.entry.origin
         : form.entry.origin === 'manual' ? 'manual' : 'mixed'
-      return controls.commit(saveEntry(book, { pick: ticket, origin }, form.entry.id), 'sheet')
+      return controls.edit({ ...ticket, origin, id: form.entry.id })
     }
-    const next = saveFavorite(book, name, ticket, form.page === 'editFavorite' ? form.entry.id : undefined)
-    return controls.commit(next, 'favorites')
+    return controls.favorite(name, ticket, form.page === 'editFavorite' ? form.entry.id : undefined)
   }
   if (view.page === 'export') return <Dialog className="export-dialog" title={titles.export} close={close}>
     <SheetPreview sheet={view.sheet} back={back} />
   </Dialog>
-  return <Dialog className="book-dialog" title={titles[view.page]} close={close}>
+  return <Dialog className="book-dialog" title={view.page === 'tickets' && controls.remote ? controls.remote.title : titles[view.page]} close={close}>
     {!guest && view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
+        {(view.page === 'tickets' || view.page === 'edit') && controls.remote?.notice}
         {controls.readonly && (view.page === 'tickets' || view.page === 'edit') &&
           <div className="book-warning" role="alert">第 {book.code} 期已截止或待核实，号码单只读，仍可导出。</div>}
         {controls.issueError && (view.page === 'tickets' || view.page === 'edit') &&
@@ -258,7 +263,7 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
           </Favorites>
         </>}
         {(view.page === 'favorite' || view.page === 'edit' || view.page === 'editFavorite') &&
-          <EditForm book={book} form={view} blocked={controls.blocked} warning={warning || (view.page === 'edit' && controls.readonly)}
+          <EditForm book={book} form={view} blocked={controls.blocked} warning={warning || (view.page === 'edit' && (controls.readonly || !!controls.remote?.unavailable))}
             save={(ticket, name) => save(view, ticket, name)}
             done={() => show({ page: view.page === 'edit' ? 'tickets' : 'favorites' })}
             back={() => show({ page: view.page === 'favorite' ? view.from : view.page === 'edit' ? 'tickets' : 'favorites' })} />}

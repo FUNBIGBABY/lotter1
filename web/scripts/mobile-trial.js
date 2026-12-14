@@ -22,7 +22,13 @@ const images = [...checks, ...routes]
 const key = 'shicai-mobile-notes-v1'
 const el = id => document.getElementById('trial-' + id)
 const form = document.querySelector('#mobile-trial form')
-el('start').onclick = () => { document.getElementById('mobile-trial').open = true }
+el('start').onclick = () => {
+  const trial = document.getElementById('mobile-trial')
+  trial.open = true
+  // A reload can restore the old scroll position while the chart lays out.
+  // Keep the native link and realign the form after the next layout.
+  requestAnimationFrame(() => trial.scrollIntoView({ block: 'start' }))
+}
 
 for (const [id, rows] of [['checks', checks], ['locations', routes]]) {
   el(id).innerHTML = rows.map(([name, title, choices]) => `

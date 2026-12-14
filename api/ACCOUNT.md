@@ -1,8 +1,8 @@
-# 拾彩邮箱登录试用
+# 拾彩账号试用 · 邮箱登录、号码单与按期历史
 
-2026-12-14 · U03 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03、U04 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
-**试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。建议使用 `alice@example.invalid` 等测试地址。账号在本次运行期间有效，关闭试用服务后清空临时数据库和模拟收件箱。号码单、未确认草稿、收藏与标记仍留在当前浏览器，每次使用同一地址和端口可能会看到上次的游客记录。
+**试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。建议使用 `alice@example.invalid` 等测试地址。关闭试用服务后清空账号、账号号码单和模拟收件箱。游客号码单、未确认草稿、收藏与标记仍留在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后也能看到这些本机记录。
 
 ## 启动
 
@@ -15,10 +15,12 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin
 ```
 
-1. 打开 [本机试用页](http://127.0.0.1:5186/)，先选几颗球。若端口已占用，可启动时指定 `--port`，以终端给出的链接为准。
+1. 打开 [本机试用页](http://127.0.0.1:5187/)，先选几颗球。若端口已占用，可启动时指定 `--port`，以终端给出的链接为准。
 2. 选择右上角「登录」，输入测试邮箱，点击「获取验证码」。用文本编辑器打开终端所示的 `inbox.txt`。每次发送会替换其中的上一封模拟邮件，需要重新打开文件查看新码。文件在网站目录外，网页没有读信接口。
 3. 粘贴六位验证码。首次验证后需要明确确认建号。也可取消，继续使用本机选号。已有账号验证后直接登录。点击「账号」可核对脱敏地址、退出或切换账号。切换会先退出当前设备的会话。
-4. 按 Ctrl+C 关闭服务。请勿将此工具用于正式登录。模拟收件箱仅供单人使用，临时目录中包括测试数据库和凭据。不要分享、提交或公开整个目录。
+4. 在走势图下方切换「账号号码单」或「本机号码单」。默认选中账号，点「加入账号号码单」仅保存当前确认的一注。切换位置不会搬移记录。可在另一浏览器登录同一账号，点刷新图标读取其他设备的修改。
+5. 在运行服务的终端输入 `cutoff` 并回车，网页点「核实期次」进入 2026143 期。在「账号历史」查看 2026142 期最终版本并保存图片。原期本机记录和未确认草稿可通过「本机上期号码单」查看。试用数据按启动时间平移日期，与真实开奖无关。
+6. 按 Ctrl+C 关闭服务。请勿将此工具用于正式登录。模拟收件箱仅供单人使用，临时目录中包括测试数据库和凭据。不要分享、提交或公开整个目录。
 
 ## 本轮暂定规则
 
@@ -47,6 +49,22 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 数据库仅保存验证码、建号凭据和会话令牌的分用途 HMAC 校验值。邮箱键用于查找账号和限制重发。网络投递不持有数据库连接。发码时分批清理过期会话和过期一小时以上的验证码记录。响应禁止缓存，错误不回显原始请求。日志和浏览器存储不写入验证码或建号凭据。更换服务端密钥会使此前签发的凭据失效。
 
+## 账号号码单
+
+同时向 `create_app` 注入 `auth` 和 [`sheets`](./app/sheet_store.py) 才会注册[账号号码单接口](./app/sheets.py)。登录走 `shicai_auth`，号码单事务走 `shicai_app`。账号由会话解析，读写均需匹配该会话的 `X-CSRF-Token`，另一标签页换号后旧请求会被拒绝。
+
+| 同源接口 | 行为 |
+| --- | --- |
+| `GET /api/v1/me/issues/{issue}` | 返回期号、日期、号码单版本、是否只读和按顺序排列的选注。有效空期版本为 0 |
+| `POST /api/v1/me/issues/{issue}/picks` | 新增一注，服务器分配 ID。传 `request_id`、`base_version`、严格升序的六个 `reds`、`blue` 和 `origin` |
+| `PUT /api/v1/me/issues/{issue}/picks/{pick_id}` | 与新增同样的请求体，按选注 ID 修改，保留位置 |
+| `DELETE /api/v1/me/issues/{issue}/picks/{pick_id}` | 请求体只传请求 ID 和基础版本。撤销时重新确认同一组号码，排在末尾 |
+| `GET /api/v1/me/history` | 只列已截止且仍有正式选注的期次，按开奖顺序倒序。默认每页 20 期，`limit` 为 1–100。下一页传 `before=上一页的 next_before` |
+
+写入先锁账号、查回执，再锁期次、号码单与选注。最后用数据库时间核准原期，排队期间跨过截止会拒绝写入。选注、号码单版本、账号同步版本、变化记录与回执一起提交。请求体的 `request_id` 是该操作的 UUID，响应中的同名字段对应本次 HTTP 请求的 `X-Request-ID`。
+
+收到 `VERSION_CONFLICT` 时保留试选，重新载入后旧编辑框失效。响应丢失时点「重试原操作」复用请求 ID。服务返回原受理时间、当时的同步版本及当前号码单，已移除的号码不会重新出现。待重试操作仅在当前页面保留，关闭页面后可重新登录查看最新号码单或历史。试用版暂不上传草稿、收藏或标记。U05 将处理这些数据的增量同步，游客导入由 U06 单独预览。
+
 ## 复验
 
 先构建账号试用版。在 `api/` 下执行以下命令，每次自动化试用使用独立随机端口和空库。浏览器脚本使用仓库的 Playwright，WebKit 需要对应版本的运行文件。跨期和过期由测试进程通过私有管道控制，网站没有切换时钟的接口。
@@ -54,11 +72,16 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 ```powershell
 .venv/Scripts/python.exe -m pytest -q
 .venv/Scripts/python.exe -m tests.rehearse_auth --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_sheets --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets chrome
 $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-browsers).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check webkit
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets webkit
 ```
 
 - [隔离库验收](./tests/rehearse_auth.py)覆盖并发发码、重复验证与建号、等待行锁期间过期、旧码失效、错误上限、限量清理、单设备退出及权限隔离。
 - [浏览器验收](../web/scripts/check-account.mjs)在第 2026142 期保存一注、试选红球 03，依次模拟取消、错码、过期、重发和跨期。第 2026143 期返回验证和建号流程，能找回旧期一注及未确认的 03。另验证刷新、换号、跨标签退出、已有账号再次登录和同一期草稿恢复。每次运行结束核对两个模拟账号、零个有效会话、零条上传的个人记录。
+- [号码单隔离库](./tests/rehearse_sheets.py)覆盖失败回滚、并发重试、重复号码、等待选注行锁跨截止、历史分页及删除后不恢复。
+- [A21 浏览器验收](../web/scripts/check-sheets.mjs)在两个独立浏览器环境中验证五注、修改、删除和撤销、丢响应重试、版本冲突和排队跨截止。跨期后逐球对比全部五注，验证原期本机草稿和未确认候选均未进入历史，查看历史和预览图片保留新期草稿。另以脱敏后显示相同的另一邮箱验证账号隔离。最终核对两个账号、零个有效会话、一张账号号码单、五注、零条账号草稿、收藏和分析记录。
 - **仍待验证**　真实邮箱服务和送达率、中国大陆手机切换邮箱、实际 HTTPS 代理和 Cookie 配置、公开发信前的来源限流与发送预算、密钥保管、隐私说明及线上容量。接入前需在真实环境另行验收。

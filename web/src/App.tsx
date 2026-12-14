@@ -10,6 +10,8 @@ import { toTicket, type Ticket } from './domain/tickets'
 import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
 import { TrialFavorites } from './features/TrialFavorites'
 import { useBook, type BookControls } from './features/useBook'
+import { useAccountBook } from './features/useAccountBook'
+import { AccountHistory } from './features/AccountHistory'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
 import { Numbers } from './features/Numbers'
@@ -22,6 +24,8 @@ import { PastSheets } from './features/PastSheets'
 import { replayEnabled } from './replayEnabled'
 
 const guest = import.meta.env.MODE === 'guest'
+const account = import.meta.env.MODE === 'account'
+const useWorkspaceBook = account ? useAccountBook : useBook
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
@@ -63,7 +67,7 @@ export function App({ data, retry, session }: AppProps) {
 
 // Mount the persistent book only for a known issue. A trial must never open another issue's drafts.
 function IssueWorkspace({ data, session }: { data: DrawDataset; session?: IssueSession }) {
-  const controls = useBook(data, session)
+  const controls = useWorkspaceBook(data, session)
   return <Workspace data={data} controls={controls} session={session} />
 }
 
@@ -77,6 +81,11 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   const { editor } = analysis
   const [focus, setFocus] = useState(false)
   const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | 'replay' | null>(null)
+  const identity = session?.identity?.csrf
+  useLayoutEffect(() => {
+    // An open editor or export preview can contain private numbers from the old session.
+    setPanel(current => typeof current === 'object' ? null : current)
+  }, [identity])
   const [trial, setTrial] = useState(() => temporary?.draft ?? createHistory())
   const [pastOpen, setPastOpen] = useState(false)
   const saved = controls?.book.picks ?? []
@@ -188,19 +197,22 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             {session.proceed && <button onClick={session.proceed}>继续切期</button>}
           </div>}
           <PastSheets data={data} controls={controls} session={session} onOpenChange={setPastOpen} />
+          {account && !next && identity &&
+            <AccountHistory key={identity} csrf={identity} history={history} demo={data.source !== 'snapshot'} />}
         </>}
 
         <TrendChart analysis={analysis} history={history} next={next} picker={picker}
           focus={focus} toggleFocus={() => setFocus(!focus)} />
 
+        {controls?.destinations}
         <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null}
           issueLocked={controls?.locked}>
-          {next ? <button className="primary" disabled={controls?.readonly} onClick={addTicket}>
-            {picker.filled ? <Check size={18} /> : <Plus size={18} />}加入号码单
+          {next ? <button className="primary" disabled={controls?.readonly || controls?.remote?.unavailable} onClick={addTicket}>
+            {picker.filled ? <Check size={18} /> : <Plus size={18} />}{controls?.remote?.confirmLabel ?? '加入号码单'}
           </button> : <button className="secondary" onClick={() => setPanel('trialFavorites')}>
             <Star size={16} />常用号码</button>}
         </SelectionBar>
-        {bookProps && <BookShelf {...bookProps} />}
+        {bookProps && <BookShelf key={controls?.remote ? identity : 'device'} {...bookProps} />}
       </main>
       <footer><ShieldCheck size={14} />{guest || data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}

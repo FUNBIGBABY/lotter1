@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BookConflictError, copyPastDraft as transferDraft, readBook, writeBook } from '../data/bookStore'
 import { checkSheetWindow, IssueWriteError } from '../data/drawApi'
 import type { DrawDataset } from '../data/draws'
-import { emptyBook, hasDraft, newId, saveEntry, type Book } from '../domain/book'
+import { emptyBook, hasDraft, newId, saveEntry, saveFavorite, type Book, type Entry } from '../domain/book'
+import type { Ticket } from '../domain/tickets'
 import { createHistory, type History } from '../domain/picker'
 import type { IssueSession } from './LiveDraws'
 
@@ -234,8 +235,26 @@ export function useBook(dataset: DrawDataset, session?: IssueSession) {
     }
   }
 
-  return { book, history, status, blocked, warning, change, commit, confirm, remove, undoRemoval,
+  function edit(entry: Entry) {
+    return commit(saveEntry(book, { pick: entry, origin: entry.origin }, entry.id), 'sheet')
+  }
+
+  function favorite(name: string, ticket: Ticket, id?: string) {
+    return commit(saveFavorite(book, name, ticket, id), 'favorites')
+  }
+
+  return { book, history, status, blocked, warning, change, edit, favorite, confirm, remove, undoRemoval,
     removal, other, retry, resolve, dirty, issueError, copyPastDraft, readonly, locked }
 }
 
-export type BookControls = ReturnType<typeof useBook>
+export type BookControls = ReturnType<typeof useBook> & {
+  destinations?: ReactNode
+  remote?: {
+    title: string
+    confirmLabel: string
+    info: string
+    notice?: ReactNode
+    saving: boolean
+    unavailable: boolean
+  }
+}
