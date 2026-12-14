@@ -202,14 +202,19 @@ test('保存草稿中断时旧页暂留，重试落盘后再切期，原稿仍�
   await expect(page.getByTestId('past-ticket')).toHaveCount(0)
 })
 
-test('本机演练可在手机视口切期、复制与模拟开奖，和普通演示分库且不请求后端', async ({ page }) => {
+test('本机演练在手机视口切期、复制与模拟开奖更正，和普通演示分库且不请求后端', async ({ page }) => {
   const requests: string[] = []
   page.on('request', request => {
     if (request.url().includes('/api/v1/')) requests.push(request.url())
   })
   await page.setViewportSize({ width: 320, height: 710 })
   await page.goto('/?source=rollover')
-  await persist(page)
+  const ticket = ['01', '05', '08', '15', '23', '30', '08']
+  await button(page, '填入示例').click()
+  await expect(button(page, '填入示例')).toHaveCount(0)
+  await expect(confirmed(page)).toHaveCount(0)
+  await button(page, '加入号码单').click()
+  await expect(confirmed(page).locator('.numbers .ball')).toHaveText(ticket)
   await ball(page).click()
   await button(page, '模拟截止').click()
   await expect(page.getByTestId('pick-row')).toHaveAttribute('data-code', '2026143')
@@ -217,12 +222,32 @@ test('本机演练可在手机视口切期、复制与模拟开奖，和普通�
   await expect(page.getByTestId('past-ticket')).toHaveCount(1)
   await button(page, '复制到下一期').click()
   await expect(ball(page)).toHaveAttribute('aria-pressed', 'true')
-  await button(page, '模拟开奖').click()
+  await page.getByTestId('past-open').click()
+  const sheet = page.getByTestId('past-sheet')
+  await sheet.getByRole('button', { name: '模拟开奖' }).click()
   await expect(page.locator('.latest')).toContainText('2026142')
   await expect(page.locator('.past-strip')).toContainText('已开奖')
   await expect(ball(page)).toHaveAttribute('aria-pressed', 'true')
+  const result = page.getByTestId('past-result')
+  const saved = page.getByTestId('past-ticket')
+  for (const blue of ['08', '09']) {
+    if (blue === '09') await sheet.getByRole('button', { name: '模拟更正' }).click()
+    await expect(page.locator('.latest .blue')).toHaveText(blue)
+    await expect(result.locator('.numbers .blue')).toHaveText(blue)
+    await expect(result.locator('time')).toContainText(blue === '08' ? '08:00' : '08:15')
+    if (blue === '09') {
+      await expect(result).toContainText('已更正')
+      await expect(result).toContainText('版本 2')
+    }
+    await expect(saved.locator('.numbers .ball')).toHaveText(ticket)
+    await expect(saved.locator('.red[data-hit=true]')).toHaveText(['01', '05', '15'])
+    await expect(saved.locator('.blue')).toHaveAttribute('data-hit', String(blue === '08'))
+    await expect(ball(page)).toHaveAttribute('aria-pressed', 'true')
+  }
+  await button(page, '关闭').click()
   await page.reload()
   await expect(button(page, '重新演练')).toBeVisible()
+  await expect(page.locator('.latest .blue')).toHaveText('09')
   await expect(ball(page)).toHaveAttribute('aria-pressed', 'true')
   await page.goto('/')
   await expect(ball(page)).toBeEnabled()

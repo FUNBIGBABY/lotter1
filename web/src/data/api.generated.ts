@@ -89,6 +89,8 @@ export interface components {
             previous_code: string | null;
             /** Reds */
             reds: number[];
+            /** Result Checked At */
+            result_checked_at?: string | null;
             /**
              * Result State
              * @enum {string}

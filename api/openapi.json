@@ -136,6 +136,18 @@
             "title": "Reds",
             "type": "array"
           },
+          "result_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Checked At"
+          },
           "result_state": {
             "enum": [
               "pending",

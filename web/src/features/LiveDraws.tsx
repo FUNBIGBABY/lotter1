@@ -15,7 +15,7 @@ export type IssueSession = {
   report: (hold: Hold) => void
   proceed?: () => void
   checking: boolean
-  trial?: { label: string; advance: () => void }
+  trial?: ReturnType<typeof import('../data/rolloverTrial').stage> & { advance: () => void }
 }
 
 type Props = { initial: ReadonlyDataset; retry: () => void; trial?: typeof import('../data/rolloverTrial') }
@@ -58,7 +58,7 @@ export function LiveDraws({ initial, retry, trial }: Props) {
         : switching ? '已更新期次，正在保存原期记录。' : '',
   }
 
-  if (trial) session.trial = { label: trial.label(), advance: () => {
+  if (trial) session.trial = { ...trial.stage(), advance: () => {
     if (trial.advance()) refresh()
   } }
 

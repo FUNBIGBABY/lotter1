@@ -4,10 +4,10 @@ import {
   RefreshCw, ShieldCheck, Tickets, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import type { DrawDataset, ReadonlyDataset } from './data/draws'
-import type { Entry, Favorite } from './domain/book'
+import type { Entry } from './domain/book'
 import { hasResult } from './domain/draw'
 import { createHistory } from './domain/picker'
-import { toTicket } from './domain/tickets'
+import { toTicket, type Ticket } from './domain/tickets'
 import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
 import { TrialFavorites } from './features/TrialFavorites'
 import { useBook, type BookControls } from './features/useBook'
@@ -28,7 +28,7 @@ const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
 
-function DrawStatus({ data, session, refresh }: AppProps & { refresh: () => void }) {
+function DrawStatus({ data, session, refresh, fillExample }: AppProps & { refresh: () => void; fillExample?: () => void }) {
   const waiting = data.history.filter(d => d.resultState === 'pending')
   const review = data.history.filter(d => d.resultState === 'review')
   return <div className="draw-status">
@@ -38,11 +38,12 @@ function DrawStatus({ data, session, refresh }: AppProps & { refresh: () => void
     {review.length > 0 && <span>第 {review.map(d => d.code).join('、')} 期核验中</span>}
     <span className="draw-source">
       {data.latest && <time dateTime={data.latest.date}>开奖日 {data.latest.date} · </time>}
-      版本 {data.generation}
+      数据版本 {data.generation}
     </span>
     {data.next && data.cutoffAt && <time dateTime={data.cutoffAt} className="cutoff-time">
       {data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
     </time>}
+    {fillExample && <button className="trial-example" onClick={fillExample}>填入示例</button>}
     {session?.trial ? <button disabled={session.checking || session.locked} onClick={session.trial.advance}>
       <RefreshCw size={14} />{session.trial.label}
     </button> : (data.next || !session?.proceed) && <button onClick={refresh}
@@ -113,7 +114,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
     notify('已加入本期号码单')
   }
 
-  function review(item: Entry | Favorite) {
+  function review(item: Entry | Ticket) {
     setPanel(null)
     if (controls?.locked) return notify('原期已锁定，请在新一期使用收藏')
     if (picker.started || picker.hasRules) {
@@ -133,6 +134,9 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   }
 
   const bookProps = controls && next ? { controls, show: setPanel, review, next } : null
+  const example = session?.trial?.example
+  const fillExample = example && controls && !controls.blocked && !controls.locked &&
+    !saved.length && !picker.started && !picker.hasRules ? () => review(example) : undefined
   const close = () => setPanel(null)
   return (
     <div className={'app' + (focus ? ' focused' : '')}>
@@ -168,12 +172,12 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           </div>
         </div>
         {data.source !== 'offline' && <>
-          <DrawStatus data={data} session={session} refresh={refresh} />
+          <DrawStatus data={data} session={session} refresh={refresh} fillExample={fillExample} />
           {session?.message && <div className="issue-notice" data-testid="issue-notice" role="alert">
             <span>{session.message}</span>
             {session.proceed && <button onClick={session.proceed}>继续切期</button>}
           </div>}
-          <PastSheets data={data} controls={controls} onOpenChange={setPastOpen} />
+          <PastSheets data={data} controls={controls} session={session} onOpenChange={setPastOpen} />
         </>}
 
         <section className="surface chart" aria-label="走势图" data-tool={editor.tool} data-mark-hidden={editor.hidden}>

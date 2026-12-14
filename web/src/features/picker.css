@@ -136,6 +136,7 @@
 .check-entry { padding: 14px 0; border-top: 1px solid var(--grid); }
 .check-caption { font-size: 13px; gap: 10px; margin-bottom: 9px; color: #746960; }
 .check-caption strong { color: #cc362b; margin-left: auto; }
+.check-caption strong.no-red-hits { color: #685f57; }
 .check-caption .is-blue-hit { color: #2762ba; font-weight: 650; }
 .check-entry .ball[data-hit=false] {
   background: #fff;

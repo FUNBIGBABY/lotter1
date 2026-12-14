@@ -78,7 +78,9 @@ async def test_conflict_hides_result_until_version_checked_approval(tmp_path):
         assert state["pending_issues"][0]["result_state"] == "review"
         query = {"from": ISSUE["code"], "to": ISSUE["code"], "generation": review.generation}
         row = (await http.get("/api/v1/draws", params=query)).json()["draws"][0]
+        assert state["pending_issues"] == [row]
         assert row["blue"] is None and row["reds"] == [] and row["version"] is None
+        assert row["result_checked_at"] is None
 
         approval = ("--approve", ISSUE["code"], "--reason", "测试复核依据", "--expected-generation")
         sync(store, correction, *approval, str(original.generation), exit_code=1)

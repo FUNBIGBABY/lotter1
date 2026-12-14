@@ -1,4 +1,5 @@
 import { hasResult, type Draw } from '../domain/draw'
+import { sameResult } from '../domain/results'
 import type { components, operations } from './api.generated'
 import type { DrawDataset, ReadonlyDataset } from './draws'
 
@@ -23,7 +24,7 @@ function instant(time: string | null) {
   return Date.parse(time)
 }
 
-function draw(row: Issue): Draw {
+function draw(row: Issue, serverNow: number): Draw {
   check(typeof row.code === 'string' && /^[0-9]+$/.test(row.code) &&
     (row.previous_code === null || (typeof row.previous_code === 'string' &&
       /^[0-9]+$/.test(row.previous_code) && row.previous_code !== row.code)))
@@ -37,9 +38,14 @@ function draw(row: Issue): Draw {
   check(Array.isArray(row.reds))
   if (row.result_state === 'verified') {
     check(hasResult(item) && row.version !== null && Number.isSafeInteger(row.version) && row.version > 0)
+    item.resultVersion = row.version
+    if (row.result_checked_at != null) {
+      check(typeof row.result_checked_at === 'string' && instant(row.result_checked_at) <= serverNow)
+      item.resultCheckedAt = row.result_checked_at
+    }
   } else {
     check((row.result_state === 'pending' || row.result_state === 'review') &&
-      row.version === null && row.reds.length === 0 && row.blue === null)
+      row.version === null && row.result_checked_at == null && row.reds.length === 0 && row.blue === null)
   }
   return item
 }
@@ -64,7 +70,7 @@ function currentIssue(state: Api['State']) {
   const now = instant(state.server_now)
   check((source === 'sample' || source === 'snapshot') && Number.isSafeInteger(generation) && generation > 0)
   if (current === null) return null
-  const next = draw(current)
+  const next = draw(current, now)
   const cutoff = instant(current.cutoff_at)
   check(current.schedule_state === 'verified' && current.result_state === 'pending' &&
     instant(current.selection_from) <= now && now < cutoff)
@@ -107,11 +113,12 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
   const cutoffAt = state.current_issue?.cutoff_at ?? undefined
   const deadline = active && source === 'snapshot' ? started + active.remaining : undefined
   check(Number.isInteger(count) && count >= 0 && count <= 100)
-  const latest = state.latest_draw === null ? null : draw(state.latest_draw)
+  const now = instant(serverNow)
+  const latest = state.latest_draw === null ? null : draw(state.latest_draw, now)
   if (latest) check(hasResult(latest))
   const pending = new Map<string, Draw>()
   for (const issue of state.pending_issues) {
-    const item = draw(issue)
+    const item = draw(issue, now)
     check(!hasResult(item) && !pending.has(item.code) && item.code !== next?.code && item.code !== latest?.code)
     pending.set(item.code, item)
   }
@@ -122,6 +129,11 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
     previous.next?.code === next?.code && previous.next?.date === next?.date &&
     previous.history.length === count && previous.history[0]?.code === state.history_from &&
     previous.history.at(-1)?.code === state.history_to) {
+    check(latest && previous.latest ? sameResult(latest, previous.latest) : latest === previous.latest)
+    for (const item of previous.history) {
+      const waiting = pending.get(item.code)
+      check(waiting ? waiting.resultState === item.resultState && waiting.date === item.date : hasResult(item))
+    }
     return { ...previous, serverNow, deadline, cutoffAt }
   }
   const history: Draw[] = []
@@ -136,7 +148,7 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
       result.draws[count - 1].code === query.to)
     const seen = new Set<string>()
     for (const row of result.draws) {
-      const item = draw(row)
+      const item = draw(row, now)
       const preceding = history.at(-1)
       check(item.code !== next?.code && !seen.has(item.code))
       const waiting = pending.get(item.code)
@@ -149,8 +161,7 @@ async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Prom
     for (const item of pending.values()) check(seen.has(item.code) || item.date < history[0].date)
     if (next) check(next.date > last.date && (next.gapBefore || next.previousCode === last.code))
     const confirmed = [...history].reverse().find(hasResult)
-    if (confirmed) check(latest && confirmed.code === latest.code && confirmed.blue === latest.blue &&
-      confirmed.reds.join() === latest.reds.join() && confirmed.date === latest.date)
+    if (confirmed) check(latest && sameResult(confirmed, latest))
     else if (latest) check(latest.date < history[0].date)
   } else {
     check(state.history_from === null && state.history_to === null && latest === null && !pending.size)

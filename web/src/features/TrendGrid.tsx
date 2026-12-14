@@ -36,7 +36,8 @@ const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
       <div className="fixed-col" role="rowheader" title={draw.date}>
         {draw.code}
         {!valid ? <span className="pending">{draw.resultState === 'review' ? '核验中' : '待开奖'}</span> :
-          draw.gapBefore && <span className="pending">不连续</span>}
+          draw.gapBefore ? <span className="pending">不连续</span> :
+            (draw.resultVersion ?? 0) > 1 && <span className="pending">已更正</span>}
       </div>
       {columns.map(({ color, n, id, label }) => {
         const hit = valid && (color === 'red' ? draw.reds.includes(n) : draw.blue === n)

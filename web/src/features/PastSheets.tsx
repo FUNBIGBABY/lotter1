@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ChevronRight, Copy, LockKeyhole, NotebookPen } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronRight, Copy, LockKeyhole, NotebookPen, RefreshCw } from 'lucide-react'
 import {
   acknowledgePastDraft, BookConflictError, discardPastDraft, readPastBooks, type PastBook,
 } from '../data/bookStore'
@@ -7,16 +7,21 @@ import type { ReadonlyDataset } from '../data/draws'
 import type { Book } from '../domain/book'
 import { digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
+import { createSheetChecker } from '../domain/results'
 import type { ExportSheet } from '../domain/exportSheet'
 import type { BookControls } from './useBook'
 import { Numbers } from './Numbers'
 import { Dialog } from './PreviewDialog'
 import { ExportButtons, SheetPreview } from './SheetExport'
+import { CheckedTicket } from './TicketCheck'
+import { ResultStamp } from './ResultStamp'
+import type { IssueSession } from './LiveDraws'
 import './pastSheets.css'
 
 type Props = {
   data: ReadonlyDataset
   controls?: BookControls
+  session?: IssueSession
   onOpenChange: (open: boolean) => void
 }
 type Action = 'keep' | 'copy' | 'discard'
@@ -84,7 +89,7 @@ function PastDraft({ code, draft, controls, adjacent, disabled, run }: DraftProp
   </section>
 }
 
-export function PastSheets({ data, controls, onOpenChange }: Props) {
+export function PastSheets({ data, controls, session, onOpenChange }: Props) {
   const [books, setBooks] = useState<PastBook[]>([])
   const [target, setTarget] = useState<string | null>(null)
   const [preview, setPreview] = useState<ExportSheet | null>(null)
@@ -92,7 +97,10 @@ export function PastSheets({ data, controls, onOpenChange }: Props) {
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [notice, setNotice] = useState('')
+  const [draftFirst, setDraftFirst] = useState(false)
   const opened = target !== null
+  const [check] = useState(createSheetChecker)
+  const checked = useMemo(() => check(books, data.history), [check, books, data.history])
 
   useEffect(() => {
     if (!opened) return
@@ -131,7 +139,8 @@ export function PastSheets({ data, controls, onOpenChange }: Props) {
     setTarget(null)
   }
 
-  function open(code: string) {
+  function open(code: string, processDraft = false) {
+    setDraftFirst(processDraft)
     setPreview(null)
     setTarget(code)
     // A second tab may have handled the draft while this page was open.
@@ -177,6 +186,13 @@ export function PastSheets({ data, controls, onOpenChange }: Props) {
   const latest = recent?.code === previousCode
   const book = books.find(item => item.code === target)
   const draw = book && data.history.find(item => item.code === book.code)
+  const matches = book && checked.get(book.code)?.hits
+  const draft = book?.draft && <PastDraft key={book.version} code={book.code} draft={book.draft} controls={controls}
+    adjacent={book.code === previousCode} disabled={busy || !!error} run={action => void apply(book, action)} />
+  const showDraftFirst = !matches || draftFirst
+  const update = session?.trial
+    ? (session.trial.canUpdateResult ? session.trial : undefined)
+    : session && { label: '更新结果', advance: session.refresh }
   const retry = <div className="past-error" role="alert">
     {error}<button disabled={busy} onClick={reload}>重新读取记录</button>
   </div>
@@ -186,10 +202,12 @@ export function PastSheets({ data, controls, onOpenChange }: Props) {
       <button onClick={() => open(first.code)} disabled={busy} data-testid="past-open">
         <LockKeyhole size={14} />{latest ? '上期号码单' : '往期号码单'}<ChevronRight size={14} />
       </button>
-      <span>第 {first.code} 期 · {first.picks.length} 注 · {stateLabel(recent)}</span>
+      <span aria-live="polite">第 {first.code} 期 · {checked.has(first.code)
+        ? <>已开奖 · 已核对 {first.picks.length} 注{(recent.resultVersion ?? 0) > 1 && <b className="revised">已更正</b>}</>
+        : <>{first.picks.length} 注 · {stateLabel(recent)}</>}</span>
       {pending && <div className="past-reminder" data-testid="past-reminder">
         <span>{pending.code === previousCode ? '上一期' : '第 ' + pending.code + ' 期'}选号已结束，你还有一组未确认的号码</span>
-        <button disabled={busy} onClick={() => open(pending.code)}>处理草稿</button>
+        <button disabled={busy} onClick={() => open(pending.code, true)}>处理草稿</button>
       </div>}
     </section>}
     {opened && (preview ? <Dialog title="图片预览" className="export-dialog" close={close}>
@@ -200,20 +218,41 @@ export function PastSheets({ data, controls, onOpenChange }: Props) {
         {book && draw && <>
           <div className="past-heading">
             {books.length > 1 ? <select aria-label="查看期号" value={book.code} disabled={busy}
-              onChange={e => setTarget(e.target.value)}>
-              {books.map(item => <option key={item.code} value={item.code}>第 {item.code} 期</option>)}
+              onChange={e => { setDraftFirst(false); setTarget(e.target.value) }}>
+              {books.map(item => {
+                const version = checked.get(item.code)?.draw.resultVersion
+                return <option key={item.code} value={item.code}>
+                  第 {item.code} 期{version && (version > 1 ? ' · 已更正' : ' · 已核对')}
+                </option>
+              })}
             </select> : <strong>第 {book.code} 期</strong>}
             <span><LockKeyhole size={14} />{stateLabel(draw)}</span>
           </div>
-          {book.draft && <PastDraft key={book.version} code={book.code} draft={book.draft} controls={controls}
-            adjacent={book.code === previousCode} disabled={busy || !!error} run={action => void apply(book, action)} />}
+          {session?.message && <div className="past-sync" role="alert">{session.message}</div>}
+          {showDraftFirst && draft}
+          {!!book.picks.length && <section className="past-outcome" aria-live="polite">
+            <div className="outcome-heading">
+              <strong>{matches ? (data.source === 'sample' ? '模拟开奖号码' : '开奖号码') :
+                draw.resultState === 'review' ? '核验中，暂停核对' : '开奖后自动核对'}</strong>
+              {update && <button onClick={update.advance} disabled={session?.checking || busy}>
+                <RefreshCw size={14} />{update.label}</button>}
+            </div>
+            {matches && <div data-testid="past-result">
+              <Numbers pick={draw} />
+              <ResultStamp draw={draw} />
+            </div>}
+          </section>}
           <div className="past-summary">
-            <div><strong>已确认 {book.picks.length} 注 · 只读</strong><small>开奖日 {draw.date}</small></div>
+            <div><strong>{matches ? '已核对' : '已确认'} {book.picks.length} 注 · 只读</strong>
+              <small>开奖日 {draw.date}{matches && ' · 实心球命中'}</small></div>
             {!!book.picks.length && <ExportButtons sheet={book} next={draw} disabled={busy || !!error} preview={setPreview} />}
           </div>
-          {book.picks.map((pick, index) => <div key={pick.id} className="past-ticket" data-testid="past-ticket">
-            <span>第 {digits(index + 1)} 注</span><Numbers pick={pick} />
-          </div>)}
+          {book.picks.map((pick, index) => matches ?
+            <CheckedTicket key={pick.id} pick={pick} index={index} hits={matches[index]} past /> :
+            <div key={pick.id} className="past-ticket" data-testid="past-ticket">
+              <span>第 {digits(index + 1)} 注</span><Numbers pick={pick} />
+            </div>)}
+          {!showDraftFirst && draft}
           {!book.picks.length && <p>这一期未确认任何号码，暂无可导出的号码单。</p>}
         </>}
       </div>

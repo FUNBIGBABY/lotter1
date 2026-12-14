@@ -20,8 +20,9 @@ def public_issue(record: Record, gap: bool) -> Issue:
         gap_before=gap, schedule_state=record.schedule_state,
         selection_from=record.selection_from if verified else None,
         cutoff_at=record.cutoff_at if verified else None, result_state=record.result_state,
-        version=result.version if result else None, reds=result.reds if result else [],
-        blue=result.blue if result else None,
+        version=result.version if result else None,
+        result_checked_at=result.checked_at if result else None,
+        reds=result.reds if result else [], blue=result.blue if result else None,
     )
 
 

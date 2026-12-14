@@ -2,12 +2,25 @@ import { useState } from 'react'
 import { ArrowLeft, FlaskConical } from 'lucide-react'
 import type { Draw } from '../domain/draw'
 import { digits } from '../domain/chart'
-import { checkSheet, parseSample, type Sheet, type Ticket } from '../domain/tickets'
+import { checkSheet, parseSample, type Hits, type Sheet, type Ticket } from '../domain/tickets'
 import { Numbers } from './Numbers'
 
 type Props = { sheet: Sheet; next: Draw; back: () => void }
 
 const example = '02 05 08 12 17 26 + 09'
+
+export function CheckedTicket({ pick, hits, index, past = false }: {
+  pick: Ticket; hits: Hits; index: number; past?: boolean
+}) {
+  return <div className="check-entry" data-testid={past ? 'past-ticket' : 'check-entry'}>
+    <div className="check-caption">
+      <span>第 {digits(index + 1)} 注</span>
+      <strong className={hits.reds.length ? undefined : 'no-red-hits'}>命中 {hits.reds.length} 个红球</strong>
+      <span className={hits.blue ? 'is-blue-hit' : undefined}>{hits.blue ? '蓝球命中' : '蓝球未中'}</span>
+    </div>
+    <Numbers pick={pick} hits={hits} />
+  </div>
+}
 
 export function TicketCheck({ sheet, next, back }: Props) {
   const [text, setText] = useState('')
@@ -54,14 +67,7 @@ export function TicketCheck({ sheet, next, back }: Props) {
       <div className="check-result">
         <strong>模拟开奖</strong><Numbers pick={sample} />
       </div>
-      {matches.map((hits, i) => <div key={i} className="check-entry" data-testid="check-entry">
-        <div className="check-caption">
-          <span>第 {digits(i + 1)} 注</span>
-          <strong>命中 {hits.reds.length} 个红球</strong>
-          <span className={hits.blue ? 'is-blue-hit' : undefined}>{hits.blue ? '蓝球命中' : '蓝球未中'}</span>
-        </div>
-        <Numbers pick={sheet.picks[i]} hits={hits} />
-      </div>)}
+      {matches.map((hits, i) => <CheckedTicket key={i} index={i} pick={sheet.picks[i]} hits={hits} />)}
     </div>}
   </div>
 }

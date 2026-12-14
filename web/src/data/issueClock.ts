@@ -1,5 +1,6 @@
 import { DrawFailure, IssueWriteError, loadDraws } from './drawApi'
 import type { ReadonlyDataset } from './draws'
+import { trackResults } from '../domain/results'
 
 export type ClockState = {
   data: ReadonlyDataset
@@ -20,6 +21,7 @@ const checkInterval = 60000
 // interrupt a stalled request. Never grant an old page a new editing window.
 export function watchIssues(initial: ReadonlyDataset, notify: (state: ClockState) => void) {
   let state = initialClock(initial)
+  const acceptResults = trackResults(initial.history, initial.latest)
   let poll: number | undefined
   let deadline: number | undefined
   let request: AbortController | null = null
@@ -73,6 +75,9 @@ export function watchIssues(initial: ReadonlyDataset, notify: (state: ClockState
     }
     if (next.deadline !== undefined && next.deadline <= performance.now()) {
       throw new DrawFailure('读取期间已到截止时间，正在等待最新安排。')
+    }
+    if (!acceptResults(next.history, next.latest)) {
+      throw new DrawFailure('开奖版本回退或同一版本内容不一致，已保留上次核实的记录。')
     }
     update({ data: next, expired: false, error: '', checking: false })
     armDeadline()

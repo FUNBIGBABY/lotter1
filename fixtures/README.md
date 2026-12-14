@@ -4,6 +4,6 @@
 
 [scenarios.json](./scenarios.json) 保存异常输入与模拟时间。[preview-clock.ts](./preview-clock.ts) 提供用于测试和开发演练的独立时钟。调用 `createPreviewClock()` 默认停在截止前 1 毫秒，随后依次设置 `events.cutoff`、`events.delayedPublication` 和 `events.correction`，即可重现切期、延迟公布和结果更正。每次调用 `snapshot()` 读取当时可见的历史和下一期，不改变系统时钟。
 
-前端开发模式的[跨期演练](../README.md#rollover)也按上述时钟读取截止前、已截止与延迟开奖三个阶段。演练单独保存本机记录。普通预览和离线文件不加载该时钟。
+前端开发模式的[跨期演练](../README.md#rollover)按上述时钟读取截止前、已截止、延迟开奖和更正四个阶段。空白选号时可填入 `a12Pick`，确认后按[核对步骤](../README.md#results)检查更正前后的命中。演练单独保存本机记录。普通预览和离线文件不加载该时钟。
 
 在 `web/` 执行 `npm test -- src/data/preview.test.ts` 复验上述数据。

@@ -60,6 +60,7 @@ async def test_state_and_history_at_each_event(phase, instant, generation, curre
         assert issue["schedule_state"] == "verified"
         assert datetime.fromisoformat(issue["selection_from"]) <= now < datetime.fromisoformat(issue["cutoff_at"])
         assert issue["result_state"] == "pending" and issue["reds"] == [] and issue["blue"] is None
+        assert issue["version"] is None and issue["result_checked_at"] is None
         assert state["history_from"] == "2026043"
         assert state["history_to"] == issue["previous_code"]
         assert state["history_count"] == (99 if phase == "before" else 100)
@@ -81,6 +82,7 @@ async def test_state_and_history_at_each_event(phase, instant, generation, curre
             assert state["pending_issues"] == [pending]
             assert pending["result_state"] == "pending" and pending["version"] is None
             assert pending["reds"] == [] and pending["blue"] is None
+            assert pending["result_checked_at"] is None
         else:
             assert state["pending_issues"] == []
         result = state["latest_draw"]
@@ -89,6 +91,28 @@ async def test_state_and_history_at_each_event(phase, instant, generation, curre
         assert result["version"] == version and result["blue"] == blue
         if latest == "2026142":
             assert result["reds"] == [1, 3, 5, 15, 21, 22]
+            assert datetime.fromisoformat(result["result_checked_at"]) == now
+
+
+async def test_correction_only_updates_the_affected_draw_and_its_check_time():
+    # Both requests happen well after verification. The client needs the revision's
+    # timestamp, not the time of the request or publication of a later snapshot.
+    later = datetime.fromisoformat("2026-12-11T12:00:00+08:00")
+    windows = []
+    for phase in ("published", "corrected"):
+        sample = sample_feed(phase)
+        async with client(Feed(sample.source, sample.read, lambda: later)) as http:
+            state = body(await http.get("/api/v1/state"))
+            query = {"from": "2026141", "to": "2026142", "generation": state["generation"]}
+            rows = body(await http.get("/api/v1/draws", params=query))["draws"]
+            assert state["latest_draw"] == rows[-1]
+            windows.append(rows)
+
+    original, updated = windows
+    assert original[0] == updated[0]
+    assert original[0]["result_checked_at"] == "2026-12-08T22:00:00+08:00"
+    assert original[1]["result_checked_at"] == "2026-12-11T08:00:00+08:00"
+    assert updated[1]["result_checked_at"] == "2026-12-11T08:15:00+08:00"
 
 
 async def test_latest_window_is_bounded_but_older_draws_remain_queryable():

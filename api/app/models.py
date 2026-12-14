@@ -124,6 +124,7 @@ class Snapshot(Model):
 class Issue(IssueFields):
     gap_before: bool
     version: Revision | None
+    result_checked_at: AwareDatetime | None = None
     reds: list[Red] = Field(max_length=6)
     blue: Blue | None
 

@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import type { ReadonlyDataset } from '../data/draws'
 import { hasResult } from '../domain/draw'
 import { Numbers } from './Numbers'
+import { ResultStamp } from './ResultStamp'
 
 export type Panel = 'history' | 'guide'
 const names = { history: '开奖历史', guide: '使用指南' }
@@ -68,6 +69,11 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
           <p>用「擦除」点圈、端点或线段。多条线共用端点时，优先移除最后画的标记。左右箭头可撤销和恢复，眼睛按钮可隐藏或显示。点「完成」返回选号。</p>
           <p>标记与最后一次编辑时的范围、视图按目标期保存在本机浏览器。看到「已保存到本机」后可刷新。超出范围的标记会暂时隐藏，切回原范围即可找回。清除网站数据会删除本机标记。</p>
         </>}
+        {data.source !== 'offline' && <>
+          <h3>自动核对</h3>
+          <p>开奖核实后，打开「上期号码单」查看逐注命中情况。实心球代表命中，空心球代表未中。红球只和红球比较，蓝球单独核对。未确认的草稿不参与。</p>
+          <p>结果核验中会暂停显示命中。更正后自动按新版本核对，原期选号和本期草稿保持不变。保存图片仍只导出已确认的号码。</p>
+        </>}
         <h3>查看不同期次</h3>
         <p>可切换近期范围或自选起止期。长表上下滚动查看更多记录，点击「回到选号」回到底部。切换范围保留当前选择。</p>
         <h3>回看分析记录</h3>
@@ -75,7 +81,7 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
         <p>记录仅保存在当前浏览器和数据来源下。清除网站数据会删除记录。擦除当期最后一个标记后，该期不再列出。</p>
         <h3>关于预览</h3>
         <p>{data.source === 'offline' ? '当前使用固定样本，包含模拟数据，不代表实时开奖。' :
-          data.source === 'snapshot' ? '历史快照不会实时更新，开奖结果以官方公告为准。' : '当前使用接口演示数据，不代表实时开奖。'}
+          data.source === 'snapshot' ? '历史快照按发布进度更新，开奖结果以官方公告为准。' : '当前使用演示数据，不代表实时开奖。'}
           号码单为个人记录，非彩票凭证。走势图仅供记录和复盘，不能提高中奖概率。</p>
       </div>}
       {panel === 'history' && <div className="dialog-list">
@@ -84,6 +90,7 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
           <span><strong>{d.code} 期</strong><small>{d.date}</small>{d.gapBefore && <small>与前期不连续</small>}</span>
           {hasResult(d) ? <Numbers pick={d} /> :
             <span className="pending">{d.resultState === 'review' ? '核验中' : '等待官方结果'}</span>}
+          {(d.resultVersion ?? 0) > 1 && <ResultStamp draw={d} />}
         </div>)}
       </div>}
     </Dialog>

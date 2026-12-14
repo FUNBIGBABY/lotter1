@@ -4,6 +4,8 @@ export type Draw = {
   previousCode: string | null
   gapBefore?: boolean
   resultState?: 'pending' | 'verified' | 'review'
+  resultVersion?: number
+  resultCheckedAt?: string
   reds: readonly number[]
   blue: number | null
 }
