@@ -81,6 +81,50 @@ def test_disputed_version_remains_private():
     assert "source_ref" not in row.model_dump_json()
 
 
+def test_replay_uses_archive_order_and_bounds_the_window_before_the_target():
+    data = sample_feed().read().model_dump()
+    rows = data["issues"]
+    first = rows[0]
+    rows[:0] = [
+        dict(first, sort_key=-2, code="991", draw_date=first["draw_date"] - timedelta(days=6)),
+        dict(first, sort_key=-1, code="992", draw_date=first["draw_date"] - timedelta(days=3),
+             previous_code="991"),
+    ]
+    first["previous_code"] = "992"
+    # Neither numeric nor text ordering agrees with the snapshot.
+    rows[-2]["code"] = rows[-1]["previous_code"] = "01"
+    snap = Snapshot.model_validate(data)
+    view = View(snap, snap.published_at)
+    target, history = view.replay_history("01")
+    assert target.previous_code == "2026141"
+    assert len(history) == 100
+    assert history[0].code == "992" and history[-1].code == "2026141"
+    assert view.replay_history("991")[1] == []
+    assert view.reveal("01", snap.generation).code == "01"
+
+
+def test_replay_preserves_gaps_and_hides_disputed_or_pending_numbers():
+    data = sample_feed().read().model_dump()
+    rows = data["issues"]
+    rows[-4].update(result_state="pending", revisions=[], active_version=None)
+    rows[-3].update(result_state="review", previous_code=None)
+    rows[-2].update(previous_code=None)
+    snap = Snapshot.model_validate(data)
+    view = View(snap, snap.published_at)
+    label, history = view.replay_history("2026142")
+    assert label.gap_before and label.previous_code is None and history[-1].gap_before
+    assert [row.result_state for row in history[-2:]] == ["pending", "review"]
+    for row in history[-2:]:
+        assert row.version is None and row.result_checked_at is None
+        assert row.reds == [] and row.blue is None
+        with pytest.raises(ApiError) as denied:
+            view.replay_history(row.code)
+        assert denied.value.status == 404
+        with pytest.raises(ApiError) as denied:
+            view.reveal(row.code, snap.generation)
+        assert denied.value.status == 404
+
+
 def test_year_boundary_uses_explicit_predecessor_not_arithmetic():
     data = archive()
     data["issues"] = data["issues"][-2:]

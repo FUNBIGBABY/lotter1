@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from .models import MAX_HISTORY, Issue, Problem, Record, Snapshot
+from .models import MAX_HISTORY, Issue, Problem, Record, ReplayTarget, Snapshot
 
 
 class ApiError(Exception):
@@ -43,9 +43,12 @@ class View:
             elif verified and record.selection_from <= now and record.result_state == "pending":
                 self.current = public_issue(record, gap)
 
-    def select(self, start: str, end: str, generation: int) -> list[Issue]:
+    def _require_generation(self, generation: int) -> None:
         if generation != self.generation:
             raise ApiError(409, "STALE_GENERATION", "开奖数据已更新，请重新读取期次", True)
+
+    def select(self, start: str, end: str, generation: int) -> list[Issue]:
+        self._require_generation(generation)
         positions = {d.code: i for i, d in enumerate(self.history)}
         if start not in positions or end not in positions:
             raise ApiError(404, "UNKNOWN_ISSUE", "所选期号不在可查历史范围内")
@@ -55,3 +58,22 @@ class View:
         if right - left >= MAX_HISTORY:
             raise ApiError(400, "RANGE_TOO_LARGE", "单次最多查询 100 期")
         return self.history[left:right + 1]
+
+    def _replay_index(self, target: str) -> int:
+        # Snapshot validates strictly increasing sort_key. Codes are opaque,
+        # and the bounded latest window may not even contain this target.
+        for index, issue in enumerate(self.history):
+            if issue.code == target and issue.result_state == "verified":
+                return index
+        raise ApiError(404, "UNKNOWN_ISSUE", "所选期号暂不可回放")
+
+    def replay_history(self, target: str) -> tuple[ReplayTarget, list[Issue]]:
+        stop = self._replay_index(target)
+        issue = self.history[stop]
+        label = ReplayTarget(code=issue.code, draw_date=issue.draw_date,
+                             previous_code=issue.previous_code, gap_before=issue.gap_before)
+        return label, self.history[max(0, stop - MAX_HISTORY):stop]
+
+    def reveal(self, target: str, generation: int) -> Issue:
+        self._require_generation(generation)
+        return self.history[self._replay_index(target)]

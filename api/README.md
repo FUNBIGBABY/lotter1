@@ -35,7 +35,7 @@ Set-Location api
 npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-打开[本机联调页](http://127.0.0.1:5173/?source=api)。开发服务器将 `/api/v1/state` 和 `/api/v1/draws` 代理到 8010。接口失败会提示重试。只有开发模式识别 `?source=api`，地址参数不控制快照路径或服务端时钟。[普通演示页](http://127.0.0.1:5173/) 和两个离线 HTML 不需要后端。普通演示、手机试用、接口样本和文件快照使用不同的 IndexedDB 名称。
+打开[本机联调页](http://127.0.0.1:5173/?source=api)。开发服务器把状态、历史及[回放](#replay)请求代理到 8010。接口失败会提示重试。只有开发模式识别 `?source=api` 和 `?replay=期号`，地址参数不控制快照路径或服务端时钟。[普通演示页](http://127.0.0.1:5173/) 和两个离线 HTML 不需要后端。普通演示、手机试用、接口样本和文件快照使用不同的 IndexedDB 名称。
 
 ## 切换数据源
 
@@ -84,6 +84,19 @@ $env:SHICAI_SAMPLE_PHASE = 'waiting'
 
 本机可直接用[跨期演练](../README.md#rollover)验证草稿处理、[自动核对和更正](../README.md#results)。演练仅在前端开发模式加载独立样本，不会改变服务端时钟或发布快照。正式数据使用条件和截止依据仍待确认。
 
+<a id="replay"></a>
+
+## H01 回放接口
+
+两条路由都在同一 API 服务内，每次请求只读一份快照。只有已封存且结果已核实的历史期次可作目标。未知、未截止、等待开奖和核验中的目标统一返回 404。期号按原字符串匹配，顺序取自快照校验过的 `sort_key`，不对期号做加减。所有响应包括错误都带 `Cache-Control: no-store`。
+
+| 请求 | 返回与限制 |
+| --- | --- |
+| `GET /api/v1/replay/2026142/history` | 不接受查询参数。返回发布批次、来源、服务时间、请求标识、目标的期号/日期/前驱/缺口以及目标之前的最多 100 条记录。保留历史里的缺口、待开奖和核验状态，首期允许空历史。没有当期、最新开奖摘要或目标结果。 |
+| `POST /api/v1/replay/2026142/reveal?generation=1` | 版本取自上一次回放历史响应。请求无正文，不上传试选或标记。只返回目标期结果和响应元数据。发布批次变化返回 409，客户端需要重新读取历史并等待用户再次揭晓。GET 不能揭晓。 |
+
+页面进入回放时停止当期计时和未完成的请求，移除原工作区。回放直链不会先读取 `/state`、`/draws` 或离线样本。回放禁用缓存，核验目标、前驱、日期、版本与来源，拒收带额外结果字段的响应。退出后重新读取当前期。隔离只约束站内回放流程，公开数据可另外查询。回放接口在开发代理中可用，G09 游客构建和预览代理均未启用回放。
+
 ## 复验与更新契约
 
 从仓库根目录执行。后端测试在进程内访问 API，不需额外启动服务。前端端到端测试使用独立端口和受控响应。
@@ -93,7 +106,7 @@ Set-Location api
 .venv/Scripts/python.exe -m pytest -q
 Set-Location ..
 npm --prefix web run api:check
-npm --prefix web run test:e2e -- api.spec.ts --workers=1
+npm --prefix web run test:e2e -- api.spec.ts replay.spec.ts --workers=1
 ```
 
 修改接口后，在 `api/` 运行 `.venv/Scripts/python.exe -m app.contract`，再在仓库根目录运行 `npm --prefix web run api:types`。将更新后的 `api/openapi.json` 与 `web/src/data/api.generated.ts` 一起提交，再执行上述复验。

@@ -132,7 +132,75 @@ async def test_latest_window_is_bounded_but_older_draws_remain_queryable():
         assert error["error"]["code"] == "RANGE_TOO_LARGE"
 
 
+async def test_replay_keeps_answers_out_of_history_even_after_live_view_and_reveal():
+    async with client(sample_feed("corrected")) as http:
+        live = body(await http.get("/api/v1/state"))
+        assert live["latest_draw"]["code"] == "2026142"
+        path = "/api/v1/replay/2026142"
+        history = body(await http.get(path + "/history"))
+        assert set(history) == {"request_id", "source", "generation", "server_now", "target", "draws"}
+        assert history["source"] == "sample" and history["generation"] == 3
+        assert history["target"] == {
+            "code": "2026142", "draw_date": "2026-12-10", "previous_code": "2026141", "gap_before": False,
+        }
+        past = body(await http.get("/api/v1/draws?from=2026043&to=2026141&generation=3"))
+        assert history["draws"] == past["draws"] and len(history["draws"]) == 99
+
+        reveal = body(await http.post(path + "/reveal?generation=3"))
+        assert set(reveal) == {"request_id", "source", "generation", "server_now", "draw"}
+        assert reveal["draw"] == live["latest_draw"]
+        assert reveal["draw"]["version"] == 2
+        assert len({history["request_id"], reveal["request_id"], live["request_id"]}) == 3
+        again = body(await http.get(path + "/history"))
+        assert again == {**history, "request_id": again["request_id"]}
+
+        # A valid target can be followed by another verified draw.
+        older = body(await http.get("/api/v1/replay/2026141/history"))
+        assert len(older["draws"]) == 98 and older["draws"][-1]["code"] == "2026140"
+        first = body(await http.get("/api/v1/replay/2026043/history"))
+        assert first["draws"] == [] and first["target"]["previous_code"] is None
+
+
+async def test_replay_rechecks_the_generation_before_disclosing_a_correction():
+    feed = sample_feed("published")
+    path = "/api/v1/replay/2026142"
+    async with client(Feed("snapshot", lambda: feed.read(), lambda: feed.now())) as http:
+        history = body(await http.get(path + "/history"))
+        assert history["generation"] == 2
+        feed = sample_feed("corrected")
+        stale = body(await http.post(path + "/reveal?generation=2"), 409)
+        assert set(stale) == {"request_id", "error"}
+        assert stale["error"]["code"] == "STALE_GENERATION" and stale["error"]["retryable"]
+        updated = body(await http.get(path + "/history"))
+        assert updated["generation"] == 3 and updated["draws"] == history["draws"]
+        assert updated["target"] == history["target"]
+        reveal = body(await http.post(path + "/reveal?generation=3"))
+        assert reveal["source"] == "snapshot" and reveal["draw"]["blue"] == 9
+
+
+@pytest.mark.parametrize("phase, target", [
+    ("before", "2026142"), ("before", "2026143"), ("waiting", "2026142"),
+    ("waiting", "2026143"), ("waiting", "9999999"),
+])
+async def test_replay_excludes_open_future_pending_and_unknown_targets(phase, target):
+    path = f"/api/v1/replay/{target}"
+    async with client(sample_feed(phase)) as http:
+        for res in (await http.get(path + "/history"), await http.post(path + "/reveal?generation=1")):
+            data = body(res, 404)
+            assert set(data) == {"request_id", "error"}
+            assert data["error"]["code"] == "UNKNOWN_ISSUE"
+
+
 @pytest.mark.parametrize("method, path, status, code", [
+    ("GET", "replay/2026141/history?to=2026142", 422, "INVALID_QUERY"),
+    ("GET", "replay/oops/history", 422, "INVALID_QUERY"),
+    ("GET", "replay/2026141/reveal?generation=1", 405, "METHOD_NOT_ALLOWED"),
+    ("POST", "replay/2026141/history", 405, "METHOD_NOT_ALLOWED"),
+    ("POST", "replay/2026141/reveal", 422, "INVALID_QUERY"),
+    ("POST", "replay/2026141/reveal?generation=1&generation=1", 422, "INVALID_QUERY"),
+    ("POST", "replay/2026141/reveal?generation=1&target=2026142", 422, "INVALID_QUERY"),
+    ("POST", "replay/2026141/reveal?generation=01", 422, "INVALID_QUERY"),
+    ("POST", "replay/2026141/reveal?generation=0", 422, "INVALID_QUERY"),
     ("GET", "draws?from=2026140&to=2026141&generation=2", 409, "STALE_GENERATION"),
     ("GET", "draws?from=2026141&to=2026140&generation=1", 400, "INVALID_RANGE"),
     ("GET", "draws?from=2026141&to=2026142&generation=1", 404, "UNKNOWN_ISSUE"),

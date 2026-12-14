@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ChartSpline, CircleHelp, Grid3X3, History, Maximize, Minimize, NotebookPen,
-  RefreshCw, ShieldCheck, Tickets, ZoomIn, ZoomOut,
+  ChartSpline, Check, CircleHelp, History, NotebookPen, Plus, RefreshCw, RotateCcw, ShieldCheck, Star, Tickets,
 } from 'lucide-react'
 import type { DrawDataset, ReadonlyDataset } from './data/draws'
 import type { Entry } from './domain/book'
@@ -14,12 +13,9 @@ import { useBook, type BookControls } from './features/useBook'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
 import { Numbers } from './features/Numbers'
-import { HighlightSwitch } from './features/HighlightSwitch'
-import { PreviewDialog, type Panel } from './features/PreviewDialog'
-import { RangeMenu } from './features/RangeMenu'
-import { MarkButton, MarkTools } from './features/MarkTools'
+import { Dialog, PreviewDialog, type Panel } from './features/PreviewDialog'
 import { useAnalysis } from './features/useAnalysis'
-import { TrendGrid } from './features/TrendGrid'
+import { TrendChart } from './features/TrendChart'
 import { AnalysisArchive } from './features/AnalysisArchive'
 import type { IssueSession } from './features/LiveDraws'
 import { PastSheets } from './features/PastSheets'
@@ -29,7 +25,9 @@ const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
 
-function DrawStatus({ data, session, refresh, fillExample }: AppProps & { refresh: () => void; fillExample?: () => void }) {
+function DrawStatus({ data, session, refresh, fillExample, openReplay }: AppProps & {
+  refresh: () => void; fillExample?: () => void; openReplay?: () => void
+}) {
   const waiting = data.history.filter(d => d.resultState === 'pending')
   const review = data.history.filter(d => d.resultState === 'review')
   return <div className="draw-status">
@@ -44,6 +42,7 @@ function DrawStatus({ data, session, refresh, fillExample }: AppProps & { refres
     {data.next && data.cutoffAt && <time dateTime={data.cutoffAt} className="cutoff-time">
       {guest ? '选号记录截止' : data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
     </time>}
+    {import.meta.env.DEV && openReplay && <button onClick={openReplay}><RotateCcw size={14} />历史回放</button>}
     {!guest && fillExample && <button className="trial-example" onClick={fillExample}>填入示例</button>}
     {!guest && session?.trial ? <button disabled={session.checking || session.locked} onClick={session.trial.advance}>
       <RefreshCw size={14} />{session.trial.label}
@@ -70,11 +69,9 @@ function IssueWorkspace({ data, session }: { data: DrawDataset; session?: IssueS
 function Workspace({ data, controls, retry, session }: AppProps & { controls?: BookControls }) {
   const { history, next, latest } = data
   const analysis = useAnalysis(history, next?.code ?? null)
-  const { range, connected, changeRange, changeView, editor } = analysis
-  const [link, setLink] = useState(true)
-  const [zoom, setZoom] = useState(false)
+  const { editor } = analysis
   const [focus, setFocus] = useState(false)
-  const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | null>(null)
+  const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | 'replay' | null>(null)
   const [trial, setTrial] = useState(() => createHistory())
   const [pastOpen, setPastOpen] = useState(false)
   const saved = controls?.book.picks ?? []
@@ -176,7 +173,8 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           </div>
         </div>
         {data.source !== 'offline' && <>
-          <DrawStatus data={data} session={session} refresh={refresh} fillExample={fillExample} />
+          <DrawStatus data={data} session={session} refresh={refresh} fillExample={fillExample}
+            openReplay={session?.replay && history.some(hasResult) ? () => setPanel('replay') : undefined} />
           {session?.message && <div className="issue-notice" data-testid="issue-notice" role="alert">
             <span>{session.message}</span>
             {guest && next && !session.proceed &&
@@ -186,40 +184,38 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           <PastSheets data={data} controls={controls} session={session} onOpenChange={setPastOpen} />
         </>}
 
-        <section className="surface chart" aria-label="走势图" data-tool={editor.tool} data-mark-hidden={editor.hidden}>
-          <div className="tools flex items-center">
-            <div className="seg flex">
-              <button aria-pressed={connected} onClick={() => changeView(true)}><ChartSpline size={17} />七线走势</button>
-              <button aria-pressed={!connected} onClick={() => changeView(false)}><Grid3X3 size={15} />号码分布</button>
-            </div>
-            <RangeMenu draws={history} range={range} onChange={changeRange} />
-            <div className="options ml-auto flex items-center">
-              <HighlightSwitch value={link} onChange={() => setLink(!link)} />
-              <span className="divider" />
-              <MarkButton analysis={analysis} />
-              <button className="zoom-toggle" onClick={() => setZoom(!zoom)}
-                title={zoom ? '还原号码' : '放大号码'} aria-label={zoom ? '还原号码' : '放大号码'}>
-                {zoom ? <ZoomOut size={17} /> : <ZoomIn size={17} />}<span>{zoom ? '还原号码' : '放大号码'}</span>
-              </button>
-              <button className="icon-button" onClick={() => setFocus(!focus)}
-                title={focus ? '退出专注模式' : '专注模式'} aria-label={focus ? '退出专注模式' : '专注模式'}>
-                {focus ? <Minimize size={17} /> : <Maximize size={17} />}
-              </button>
-            </div>
-          </div>
-          <MarkTools analysis={analysis} />
-          <TrendGrid analysis={analysis} next={next} picker={picker}
-            connected={connected} link={link} zoom={zoom} onLink={() => setLink(!link)} />
-        </section>
+        <TrendChart analysis={analysis} history={history} next={next} picker={picker}
+          focus={focus} toggleFocus={() => setFocus(!focus)} />
 
         <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null}
-          readonly={controls?.readonly} issueLocked={controls?.locked}
-          addTicket={addTicket} openFavorites={() => setPanel('trialFavorites')} />
+          issueLocked={controls?.locked}>
+          {next ? <button className="primary" disabled={controls?.readonly} onClick={addTicket}>
+            {picker.filled ? <Check size={18} /> : <Plus size={18} />}加入号码单
+          </button> : <button className="secondary" onClick={() => setPanel('trialFavorites')}>
+            <Star size={16} />常用号码</button>}
+        </SelectionBar>
         {bookProps && <BookShelf {...bookProps} />}
       </main>
       <footer><ShieldCheck size={14} />{guest || data.source === 'snapshot' ? '开奖结果以官方公告为准' : '演示数据仅供体验'}，开奖具有随机性，请理性购彩</footer>
       {message && !panel && <div role="status" className="toast">{message}</div>}
-      {panel === 'archive' ? <AnalysisArchive data={data} close={close}
+      {panel === 'replay' ? import.meta.env.DEV && (
+        <Dialog title="历史回放" close={close} className="replay-chooser">
+          <form className="guide-body flex flex-col gap-4" onSubmit={e => {
+            e.preventDefault()
+            const code = new FormData(e.currentTarget).get('target')
+            if (!saving && history.some(d => d.code === code && hasResult(d))) session?.replay?.(String(code))
+          }}>
+            <p>选择想回到的那一期。你可以先看往期走势、试选一注，再揭晓当期号码。</p>
+            <label className="flex items-center gap-4">目标期
+              <select className="min-w-0 flex-1 rounded-lg border border-stone-200 p-3" name="target" required>
+                {history.filter(hasResult).reverse().map(d =>
+                  <option value={d.code} key={d.code}>第 {d.code} 期 · {d.date}</option>)}
+              </select>
+            </label>
+            <button className="primary" disabled={saving || !session?.replay || !history.some(hasResult)}>开始回放</button>
+          </form>
+        </Dialog>
+      ) : panel === 'archive' ? <AnalysisArchive data={data} close={close}
         unsaved={analysis.status === 'unavailable' || analysis.status === 'conflict'} /> :
         panel === 'trialFavorites' ? <TrialFavorites current={toTicket(picker.draft.pick)} review={review} close={close} /> :
           typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}

@@ -326,6 +326,7 @@ dialog {
   overflow: hidden; max-height: none;
 }
 dialog::backdrop { background: #2e241e50; }
+dialog.replay-chooser::backdrop { background: #faf8f5; }
 .dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 17px 22px; border-bottom: 1px solid var(--grid); }
 .dialog-list, .guide-body {
   max-height: min(68dvh, 620px); overflow-y: auto; overscroll-behavior: contain; padding: 0 22px 16px;

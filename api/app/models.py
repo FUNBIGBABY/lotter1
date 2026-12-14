@@ -150,6 +150,25 @@ class Draws(ResponseBase):
     draws: list[Issue]
 
 
+class ReplayTarget(Model):
+    # Allow only coordinates. Never serialize a partially redacted Issue.
+    code: Code
+    draw_date: date
+    previous_code: Code | None
+    gap_before: bool
+
+
+class ReplayHistory(ResponseBase):
+    server_now: AwareDatetime
+    target: ReplayTarget
+    draws: list[Issue] = Field(max_length=MAX_HISTORY)
+
+
+class ReplayReveal(ResponseBase):
+    server_now: AwareDatetime
+    draw: Issue
+
+
 class Problem(Model):
     code: Literal["STALE_GENERATION", "INVALID_QUERY", "INVALID_RANGE", "UNKNOWN_ISSUE",
                   "RANGE_TOO_LARGE", "SNAPSHOT_UNAVAILABLE", "NOT_FOUND", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR"]

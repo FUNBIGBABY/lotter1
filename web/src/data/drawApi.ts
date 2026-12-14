@@ -19,22 +19,26 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw new DrawFailure('期次或号码未通过校验，请稍后重试。')
 }
 
-function instant(time: string | null) {
-  check(time && /T.*(Z|[+-]\d\d:\d\d)$/.test(time) && Number.isFinite(Date.parse(time)))
+export function instant(time: string | null) {
+  check(typeof time === 'string' && /T.*(Z|[+-]\d\d:\d\d)$/.test(time) && Number.isFinite(Date.parse(time)))
   return Date.parse(time)
 }
 
-function draw(row: Issue, serverNow: number): Draw {
+export function drawIdentity(row: Pick<Issue, 'code' | 'previous_code' | 'gap_before' | 'draw_date'>) {
   check(typeof row.code === 'string' && /^[0-9]+$/.test(row.code) &&
     (row.previous_code === null || (typeof row.previous_code === 'string' &&
       /^[0-9]+$/.test(row.previous_code) && row.previous_code !== row.code)))
   check(typeof row.gap_before === 'boolean' && (!row.gap_before || row.previous_code === null))
-  check(/^\d{4}-\d{2}-\d{2}$/.test(row.draw_date) && Number.isFinite(Date.parse(row.draw_date)) &&
+  check(typeof row.draw_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.draw_date) && Number.isFinite(Date.parse(row.draw_date)) &&
     new Date(row.draw_date).toISOString().slice(0, 10) === row.draw_date)
-  const item: Draw = {
+  return {
     code: row.code, date: row.draw_date, previousCode: row.previous_code,
-    gapBefore: row.gap_before, resultState: row.result_state, reds: row.reds, blue: row.blue,
+    gapBefore: row.gap_before,
   }
+}
+
+export function draw(row: Issue, serverNow: number): Draw {
+  const item: Draw = { ...drawIdentity(row), resultState: row.result_state, reds: row.reds, blue: row.blue }
   check(Array.isArray(row.reds))
   if (row.result_state === 'verified') {
     check(hasResult(item) && row.version !== null && Number.isSafeInteger(row.version) && row.version > 0)
@@ -51,6 +55,8 @@ function draw(row: Issue, serverNow: number): Draw {
 }
 
 async function request<T>(url: string, signal: AbortSignal): Promise<T> {
+  // A transport may finish after switching away. Never follow it with a range read or retry.
+  signal.throwIfAborted()
   if (import.meta.env.DEV && import.meta.env.MODE !== 'guest' &&
     globalThis.document?.documentElement.hasAttribute('data-rollover-trial')) {
     const { trialRequest } = await import('./rolloverTrial')
@@ -63,7 +69,9 @@ async function request<T>(url: string, signal: AbortSignal): Promise<T> {
     if (res.status === 409 && failure?.error?.code === 'STALE_GENERATION') throw new Changed()
     throw new DrawFailure(res.status === 503 ? '开奖数据暂不可用，请稍后重试。' : '未能读取期次，请重试。')
   }
-  return res.json()
+  const body = await res.json()
+  signal.throwIfAborted()
+  return body
 }
 
 function currentIssue(state: Api['State']) {

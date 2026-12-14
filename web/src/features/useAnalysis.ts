@@ -6,8 +6,11 @@ import { recent, type Range } from './RangeMenu'
 
 type SaveStatus = 'temporary' | 'loading' | 'ready' | 'saving' | 'saved' | 'unavailable' | 'conflict'
 
-export function useAnalysis(draws: readonly Draw[], issue: string | null) {
-  const target = issue ?? trialTarget
+export function useAnalysis(draws: readonly Draw[], scope: string | null | { replay: string }) {
+  // A replay has a real target code for drawing but never opens the live mark store.
+  const replay = scope !== null && typeof scope === 'object'
+  const issue = replay ? null : scope
+  const target = replay ? scope.replay : scope ?? trialTarget
   // A clock update may replace the history window without changing the target.
   // Keep the selected endpoints by issue, and never rehydrate over an active editor.
   const [bounds, setBounds] = useState<{ startCode: string; endCode: string } | null>(null)
@@ -95,7 +98,7 @@ export function useAnalysis(draws: readonly Draw[], issue: string | null) {
     setConnected(value)
   }
 
-  return { editor, dispatch, visible, status, history, range, connected, changeRange, changeView, target }
+  return { editor, dispatch, visible, status, history, range, connected, changeRange, changeView, target, replay }
 }
 
 export type AnalysisControls = ReturnType<typeof useAnalysis>

@@ -15,12 +15,18 @@ export type IssueSession = {
   report: (hold: Hold) => void
   proceed?: () => void
   checking: boolean
+  replay?: (code: string) => void
   trial?: ReturnType<typeof import('../data/rolloverTrial').stage> & { advance: () => void }
 }
 
-type Props = { initial: ReadonlyDataset; retry: () => void; trial?: typeof import('../data/rolloverTrial') }
+type Props = {
+  initial: ReadonlyDataset
+  retry: () => void
+  trial?: typeof import('../data/rolloverTrial')
+  replay?: (code: string) => void
+}
 
-export function LiveDraws({ initial, retry, trial }: Props) {
+export function LiveDraws({ initial, retry, trial, replay }: Props) {
   const [clock, setClock] = useState(() => initialClock(initial))
   const [data, setData] = useState(initial)
   const [hold, setHold] = useState<Hold>(null)
@@ -61,6 +67,14 @@ export function LiveDraws({ initial, retry, trial }: Props) {
   if (import.meta.env.MODE !== 'guest' && trial) session.trial = { ...trial.stage(), advance: () => {
     if (trial.advance()) refresh()
   } }
+
+  if (replay && !switching) session.replay = code => {
+    if (hold === 'saving') return
+    if (hold === 'unsaved' && !window.confirm('进入回放会清除本页未保存的试选和标记。继续吗？')) return
+    // Cancel even a stalled heartbeat before giving control to the replay reader.
+    watcher.current?.stop()
+    replay(code)
+  }
 
   if (switching && hold === 'unsaved') {
     session.message = (incoming.next ? '可进入第 ' + incoming.next.code + ' 期。' : '期次已更新。') +

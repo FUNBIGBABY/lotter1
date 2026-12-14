@@ -243,6 +243,136 @@
         "title": "Problem",
         "type": "object"
       },
+      "ReplayHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "draws": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "maxItems": 100,
+            "title": "Draws",
+            "type": "array"
+          },
+          "generation": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "server_now": {
+            "format": "date-time",
+            "title": "Server Now",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "sample",
+              "snapshot"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ReplayTarget"
+          }
+        },
+        "required": [
+          "request_id",
+          "source",
+          "generation",
+          "server_now",
+          "target",
+          "draws"
+        ],
+        "title": "ReplayHistory",
+        "type": "object"
+      },
+      "ReplayReveal": {
+        "additionalProperties": false,
+        "properties": {
+          "draw": {
+            "$ref": "#/components/schemas/Issue"
+          },
+          "generation": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "server_now": {
+            "format": "date-time",
+            "title": "Server Now",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "sample",
+              "snapshot"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "source",
+          "generation",
+          "server_now",
+          "draw"
+        ],
+        "title": "ReplayReveal",
+        "type": "object"
+      },
+      "ReplayTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9]+$",
+            "title": "Code",
+            "type": "string"
+          },
+          "draw_date": {
+            "format": "date",
+            "title": "Draw Date",
+            "type": "string"
+          },
+          "gap_before": {
+            "title": "Gap Before",
+            "type": "boolean"
+          },
+          "previous_code": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Code"
+          }
+        },
+        "required": [
+          "code",
+          "draw_date",
+          "previous_code",
+          "gap_before"
+        ],
+        "title": "ReplayTarget",
+        "type": "object"
+      },
       "State": {
         "additionalProperties": false,
         "properties": {
@@ -458,6 +588,167 @@
           }
         },
         "summary": "读取同版本历史，含起止期和待核验期"
+      }
+    },
+    "/api/v1/replay/{target}/history": {
+      "get": {
+        "operationId": "getReplayHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "参数错误"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "服务异常"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "快照不可用"
+          }
+        },
+        "summary": "读取回放目标之前最多 100 期历史"
+      }
+    },
+    "/api/v1/replay/{target}/reveal": {
+      "post": {
+        "operationId": "revealReplay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "title": "Generation",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayReveal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "参数错误"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "服务异常"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "快照不可用"
+          }
+        },
+        "summary": "揭晓同一版本的回放目标结果"
       }
     },
     "/api/v1/state": {

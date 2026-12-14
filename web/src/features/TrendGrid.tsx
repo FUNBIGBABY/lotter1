@@ -105,6 +105,7 @@ export function TrendGrid(props: GridProps) {
   const { analysis, next = null, picker, connected, link, zoom, onLink, locate } = props
   const { history, visible } = analysis
   const editor = props.picker ? props.analysis.editor : null
+  const replay = props.picker && props.analysis.replay
   const draft = picker?.draft.pick ?? empty
   const editing = !!editor?.tool
   const [hover, setHover] = useState<Point | null>(null)
@@ -248,7 +249,7 @@ export function TrendGrid(props: GridProps) {
       </div>}
       <div className={'grid-scroll' + (hits ? ' distribution' : '')} ref={outer} data-testid="grid-scroll" tabIndex={0}
         role="region" aria-label={!picker ? '第 ' + analysis.target + ' 期分析图' :
-          next ? '双色球历史走势及下一期选号' : '双色球历史走势及临时试选'}
+          replay ? '历史回放及目标期试选' : next ? '双色球历史走势及下一期选号' : '双色球历史走势及临时试选'}
         onPointerDown={e => {
           cancelAnimationFrame(pendingJump.current)
           drag.current = { x: e.clientX, y: e.clientY, moved: false }
@@ -288,7 +289,7 @@ export function TrendGrid(props: GridProps) {
               </span>)}
             </div> : <div className="matrix-row picker" data-code={analysis.target} data-testid={next ? 'pick-row' : 'trial-row'}
               data-mode={editing ? 'mark' : picker.mode}>
-              <div className="fixed-col"><PenLine size={14} />{next ? '下一期' : '试选'}</div>
+              <div className="fixed-col"><PenLine size={14} />{replay ? '目标期' : next ? '下一期' : '试选'}</div>
               {columns.map(c => {
                 const checked = chosen.includes(c)
                 const locked = lockedBall(picker.draft, c.color, c.n)
@@ -319,10 +320,11 @@ export function TrendGrid(props: GridProps) {
             <HighlightSwitch value={link} onChange={onLink} />
             <span className="usage"><MousePointerClick size={15} />
               {editing ? '标记模式 · 点「完成」后继续选号' :
+                replay && picker.blocked ? '图中保留揭晓前的试选号码' :
                 picker.mode !== 'pick' ? '规则仅对当前这一注生效' :
                 !next ? '点击试选行对照历史，暂不能加入号码单' :
                 connected && !forecast ? '仅连接紧邻且已核实的上期开奖' :
-                <>点击下一期号码试选{connected && <span className="wide-note">，选满六个红球后显示红色虚线</span>}</>}
+                <>点击{replay ? '目标期' : '下一期'}号码试选{connected && <span className="wide-note">，选满六个红球后显示红色虚线</span>}</>}
             </span>
           </>}
       </div>

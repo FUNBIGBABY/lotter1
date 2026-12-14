@@ -67,13 +67,13 @@ flowchart LR
 
 ## 4. 应用接口与模块
 
-下表路径统一加 `/api/v1`。G01 已实现期次和走势两个只读接口，详见 [OpenAPI 契约](../api/openapi.json)。其余为后续设计。浏览器经同源访问。身份来自服务器验证后的会话。响应带请求标识，错误包含稳定错误码、可展示原因及能否重试。
+下表路径统一加 `/api/v1`。G01 已实现期次和走势两个只读接口，H01 增加了[回放历史与揭晓](../api/README.md#replay)，详见 [OpenAPI 契约](../api/openapi.json)。其余为后续设计。浏览器经同源访问。身份来自服务器验证后的会话。响应带请求标识，错误包含稳定错误码、可展示原因及能否重试。
 
 | 模块 | 典型接口 | 关键约束 |
 | --- | --- | --- |
 | 期次 | `GET /state` | `server_now, current_issue, pending_issues, latest_draw, generation`，含截止时间和核验状态，禁用缓存 |
 | 走势 | `GET /draws?from=…&to=…&generation=…` | 只返回指定范围及缺期状态。版本不一致返回 `STALE_GENERATION`，整组重取 |
-| 回放 | `GET /replay/{target}/history`、`POST /replay/{target}/reveal` | 前者硬性限制在目标之前，后者经用户主动揭晓后只返回目标结果 |
+| 回放 | `GET /replay/{target}/history`、`POST /replay/{target}/reveal?generation=…` | 历史最多 100 期且严格早于目标。用户主动揭晓后只返回目标结果。批次变化需重新读取、再次揭晓 |
 | 身份 | `POST /auth/code`、`POST /auth/verify`、`DELETE /session` | 验证码单次有效、限制重发和尝试。登录不触发导入或记忆 |
 | 选号 | `GET /me/issues/{issue}`、`POST /me/issues/{issue}/picks`，按 ID 修改或删除 | 显式期号、请求 ID、基础版本。区分 `ISSUE_CLOSED`、`SCHEDULE_UNKNOWN`、`VERSION_CONFLICT` |
 | 同步 | `PUT /me/drafts/{id}`、`/me/favorites`、`/me/analyses/{issue}`、`POST /me/imports`、`GET /me/changes?after=…` | 保留冲突双方、导入逐项回执。过期游标要求完整刷新 |

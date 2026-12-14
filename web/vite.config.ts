@@ -11,9 +11,17 @@ export default defineConfig(({ mode }) => ({
       index: fileURLToPath(new URL('./index.html', import.meta.url)),
       readonly: fileURLToPath(new URL('./readonly.html', import.meta.url)),
     } },
-  } : {},
+  } : {
+    // A file:// preview must contain the dynamically selected sample in its only script.
+    rollupOptions: { output: { inlineDynamicImports: true } },
+  },
   server: {
-    proxy: { '^/api/v1/(state|draws)(\\?|$)': 'http://127.0.0.1:8010' },
+    proxy: {
+      '^/api/v1/(state|draws)(\\?|$)': 'http://127.0.0.1:8010',
+      ...(mode === 'development' && {
+        '^/api/v1/replay/[0-9]+/(history|reveal)(\\?|$)': 'http://127.0.0.1:8010',
+      }),
+    },
     fs: {
       allow: [fileURLToPath(new URL('.', import.meta.url)), fileURLToPath(new URL('../fixtures', import.meta.url))],
     },

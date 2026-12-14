@@ -7,7 +7,7 @@ import { guestSite } from './guestSite'
 type Api = components['schemas']
 type Issue = Api['Issue']
 const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true })
-const nonGuest = /演示模式|选号演示|跨期演练|模拟|查看示例|填入示例|手机试用|登录|注册|AI 助手|AI 选号/
+const nonGuest = /演示模式|选号演示|跨期演练|模拟|查看示例|填入示例|手机试用|登录|注册|AI 助手|AI 选号|历史回放|揭晓结果/
 
 // Keep the server timeline under the test's control across all three page loads.
 // Only the public JSON endpoints are intercepted. HTML, scripts and PNG export are real.
@@ -83,7 +83,7 @@ test('G09 正式包忽略调试参数，拒绝样本，安排未核实时仅允�
     await button(page, '关闭').click()
   }
   api.current = null
-  await page.goto(site.url + '?source=rollover')
+  await page.goto(site.url + '?source=rollover&replay=2026142')
   const trial = page.getByTestId('trial-row')
   await expect(trial).toBeVisible()
   await trial.locator('[data-ball="red-17"]').click()

@@ -1,7 +1,6 @@
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
-import { previewHistory, previewNext } from './data/preview'
 import { DrawFailure, loadDraws } from './data/drawApi'
 import { LiveDraws } from './features/LiveDraws'
 import './styles.css'
@@ -12,6 +11,26 @@ import './features/export.css'
 import './features/archive.css'
 
 const root = createRoot(document.getElementById('root')!)
+
+// Select the data source before loading any sample, clock or issue history.
+// The first replay build is only available on the local API integration page.
+const replayEnabled = import.meta.env.DEV && import.meta.env.MODE === 'development'
+const Replay = replayEnabled ? lazy(() => import('./features/Replay')) : null
+
+function startReplay(code: string) {
+  if (!Replay) return
+  delete document.documentElement.dataset.drawSource
+  window.history.replaceState(null, '', '?replay=' + encodeURIComponent(code))
+  window.scrollTo(0, 0)
+  root.render(<StrictMode>
+    <Suspense fallback={<main className="shell overview" role="status">正在进入历史回放…</main>}>
+      <Replay code={code} exit={() => {
+        window.history.replaceState(null, '', '?source=api')
+        void connect()
+      }} />
+    </Suspense>
+  </StrictMode>)
+}
 
 async function connect() {
   root.render(<main className="shell overview flex items-center" role="status">正在读取开奖数据…</main>)
@@ -26,7 +45,8 @@ async function connect() {
     document.documentElement.dataset.drawSource = data.source
     root.render(
       <StrictMode>
-        <LiveDraws initial={data} retry={connect} trial={trial} />
+        <LiveDraws initial={data} retry={connect} trial={trial}
+          replay={replayEnabled && !trial ? startReplay : undefined} />
       </StrictMode>,
     )
   } catch (error) {
@@ -44,12 +64,17 @@ async function connect() {
   }
 }
 
-if (import.meta.env.MODE === 'guest' ||
-    (import.meta.env.DEV && ['api', 'rollover'].includes(new URLSearchParams(location.search).get('source') ?? ''))) {
+const params = new URLSearchParams(location.search)
+if (replayEnabled && params.has('replay')) {
+  startReplay(params.getAll('replay').length === 1 ? params.get('replay')! : '')
+} else if (import.meta.env.MODE === 'guest' ||
+    (import.meta.env.DEV && ['api', 'rollover'].includes(params.get('source') ?? ''))) {
   void connect()
 } else {
-  root.render(<StrictMode><App data={{
-    history: previewHistory, next: previewNext, latest: previewHistory.at(-1)!,
-    source: 'offline', generation: 0, serverNow: null,
-  }} /></StrictMode>)
+  void import('./data/preview').then(({ previewHistory, previewNext }) => {
+    root.render(<StrictMode><App data={{
+      history: previewHistory, next: previewNext, latest: previewHistory.at(-1)!,
+      source: 'offline', generation: 0, serverNow: null,
+    }} /></StrictMode>)
+  })
 }
