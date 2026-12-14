@@ -87,6 +87,7 @@ async function exercise(mobile) {
   const requests = []
   page.on('request', request => {
     if (request.url().startsWith('http') && new URL(request.url()).origin !== origin) errors.push('wrong origin')
+    if (request.url().includes('/me/preferences')) errors.push('guest attempted to read account preferences')
     if (request.method() !== 'GET') {
       if (request.url() !== endpoint) errors.push('unexpected write')
       else requests.push(request.postDataJSON())
@@ -186,6 +187,16 @@ async function exercise(mobile) {
   await expect(saved(page)).toHaveCount(2)
   await button(page, '撤销选号').click()
   await expect(chosen(row(page))).toHaveCount(0)
+  // A17: a guest can use the number once, without creating any account rule.
+  await open(page)
+  await input.fill('以后都带上 08')
+  await button(chat(page), '发送指令').click()
+  await expect(cards(page)).toHaveCount(2)
+  await expect(cards(page).last()).toContainText('登录并开启偏好记忆')
+  expect(requests[4].draft.pick.reds).toEqual([8])
+  expect(requests[4]).not.toHaveProperty('memory_version')
+  expect(requests[4].message).toBe('')
+  await button(chat(page), '关闭助手').click()
   const resume = await delayed(page)
   await row(page).locator('[data-ball=red-2]').click()
   await resume()

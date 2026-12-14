@@ -12,7 +12,8 @@ export type TrialContext = {
   issue: string; generation: number; fromIssue: string; toIssue: string; draft: Draft
 }
 export class TrialError extends Error {}
-export type Suggest = (input: Api['SuggestionInput'], signal: AbortSignal) => Promise<Api['SuggestionResult']>
+export type Suggest = (input: Api['SuggestionInput'], signal: AbortSignal) =>
+  Promise<{ result: Api['SuggestionResult']; note?: string }>
 
 const base = '/api/v1/assistant/'
 const options = { cache: 'no-store', credentials: 'same-origin', redirect: 'error' } as const
@@ -106,7 +107,7 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 }
 
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
-  message: string, variant: number, history: readonly Draw[], signal: AbortSignal, suggest: Suggest = guestSuggestion) {
+  message: string, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
   if (!history.length || ctx.fromIssue !== history[0].code || ctx.toIssue !== history.at(-1)?.code) {
     throw new TrialError('走势范围已变化，请重新选择。')
@@ -118,7 +119,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
     draft_version: version, draft: constraints(ctx.draft, action), action, message, variant,
   }
-  const result = await suggest(input, signal)
+  const { result, note } = suggest ? await suggest(input, signal) : { result: await guestSuggestion(input, signal) }
   signal.throwIfAborted()
   if (result?.simulated !== true || result.source !== 'sample' ||
     result.action !== input.action || result.issue !== input.issue || result.generation !== input.generation ||
@@ -130,5 +131,5 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   }
   const ticket = verifyCandidate(result.candidate, input.draft)
   // Build the visible summary from local facts. No arbitrary model text reaches the card.
-  return { ticket, statistics, explanation: explain(input, statistics) }
+  return { ticket, statistics, explanation: explain(input, statistics), note }
 }

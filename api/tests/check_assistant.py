@@ -74,9 +74,9 @@ def run(pg_bin: Path, browser: str, chat: bool = False):
             """).fetchone()
             if chat:
                 n = totals[0]
-                if n < 10 or totals != (n, 2, n, 2 * n, n, 0):
+                if n != 15 or totals != (n, 2, n, 2 * n, n, 0):
                     raise RuntimeError(f"Unexpected chat accounting totals: {totals}")
-                print(f"{browser} OK: A08/A11, 2 guests, {n} simulated requests, 0 stored messages")
+                print(f"{browser} OK: A08/A11/A17 guest, 2 guests, {n} simulated requests, 0 stored messages")
                 return
             if totals != (2, 2, 2, 4, 2, 0):
                 raise RuntimeError(f"Unexpected A15 accounting totals: {totals}")

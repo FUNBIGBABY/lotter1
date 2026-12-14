@@ -21,7 +21,7 @@ export function constraints({ action, draft }: Instruction) {
   const keep = describe(action === 'suggest' ? locked : pick)
   const skip = [excluded.reds.length ? '红球 ' + list(excluded.reds) : '',
     excluded.blues.length ? '蓝球 ' + list(excluded.blues) : ''].filter(Boolean).join('，')
-  return [keep && '保留' + keep, skip && '排除' + skip].filter(Boolean).join('。') || '没有指定必选或排除号码'
+  return [keep && '保留' + keep, skip && '排除' + skip].filter(Boolean).join('。')
 }
 
 // Local, deliberately narrow grammar. Never silently spend a turn on an

@@ -6,6 +6,9 @@ import {
   accountQuota, deleteConversation, listConversations, openConversation, sendTurn, type Conversation,
 } from './conversationApi'
 import type { Turn } from './AssistantChat'
+import { PreferencePanel } from './PreferencePanel'
+import { usePreferenceMemory } from './usePreferenceMemory'
+import { MemoryError } from './preferenceApi'
 import './conversations.css'
 
 type Thread = {
@@ -150,6 +153,9 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
   const [more, setMore] = useState('')
   const reader = useRef<AbortController | null>(null)
   const read = useCallback((signal: AbortSignal) => accountQuota(csrf, signal), [csrf])
+  const memory = usePreferenceMemory(thread.temporary ? undefined : csrf)
+  const saved = !thread.temporary && !memory.error && memory.current?.enabled && memory.current.items.length
+    ? memory.current : undefined
   useLayoutEffect(() => () => reader.current?.abort(), [])
 
   function switchTo(next: Partial<Thread>) {
@@ -183,11 +189,24 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
     variant: (thread.current?.version ?? 0) % 100, notice: thread.notice, read,
     earlier: thread.before && <button className="chat-earlier" onClick={earlier}>{more || '查看更早消息'}</button>,
     navigation: sending => <Navigation csrf={csrf} thread={thread} sending={sending} switchTo={switchTo} />,
+    hasPreferences: !!saved, memoryBusy: memory.busy,
+    preferences: thread.temporary ? undefined : panel => <PreferencePanel {...panel} memory={memory} />,
     suggest: async (input, signal) => {
-      const { conversation, result } = await sendTurn(csrf, thread, input, signal)
+      const rules = input.action === 'analyze' ? undefined : saved
+      const submit = (confirmed = false) => sendTurn(csrf, thread, input, signal, rules, confirmed)
+      const { conversation, result, note } = await submit().catch(async error => {
+        signal.throwIfAborted()
+        if (!(error instanceof MemoryError)) throw error
+        if (error.code === 'MEMORY_LOCK_CONFLICT') {
+          if (window.confirm(error.message)) return submit(true)
+          throw new AccountError('已取消本次选号，锁定号码和偏好未变。')
+        }
+        void memory.refresh()
+        throw error
+      })
       signal.throwIfAborted()
       if (conversation) setThread(old => old.serial === thread.serial ? { ...old, current: conversation } : old)
-      return result
+      return { result, note }
     },
   }} />
 }

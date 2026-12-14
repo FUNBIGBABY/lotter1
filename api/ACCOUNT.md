@@ -1,6 +1,6 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
-2026-12-14 · U03–U09、I04 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03–U09、I04–I05 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。限用 `alice@example.invalid`、`anna@example.invalid`、`bob@example.invalid`、`cancel@example.invalid`、`discard@example.invalid` 五个模拟邮箱。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
@@ -68,6 +68,48 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-conversations chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-conversations webkit
 ```
+
+<a id="preferences"></a>
+
+## I05 长期偏好记忆
+
+沿用[账号会话试用版](#conversations)的启动命令，在「账号号码单」打开「选号助手」。普通对话可用「偏好记忆」。开关默认关闭，登录、导入、继续聊天均不会自动开启。以下演练均使用本机模拟器和一次性数据库。
+
+1. **开启与确认**　输入「帮我记住 08」。关闭时可以仅用于本次选号。返回后再手动开启，之前的 08 不会自动保存。输入「帮我记住 16」并点「确认保存」。换一个浏览器登录同一账号，输入「你记住了什么」或点「查看我的偏好」，核对只有红球 16。
+2. **管理号码**　可按球色添加或修改多个号码，也可输入「以后保留红球 08 和 16」。同色同号只能选保留、喜欢、排除中的一种。输入「最近挺喜欢 23」，选择「仅本次」或「以后记住」。点号码或输入「以后别再记住 16」再确认移除。清空也需确认。在当前面板可撤销上一次号码变更。关闭记忆会暂停读写，重新开启可恢复。希望删除全部号码时，请在开启状态下清空。
+3. **按偏好选号**　点「按我的偏好」或发起普通选号。已保留 08 和 16 时，输入「这次不要 08」，本次只沿用 16，卡片显示跳过的偏好，下次仍可使用 08。先满足本次手选和排除，再应用保留、排除，最后尽量选入喜欢的号码。遇到手动锁定冲突时，可取消或确认本次保留锁定号码。偏好查询与管理不计次。
+4. **失败与隔离**　写入失败时不提示成功，点「刷新偏好」核对实际值后再操作。另一设备修改时不会自动覆盖。删除会话保留偏好，清空偏好不改写历史卡片。临时对话不读写偏好，要求记住号码时可核对后再发送，仅用于本次。游客试用版仅使用当次指令，提示登录与开启条件。
+
+### 接口与错误处理
+
+仅会话试用版 `write` 阶段提供，要求登录 Cookie 与 `X-CSRF-Token`。响应含 `request_id`、`enabled`、`version` 和 `items`。字段定义见 [OpenAPI](./openapi.json) 与[偏好模型](./app/preference_models.py)。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /api/v1/me/preferences` | 查询开关和版本。关闭时不查偏好表，返回空数组 |
+| `PUT /api/v1/me/preferences` | 提交 `base_version` 和 `enabled` 切换开关。开启后可另行提交 `base_version` 和 `items` 替换整组，空数组表示清空。两种变更不能合并，每次成功版本加一 |
+| `POST /api/v1/me/conversations/suggest` | 普通选号使用偏好时只加 `memory_version`，临时对话和走势分析不得带此版本。服务端核实后返回 `memory`，包含版本、采用的 `applied` 和跳过的 `skipped`。历史卡片以当时的记录为准 |
+
+每项仅有 `color`（`red` 或 `blue`）、`num`（红球 1–33、蓝球 1–16）、`choice`（`keep`、`like` 或 `exclude`）。最多保留六红一蓝，排除后至少可选六红一蓝。偏好表不接收聊天原文、生日或号码单。
+
+- 409 `MEMORY_LOCK_CONFLICT` 在计次前返回。用户确认后带 `confirm_locked: true` 和新的请求编号重新提交同一组条件。
+- 409 `MEMORY_DISABLED`、`MEMORY_VERSION_CONFLICT` 要求重新查询。生成期间关闭或变更会使旧请求无法写入会话，归还个人次数。
+- 422 `INVALID_QUERY` 表示参数不合法。503 `PREFERENCE_UNAVAILABLE` 表示无法核实偏好，须先刷新再尝试修改。
+
+### 偏好复验
+
+在 `api/` 执行，沿用上方的 `$pgBin` 和浏览器路径。先构建会话版，游客检查还需在仓库根目录运行 `npm --prefix web run build:assistant`。
+
+```powershell
+.venv/Scripts/python.exe -m pytest -q tests/test_preferences.py
+.venv/Scripts/python.exe -m tests.rehearse_preferences --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-preferences chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-preferences webkit
+.venv/Scripts/python.exe -m tests.check_assistant --chat --pg-bin $pgBin --browser chrome
+.venv/Scripts/python.exe -m tests.check_assistant --chat --pg-bin $pgBin --browser webkit
+```
+
+[双设备检查](../web/scripts/check-preferences.mjs)覆盖 A09、A17 和 A24，核对 10 次记忆变更、5 次成功生成及最终关闭且为空的偏好。[数据库演练](./tests/rehearse_preferences.py)另查同掩码账号隔离、撤销读写权限、事务回滚、并发变更和退出期间的迟到操作。
 
 <a id="rollout"></a>
 ## U09 开放与恢复演练

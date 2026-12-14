@@ -419,6 +419,12 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "confirm_locked": {
+            "default": false,
+            "description": "明确确认本次优先使用锁定号码",
+            "title": "Confirm Locked",
+            "type": "boolean"
+          },
           "conversation_id": {
             "anyOf": [
               {
@@ -431,6 +437,20 @@
             ],
             "description": "新建普通会话或临时对话时传 null",
             "title": "Conversation Id"
+          },
+          "memory_version": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "普通选号按此版本读取偏好，留空不读取",
+            "title": "Memory Version"
           },
           "mode": {
             "enum": [
@@ -502,6 +522,16 @@
               }
             ]
           },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryUse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -558,6 +588,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryUse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "result": {
             "$ref": "#/components/schemas/SuggestionResult"
@@ -1341,6 +1381,40 @@
         "title": "Issue",
         "type": "object"
       },
+      "MemoryUse": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "items": {
+              "$ref": "#/components/schemas/Preference"
+            },
+            "maxItems": 49,
+            "title": "Applied",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/Preference"
+            },
+            "maxItems": 49,
+            "title": "Skipped",
+            "type": "array"
+          },
+          "version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "applied",
+          "skipped"
+        ],
+        "title": "MemoryUse",
+        "type": "object"
+      },
       "PickInput": {
         "additionalProperties": false,
         "properties": {
@@ -1394,6 +1468,121 @@
         "title": "PickInput",
         "type": "object"
       },
+      "Preference": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "enum": [
+              "like",
+              "keep",
+              "exclude"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "color": {
+            "enum": [
+              "red",
+              "blue"
+            ],
+            "title": "Color",
+            "type": "string"
+          },
+          "num": {
+            "maximum": 33.0,
+            "minimum": 1.0,
+            "title": "Num",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "color",
+          "num",
+          "choice"
+        ],
+        "title": "Preference",
+        "type": "object"
+      },
+      "PreferenceState": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Preference"
+            },
+            "maxItems": 49,
+            "title": "Items",
+            "type": "array"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "enabled",
+          "version",
+          "items"
+        ],
+        "title": "PreferenceState",
+        "type": "object"
+      },
+      "PreferenceUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "maximum": 9007199254740990.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单独切换记忆，关闭时保留已保存的偏好",
+            "title": "Enabled"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Preference"
+                },
+                "maxItems": 49,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅开启后可单独替换整组偏好，空数组表示清空",
+            "title": "Items"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "PreferenceUpdate",
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": false,
         "properties": {
@@ -1419,6 +1608,10 @@
               "CONVERSATION_UNAVAILABLE",
               "CONVERSATION_NOT_FOUND",
               "VERSION_CONFLICT",
+              "MEMORY_DISABLED",
+              "MEMORY_VERSION_CONFLICT",
+              "MEMORY_LOCK_CONFLICT",
+              "PREFERENCE_UNAVAILABLE",
               "GUEST_REQUIRED",
               "QUOTA_EXHAUSTED",
               "BUDGET_EXHAUSTED",
@@ -4922,6 +5115,176 @@
           }
         },
         "summary": "截止前修改一注号码"
+      }
+    },
+    "/api/v1/me/preferences": {
+      "get": {
+        "operationId": "getPreferences",
+        "parameters": [
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "查看账号记忆状态，仅开启后返回偏好"
+      },
+      "put": {
+        "operationId": "updatePreferences",
+        "parameters": [
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按版本切换记忆或替换已确认的选号偏好"
       }
     },
     "/api/v1/replay/{target}/history": {

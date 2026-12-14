@@ -5,6 +5,7 @@ import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
 import { checkedQuota, explain, verifyCandidate } from './assistantTrialApi'
 import type { Turn } from './AssistantChat'
+import { MemoryError, memoryNote, type Memory } from './preferenceApi'
 
 type Api = components['schemas']
 export type Conversation = Api['ConversationSummary']
@@ -40,15 +41,20 @@ export async function accountQuota(csrf: string, signal: AbortSignal) {
   return checkedQuota(await accountRequest<Api['AssistantQuota']>(root + '/quota', 'GET', csrf, undefined, signal, failure))
 }
 
-export async function sendTurn(csrf: string, target: Destination, input: Api['SuggestionInput'], signal: AbortSignal) {
+export async function sendTurn(csrf: string, target: Destination, input: Api['SuggestionInput'], signal: AbortSignal,
+  memory?: Memory, confirmLocked = false) {
   const { temporary, current } = target
   check(!temporary || !current)
-  const body: Api['ConversationInput'] = {
+  check(!memory || (memory.enabled && !temporary && input.action !== 'analyze'))
+  const body: Omit<Api['ConversationInput'], 'confirm_locked'> & { confirm_locked?: boolean } = {
     mode: temporary ? 'temporary' : 'ordinary', conversation_id: current?.id ?? null,
     base_version: current?.version ?? 0, suggestion: { ...input, message: '' },
+    ...(memory && { memory_version: memory.version }),
+    ...(memory && confirmLocked && { confirm_locked: true }),
   }
+  const turnError = (code?: string) => code?.startsWith('MEMORY_') ? new MemoryError(code) : failure(code)
   const reply = await accountRequest<Api['ConversationReply']>(root + '/suggest', 'POST', csrf, body, signal,
-    failure, crypto.randomUUID())
+    turnError, crypto.randomUUID())
   const { conversation } = reply
   if (temporary) check(conversation === null)
   else {
@@ -56,7 +62,9 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
     verifySummary(conversation)
     check((!current || conversation.id === current.id) && conversation.version === (current?.version ?? 0) + 1)
   }
-  return reply
+  check(!!reply.memory === !!memory)
+  const note = reply.memory ? memoryNote(reply.memory, reply.result.candidate, memory) : undefined
+  return { ...reply, note }
 }
 
 export async function listConversations(csrf: string, offset: number, signal: AbortSignal) {
@@ -75,7 +83,7 @@ export async function deleteConversation(csrf: string, item: Conversation, signa
 }
 
 // Old results are snapshots. Do not reinterpret them with today's range, draft or issue.
-function restoreTurn({ suggestion, result, label, version }: Api['ConversationTurn']): Turn {
+function restoreTurn({ suggestion, result, label, version, memory }: Api['ConversationTurn']): Turn {
   const { issue, generation, from_issue, to_issue, action, draft } = suggestion
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
@@ -93,6 +101,7 @@ function restoreTurn({ suggestion, result, label, version }: Api['ConversationTu
   return {
     instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
     archived: { issue, generation, version }, ticket: verifyCandidate(result.candidate, draft),
+    memory: memory ? memoryNote(memory, result.candidate) : undefined,
     answer: explain(suggestion, result.statistics), statistics: action === 'analyze' ? result.statistics : undefined,
   }
 }

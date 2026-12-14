@@ -5,6 +5,8 @@ import { compareTickets, interpret, needsChange, prompts, type Command, type Ins
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
+import { onceText, preferenceIntent, type Intent } from '../domain/preferences'
+import type { PanelProps } from './PreferencePanel'
 import type { Ticket } from '../domain/tickets'
 import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
 import { AssistantChat, type Turn } from './AssistantChat'
@@ -34,6 +36,9 @@ type Session = {
   variant: number
   earlier: ReactNode
   navigation: (pending: boolean) => ReactNode
+  preferences?: (props: PanelProps) => ReactNode
+  hasPreferences: boolean
+  memoryBusy: boolean
   read: typeof readQuota
   suggest: Suggest
 }
@@ -49,6 +54,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     (props.changed ? '期次或开奖版本已变化，已清除旧对话和临时候选。' : ''))
   const [open, setOpen] = useState(!!session?.startOpen)
   const [text, setText] = useState('')
+  const [management, setManagement] = useState<Intent | null>(null)
   const [turns, setTurns] = useState<Turn[]>([])
   const [pending, setPending] = useState('')
   const sending = !!pending
@@ -117,7 +123,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
 
   const blocked = quotaBlock(quota)
   const filled = complete(draft.pick)
-  const disabled = reading || sending || guarded || paused || !!blocked
+  const disabled = reading || sending || guarded || paused || !!blocked || !!session?.memoryBusy
   const last = turns.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
   function place(turn: Turn) {
     if (paused || !turn.ticket) return
@@ -126,26 +132,49 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (!error) setOpen(false)
   }
 
+  const intent = preferenceIntent(text)
+  const localCommand = !sending && !!session?.preferences && !!intent &&
+    !['once', 'apply'].includes(intent.kind)
+
+  function applyMemory(typed = false) {
+    if (!session?.hasPreferences) return setNotice('请先开启偏好记忆并保存号码。')
+    void send({ action: filled ? 'suggest' : 'complete', draft, label: '按我的偏好' }, typed)
+  }
+
   function submit(command?: Command) {
-    if (!command && session?.temporary) {
-      const rule = text.trim().match(/^以后都?(保留.+)$/)
-      if (rule) {
-        setText(rule[1])
-        setNotice('临时对话不会修改长期偏好。请核对号码后再次发送，仅用于本次选号。')
+    let line = text
+    let guestHint = ''
+    if (!command && intent) {
+      if (intent.kind === 'error') return setNotice(intent.message)
+      if (intent.kind === 'once') line = intent.text
+      else if (session?.preferences) {
+        if (intent.kind === 'apply') return applyMemory(true)
+        setNotice('')
+        setText('')
+        setManagement(intent)
         return
+      } else if (intent.kind === 'save' || intent.kind === 'ambiguous') {
+        line = onceText(intent.items)
+        if (session?.temporary) {
+          setText(line.replace(/^保留红球 /, '保留 '))
+          return setNotice('临时对话不会修改长期偏好。请核对号码后再次发送，仅用于本次选号。')
+        }
+        guestHint = '仅用于本次。登录并开启偏好记忆后，才能长期保存。'
+      } else {
+        return setNotice(session?.temporary ? '临时对话不读写长期偏好。' : '请先登录并开启偏好记忆。')
       }
     }
-    const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(text, draft)
+    const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(line, draft)
     if (typeof instruction === 'string') return setNotice(instruction)
     if ('birthday' in instruction && instruction.birthday) {
       setText(instruction.label)
       setNotice('仅提取月和日作为红球。请核对后再次发送，生日不会上传。')
       return
     }
-    void send(instruction, !command)
+    void send(instruction, !command, guestHint)
   }
 
-  async function send(instruction: Instruction, typed = false) {
+  async function send(instruction: Instruction, typed = false, guestHint = '') {
     if (sender.current || paused) return
     const { action, label } = instruction
     const version = revision.current
@@ -175,7 +204,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }
       if (result.ticket) variant.current = (variant.current + 1) % 100
       if (typed) setText(current => current === text ? '' : current)
-      setTurns(previous => [...previous, { ...context, ticket: result.ticket, answer: result.explanation,
+      setTurns(previous => [...previous, { ...context, ticket: result.ticket, answer: result.explanation + guestHint,
+        memory: result.note,
         statistics: action === 'analyze' ? result.statistics : undefined }])
     } catch (error) {
       if (sender.current === controller) {
@@ -232,12 +262,22 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" disabled={paused} onClick={() => place(last)}>放到图上</button>
     </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
+      localCommand={localCommand}
+      preferences={session?.preferences?.({
+        request: management, show: setManagement, pending: sending, disabled, apply: () => applyMemory(),
+        once: value => {
+          setManagement(null)
+          const rule = interpret(value, draft)
+          if (typeof rule === 'string') return setNotice(rule)
+          void send(rule)
+        },
+      })}
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending)}
       earlier={session?.earlier} temporary={session?.temporary}
       paused={paused} remaining={remaining} reload={reload} notice={notice} blocked={blocked}
       issue={issue} draft={draft} rowLabel={props.rowLabel} history={history} saved={saved}
       text={text} input={value => { setText(value); setNotice('') }}
-      onSubmit={submit} onPlace={place} onClose={() => setOpen(false)}
+      onSubmit={submit} onPlace={place} onClose={() => { setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
         void send({ ...turn.instruction, label: '按这组规则再生成' })

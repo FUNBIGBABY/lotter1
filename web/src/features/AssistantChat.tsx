@@ -10,6 +10,7 @@ import { Numbers } from './Numbers'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
+  memory?: string
   archived?: { issue: string; generation: number; version: number }
   instruction: Instruction
   version: number
@@ -23,6 +24,8 @@ type Props = {
   generation: number
   archived?: Turn[]
   navigation?: ReactNode
+  preferences?: ReactNode
+  localCommand?: boolean
   earlier?: ReactNode
   temporary?: boolean
   issue: string
@@ -69,7 +72,8 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         statistics ? '走势分析 · ' + turn.range : '模拟组合 · 第 ' + issue + ' 期'}</div>
       {ticket ? <>
         <Numbers pick={ticket} />
-        <p>{constraints(instruction)}。{answer}</p>
+        <p>{constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')}。{answer}</p>
+        {turn.memory && <p className="memory-used">{turn.memory}</p>}
         {outdated ? <p className="chat-readonly">原期记录，仅供查看</p> : <div className="chat-card-actions">
           <button className="primary" disabled={props.paused} onClick={() => props.onPlace(turn)}>放到图上</button>
           {!turn.archived && <button disabled={props.disabled} onClick={() => props.again(turn)}><RefreshCw size={13} />再生成</button>}
@@ -112,6 +116,7 @@ export function AssistantChat(props: Props) {
         <button className="icon-button" type="button" aria-label="关闭助手" onClick={onClose}><X size={19} /></button>
       </header>
       {props.navigation}
+      {props.preferences}
       <div className="chat-context">
         <strong>第 {issue} 期</strong><span>当前 {history.length} 期</span>
         <span>{history[0].code} – {history.at(-1)!.code}</span>
@@ -153,10 +158,10 @@ export function AssistantChat(props: Props) {
             onChange={e => props.input(e.currentTarget.value)} onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                if (!disabled && props.text.trim()) props.onSubmit()
+                if ((!disabled || props.localCommand) && props.text.trim()) props.onSubmit()
               }
             }} />
-          <button aria-label="发送指令" disabled={disabled || !props.text.trim()}><ArrowUp size={20} /></button>
+          <button aria-label="发送指令" disabled={(disabled && !props.localCommand) || !props.text.trim()}><ArrowUp size={20} /></button>
         </div>
         <small>开奖具有随机性，历史统计不代表未来概率。</small>
       </form>

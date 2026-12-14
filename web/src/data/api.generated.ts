@@ -346,6 +346,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看账号记忆状态，仅开启后返回偏好 */
+        get: operations["getPreferences"];
+        /** 按版本切换记忆或替换已确认的选号偏好 */
+        put: operations["updatePreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/replay/{target}/history": {
         parameters: {
             query?: never;
@@ -590,10 +608,21 @@ export interface components {
              */
             base_version: number;
             /**
+             * Confirm Locked
+             * @description 明确确认本次优先使用锁定号码
+             * @default false
+             */
+            confirm_locked: boolean;
+            /**
              * Conversation Id
              * @description 新建普通会话或临时对话时传 null
              */
             conversation_id: string | null;
+            /**
+             * Memory Version
+             * @description 普通选号按此版本读取偏好，留空不读取
+             */
+            memory_version?: number | null;
             /**
              * Mode
              * @enum {string}
@@ -617,6 +646,7 @@ export interface components {
         /** ConversationReply */
         ConversationReply: {
             conversation: components["schemas"]["ConversationSummary"] | null;
+            memory?: components["schemas"]["MemoryUse"] | null;
             /**
              * Request Id
              * Format: uuid
@@ -645,6 +675,7 @@ export interface components {
         ConversationTurn: {
             /** Label */
             label: string;
+            memory?: components["schemas"]["MemoryUse"] | null;
             result: components["schemas"]["SuggestionResult"];
             suggestion: components["schemas"]["SuggestionInput"];
             /** Version */
@@ -927,6 +958,15 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        /** MemoryUse */
+        MemoryUse: {
+            /** Applied */
+            applied: components["schemas"]["Preference"][];
+            /** Skipped */
+            skipped: components["schemas"]["Preference"][];
+            /** Version */
+            version: number;
+        };
         /** PickInput */
         PickInput: {
             /** Base Version */
@@ -947,13 +987,57 @@ export interface components {
              */
             request_id: string;
         };
+        /** Preference */
+        Preference: {
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "like" | "keep" | "exclude";
+            /**
+             * Color
+             * @enum {string}
+             */
+            color: "red" | "blue";
+            /** Num */
+            num: number;
+        };
+        /** PreferenceState */
+        PreferenceState: {
+            /** Enabled */
+            enabled: boolean;
+            /** Items */
+            items: components["schemas"]["Preference"][];
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Version */
+            version: number;
+        };
+        /** PreferenceUpdate */
+        PreferenceUpdate: {
+            /** Base Version */
+            base_version: number;
+            /**
+             * Enabled
+             * @description 单独切换记忆，关闭时保留已保存的偏好
+             */
+            enabled?: boolean | null;
+            /**
+             * Items
+             * @description 仅开启后可单独替换整组偏好，空数组表示清空
+             */
+            items?: components["schemas"]["Preference"][] | null;
+        };
         /** Problem */
         Problem: {
             /**
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
             /** Message */
             message: string;
             /** Retryable */
@@ -3101,6 +3185,146 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    getPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceState"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    updatePreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceState"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

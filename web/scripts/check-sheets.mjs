@@ -10,6 +10,7 @@ import { checkDeletion } from './check-deletion.mjs'
 import { checkRollout } from './check-rollout.mjs'
 import { checkBoundaries } from './check-boundaries.mjs'
 import { checkConversations } from './check-conversations.mjs'
+import { checkPreferences } from './check-preferences.mjs'
 
 const [engine, origin, inbox, suite = '--sheets'] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -29,6 +30,7 @@ const checks = {
   '--rollout': checkRollout,
   '--boundaries': checkBoundaries,
   '--conversations': checkConversations,
+  '--preferences': checkPreferences,
 }
 if (!Object.hasOwn(checks, suite)) throw new Error('Unknown account exercise')
 const output = 'test-results/' + suite.slice(2) + '-' + engine + '/'

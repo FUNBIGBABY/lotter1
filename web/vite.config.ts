@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => ({
       index: fileURLToPath(new URL('./index.html', import.meta.url)),
       readonly: fileURLToPath(new URL('./readonly.html', import.meta.url)),
     } },
+  } : mode === 'conversation' ? {
+    outDir: 'dist-conversation',
   } : {
     // A file:// preview must contain the dynamically selected sample in its only script.
     rollupOptions: { output: { inlineDynamicImports: true } },

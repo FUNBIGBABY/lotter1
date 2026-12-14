@@ -11,7 +11,7 @@
     "build:guest": "tsc --noEmit && vite build --mode guest && node scripts/guest-release.mjs check dist-guest",
     "build:account": "tsc --noEmit && vite build --mode account --outDir dist-sync",
     "build:assistant": "tsc --noEmit && vite build --mode assistant --outDir dist-assistant",
-    "build:conversation": "tsc --noEmit && vite build --mode conversation --outDir dist-conversation",
+    "build:conversation": "tsc --noEmit && vite build --mode conversation",
     "build:replay": "npm run build:guest && node scripts/build-replay.mjs && node scripts/guest-release.mjs check-replay dist-replay",
     "build:offline": "tsc --noEmit && vite build --mode offline && node scripts/standalone.mjs",
     "build:mobile": "npm run build:offline && node scripts/mobile-trial.mjs",

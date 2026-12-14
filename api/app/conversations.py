@@ -12,6 +12,8 @@ from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .conversation_models import (ConversationDeleted, ConversationDetail, ConversationInput,
                                   ConversationList, ConversationReply)
 from .conversation_store import ConversationStore
+from .preference_models import apply_preferences
+from .preferences import PreferenceStore, add_preference_routes
 from .service import ApiError
 from .sheet_store import SheetStore
 from .sheets import account
@@ -60,13 +62,19 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             if epoch != service.runtime.epoch or not service.runtime.enabled:
                 raise ApiError(503, "ASSISTANT_DISABLED", "模拟助手已停用，仍可手选与存图")
 
-        async with service.suggest(request, body.suggestion, history.subject(), idempotency_key) as result:
+        suggestion, memory = body.suggestion, None
+        if body.memory_version is not None:
+            snapshot = await run_in_threadpool(PreferenceStore(history.store, history.user).state,
+                                               request.state.request_id, guard, expected=body.memory_version)
+            suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
+        async with service.suggest(request, suggestion, history.subject(), idempotency_key) as result:
             if body.mode == "ordinary":
-                summary = await run_in_threadpool(history.append, body, result, guard)
+                summary = await run_in_threadpool(history.append, body, result, guard, memory=memory)
             else:
                 await run_in_threadpool(guard)
                 summary = None
-            return ConversationReply(request_id=request.state.request_id, conversation=summary, result=result)
+            return ConversationReply(request_id=request.state.request_id, conversation=summary, result=result,
+                                     memory=memory)
 
     @router.get("/{id}", operation_id="getConversation", summary="查看普通会话内容，读取指定版本之前的最近 20 轮")
     def detail(id: UUID, request: Request, x_csrf_token: CsrfHeader,
@@ -82,3 +90,4 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         return ConversationDeleted(request_id=request.state.request_id, id=id)
 
     api.include_router(router)
+    add_preference_routes(api, auth, sheets)

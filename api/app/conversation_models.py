@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from .assistant_models import SuggestionInput, SuggestionResult
 from .models import Model, Revision
+from .preference_models import MemoryUse, Version
 
 
 class ConversationInput(Model):
@@ -16,6 +17,8 @@ class ConversationInput(Model):
     suggestion: SuggestionInput = Field(
         description="message 留空。仅 analyze 的 draft 为 null，suggest 的 pick 与 locked 必须相同"
     )
+    memory_version: Version | None = Field(default=None, description="普通选号按此版本读取偏好，留空不读取")
+    confirm_locked: bool = Field(default=False, description="明确确认本次优先使用锁定号码")
 
     @model_validator(mode="after")
     def check_scope(self) -> Self:
@@ -23,6 +26,10 @@ class ConversationInput(Model):
             raise ValueError("会话编号与版本不符")
         if self.mode == "temporary" and self.conversation_id is not None:
             raise ValueError("临时对话不能引用普通会话")
+        if self.memory_version is not None and (self.mode != "ordinary" or self.suggestion.action == "analyze"):
+            raise ValueError("只有普通选号可以使用长期偏好")
+        if self.confirm_locked and self.memory_version is None:
+            raise ValueError("确认锁定冲突时必须指明偏好版本")
         if self.suggestion.message:
             raise ValueError("仅支持结构化指令，请勿上传原文")
         draft = self.suggestion.draft
@@ -45,6 +52,7 @@ class ConversationTurn(Model):
     label: str
     suggestion: SuggestionInput
     result: SuggestionResult
+    memory: MemoryUse | None = None
 
 
 class ConversationList(Model):
@@ -64,6 +72,7 @@ class ConversationReply(Model):
     request_id: UUID
     conversation: ConversationSummary | None
     result: SuggestionResult
+    memory: MemoryUse | None = None
 
 
 class ConversationDeleted(Model):

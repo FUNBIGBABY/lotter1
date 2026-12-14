@@ -1,0 +1,70 @@
+.preference-bar, .pref-heading, .pref-policy > div, .pref-edit > div, .pref-proposal > div {
+  display: flex; align-items: center; gap: 8px;
+}
+.preference-bar {
+  background: white; padding: 0 var(--chat-pad) 4px; color: #926248; font-size: 12px;
+}
+.preference-bar > button, .pref-heading button, .pref-error button {
+  color: #9d4019; font-weight: 620; gap: 5px; min-height: 34px;
+}
+.preference-bar > button + button { margin-left: auto; padding-inline: 10px; border-radius: 8px; background: #fff3e6; }
+.chat-sheet .memory-used { background: #ffefdf; padding: 7px 10px; border-radius: 8px; color: #8c381b; }
+
+dialog.preference-panel {
+  width: min(410px, calc(100vw - 20px)); max-height: min(86dvh, 680px); border: 1px solid #eadbcf;
+  font-size: 14px; margin: auto; color: #502f21; border-radius: 19px; background: #fffdfb;
+  box-shadow: 0 14px 48px #3c170830;
+}
+dialog.preference-panel[open] { display: flex; flex-direction: column; }
+.preference-panel::backdrop { background: #381e1257; }
+.preference-panel header {
+  justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid #eee2d6;
+}
+.preference-panel header button { width: 38px; height: 38px; color: #96411f; border-radius: 9px; }
+.preference-panel header h2 { font-size: 16px; }
+.pref-scroll { padding: 16px 18px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.preference-panel p { font-size: 13px; margin: 6px 0 0; line-height: 1.6; }
+.pref-policy, .pref-proposal { padding: 11px 13px; background: #fcf2e9; border-radius: 12px; }
+.pref-policy > div { justify-content: space-between; }
+.pref-policy button { color: #923511; font-size: 13px; font-weight: 650; min-height: 36px; gap: 7px; }
+.pref-policy i { background: #c2afa2; width: 36px; padding: 3px; border-radius: 16px; }
+.pref-policy i::before { content: ''; display: block; background: white; width: 15px; height: 15px; border-radius: 50%; }
+.pref-policy button[aria-checked=true] i { background: #bc4921; }
+.pref-policy button[aria-checked=true] i::before { margin-left: auto; }
+.pref-heading { margin-top: 13px; min-height: 36px; }
+.pref-heading h3 { margin-right: auto; }
+.preference-panel h3 { font-size: 14px; font-weight: 650; }
+.pref-heading button, .pref-error { font-size: 13px; }
+.pref-error, .preference-panel .pref-feedback { color: #983519; margin-top: 10px; }
+.pref-error button { display: inline-flex; text-decoration: underline; }
+.pref-proposal { margin-top: 12px; background: #fff7e4; border: 1px solid #efdbbb; }
+.pref-proposal > div { justify-content: flex-end; margin-top: 10px; }
+.pref-proposal button { padding-inline: 12px; font-size: 13px; }
+.pref-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pref-items button {
+  padding: 5px 9px 5px 6px; min-height: 38px; gap: 6px; border: 1px solid #efe2d7;
+  background: white; border-radius: 22px; font-size: 12px; color: #4f3121;
+}
+.pref-items b { display: grid; place-items: center; color: white; width: 25px; height: 25px; border-radius: 50%; }
+.pref-items .red b { background: #db4039; }
+.pref-items .blue b { background: #296ed3; }
+.pref-items svg { color: #87583c; }
+.pref-edit { margin-top: 17px; padding-top: 16px; border-top: 1px solid #efdfd1; }
+.pref-edit > div { margin-top: 10px; }
+.pref-edit select, .pref-edit input {
+  background: white; color: inherit; font-size: 16px; border-radius: 9px; border: 1px solid #e4d3c7;
+  height: 42px; padding: 0 9px;
+}
+.pref-edit input { min-width: 0; width: 100%; }
+.pref-edit select { flex-shrink: 0; }
+.pref-edit button { margin-top: 12px; width: 100%; }
+@media (max-width: 380px) {
+  .pref-scroll { padding: 12px; }
+  .pref-edit select { padding: 0 4px; }
+  .pref-edit > div { gap: 5px; }
+  .pref-edit input { padding-inline: 5px; }
+}
+@media (max-height: 530px) {
+  .preference-bar { padding-bottom: 0; }
+  .preference-bar > button { min-height: 30px; }
+}

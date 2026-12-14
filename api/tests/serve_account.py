@@ -96,7 +96,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
     script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
-    if suite in ("imports", "retry", "deletion", "rollout", "boundaries", "conversations"):
+    if suite in ("imports", "retry", "deletion", "rollout", "boundaries", "conversations", "preferences"):
         args.append("--" + suite)
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -164,9 +164,23 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "rollout": (2, 0, 1, 1, 2, 1, 2),
             "boundaries": (1, 0, 2, 1, 0, 2, 6),
             "conversations": (1, 0, 1, 0, 0, 0, 1),
+            "preferences": (1, 0, 0, 0, 0, 0, 0),
         }[suite]
         if counts != expected:
             raise RuntimeError(f"Unexpected trial counts: {counts} (expected {expected})")
+        if suite == "preferences":
+            state = conn.execute("""
+                SELECT memory_enabled, memory_version,
+                       (SELECT count(*) FROM shicai.preference),
+                       (SELECT count(*) FROM shicai.conversation),
+                       (SELECT count(*) FROM shicai.message),
+                       (SELECT count(*) FROM shicai.ai_request),
+                       (SELECT count(*) FROM shicai.ai_request WHERE state='success'),
+                       (SELECT count(DISTINCT subject_mac) FROM shicai.ai_request)
+                FROM shicai.app_user
+            """).fetchone()
+            if state != (False, 10, 0, 1, 4, 5, 5, 1):
+                raise RuntimeError(f"Unexpected preference state: {state}")
         if suite == "conversations":
             totals = conn.execute("""
                 SELECT (SELECT count(*) FROM shicai.conversation), (SELECT count(*) FROM shicai.message),
@@ -205,7 +219,9 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if deleted != (2, 2, 1, 4, 3, 10):
                 raise RuntimeError("Unexpected deletion events, remaining marks or retained import keys")
-    if suite == "conversations":
+    if suite == "preferences":
+        print(f"{browser} OK: A09/A17/A24, 2 devices, 10 memory changes, 5 requests, memory off and empty")
+    elif suite == "conversations":
         print(f"{browser} OK: A25, 2 devices, 6 metered requests, 1 confirmed pick, no history after deletion")
     elif suite == "boundaries":
         print(f"{browser} OK: A13/A18, 2 sheets, 6 picks, 1 draft, 2 analyses, 2 marks")
@@ -226,14 +242,14 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
         check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None,
         check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off",
-        conversations: bool = False, check_conversations: str | None = None):
+        conversations: bool = False, check_conversations: str | None = None, check_preferences: str | None = None):
     suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
               "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout,
-              "boundaries": check_boundaries, "conversations": check_conversations}
+              "boundaries": check_boundaries, "conversations": check_conversations, "preferences": check_preferences}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
-    conversations = bool(check_conversations) or conversations
-    if browser and conversations and not check_conversations:
-        raise ValueError("Use --check-conversations for the conversation trial")
+    conversations = bool(check_conversations or check_preferences) or conversations
+    if browser and conversations and not (check_conversations or check_preferences):
+        raise ValueError("Use --check-conversations or --check-preferences for the conversation trial")
     public = WEB / ("dist-conversation" if conversations else "dist-sync")
     if not (public / "index.html").is_file() or public.is_symlink():
         raise RuntimeError("Build the trial first with npm --prefix web run build:" +
@@ -340,4 +356,5 @@ if __name__ == "__main__":
     checks.add_argument("--check-rollout", choices=("chrome", "webkit"), help="Check staged access and recovery")
     checks.add_argument("--check-boundaries", choices=("chrome", "webkit"), help="Check account replay and cutoff")
     checks.add_argument("--check-conversations", choices=("chrome", "webkit"), help="Check ordinary and temporary chats")
+    checks.add_argument("--check-preferences", choices=("chrome", "webkit"), help="Check account preference isolation")
     run(**vars(parser.parse_args()))

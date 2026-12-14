@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 
 from .assistant_models import SuggestionResult
 from .conversation_models import ConversationInput, ConversationSummary, ConversationTurn
+from .preference_models import MemoryUse, apply_preferences
+from .preferences import check_memory
 from .service import ApiError
 from .sheet_store import SheetError, SheetStore
 
@@ -42,6 +44,18 @@ def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
                    ("action", "issue", "generation", "from_issue", "to_issue", "draft_version"))
             or (data.action == "analyze") != (result.candidate is None)):
         raise unavailable()
+    if turn.memory:
+        # Replay the frozen decision without consulting today's memory table.
+        snapshot = turn.memory
+        data, usage = apply_preferences(data, snapshot.version, snapshot.applied + snapshot.skipped, True)
+        if usage != snapshot:
+            raise unavailable()
+    if result.candidate:
+        pick, draft = result.candidate, data.draft
+        if (not draft or not set(draft.pick.reds).issubset(pick.reds)
+                or draft.pick.blue not in (None, pick.blue)
+                or set(draft.excluded.reds).intersection(pick.reds) or pick.blue in draft.excluded.blues):
+            raise unavailable()
     return turn
 
 
@@ -105,11 +119,13 @@ class ConversationStore:
             conn.execute("DELETE FROM shicai.conversation WHERE user_id=%s AND id=%s", (self.user, id))
 
     def append(self, data: ConversationInput, result: SuggestionResult,
-               guard: Callable[[], None]) -> ConversationSummary:
+               guard: Callable[[], None], *, memory: MemoryUse | None = None) -> ConversationSummary:
         if data.mode != "ordinary":
             raise ValueError("临时对话不能写入历史")
+        if data.memory_version != (memory.version if memory else None):
+            raise ValueError("会话偏好版本不一致")
         turn = ConversationTurn(version=data.base_version + 1, label=LABELS[data.suggestion.action],
-                                suggestion=data.suggestion, result=result)
+                                suggestion=data.suggestion, result=result, memory=memory)
         with self._transaction() as conn:
             if data.conversation_id is None:
                 row = conn.execute("""
@@ -125,6 +141,8 @@ class ConversationStore:
             # A schedule may close during a row-lock wait. Resolve the issue and recheck the
             # publication after the lock, using the same application role as sheet confirmations.
             conn.execute("SELECT code FROM shicai.lock_issue(%s)", (result.issue,))
+            if memory is not None:
+                check_memory(conn, self.user, memory.version)
             guard()
             current = conn.execute("""
                 SELECT p.revision, shicai.can_confirm(i, clock_timestamp())

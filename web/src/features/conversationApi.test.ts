@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { accountQuota, deleteConversation, listConversations, openConversation, sendTurn } from './conversationApi'
 import { AccountError } from '../data/accountRequest'
+import { MemoryError, readMemory, writeMemory, type Memory } from './preferenceApi'
 
 const csrf = 'd'.repeat(64)
 const item = { id: crypto.randomUUID(), title: '第 2026142 期 · 另选一组', version: 1, updated_at: '2026-12-14T08:00:00Z' }
@@ -33,6 +34,75 @@ beforeEach(() => {
   vi.stubGlobal('fetch', mock.mockReset())
 })
 afterEach(() => vi.unstubAllGlobals())
+
+const keep = { color: 'red', num: 2, choice: 'keep' } as const
+const avoid = { color: 'blue', num: 1, choice: 'exclude' } as const
+const memory: Memory = { enabled: true, version: 4, items: [keep, avoid] }
+const usage = { version: 4, applied: [keep], skipped: [avoid] }
+const ordinary = { temporary: false, current: null }
+
+it('开关和偏好分两次提交，必须绑定会话和前一版本，关闭时不能提交号码', async () => {
+  const off = { enabled: false, version: 2, items: [] }
+  mock.mockResolvedValueOnce(reply(off)).mockResolvedValueOnce(reply({ ...off, enabled: true, version: 3 }))
+    .mockResolvedValueOnce(reply(memory))
+  const initial = await readMemory(csrf, signal)
+  await expect(writeMemory(csrf, initial, { items: [keep] }, signal)).rejects.toThrow(MemoryError)
+  const enabled = await writeMemory(csrf, initial, { enabled: true }, signal)
+  expect(await writeMemory(csrf, enabled, { items: memory.items }, signal)).toEqual(memory)
+  expect(mock.mock.calls.map(([url, init]) => {
+    expect(url).toBe('/api/v1/me/preferences')
+    expect(init).toMatchObject({ cache: 'no-store', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
+    return [init?.method, init?.body && JSON.parse(String(init.body))]
+  })).toEqual([['GET', undefined], ['PUT', { base_version: 2, enabled: true }],
+    ['PUT', { base_version: 3, items: memory.items }]])
+})
+
+it.each([
+  { enabled: false }, { version: -1 }, { items: [keep, keep] }, { items: [{ ...avoid, num: 17 }] },
+  { items: [{ ...keep, birthday: '2001-08-16' }] },
+])('拒绝关闭时返回号码、越界、重复或附带多余字段的偏好 %#', async change => {
+  mock.mockResolvedValueOnce(reply({ ...memory, ...change }))
+  await expect(readMemory(csrf, signal)).rejects.toThrow(MemoryError)
+})
+
+it('未核实版本或内容时拒绝报告写入成功，冲突不重试', async () => {
+  const clear = () => writeMemory(csrf, memory, { items: [] }, signal)
+  mock.mockResolvedValueOnce(reply({ ...memory, version: 5 }))
+    .mockResolvedValueOnce(reply({ ...memory, items: [], version: 6 }))
+    .mockResolvedValueOnce(reply({ error: { code: 'MEMORY_VERSION_CONFLICT' } }, 409))
+  await expect(clear()).rejects.toThrow(MemoryError)
+  await expect(clear()).rejects.toThrow(MemoryError)
+  await expect(clear()).rejects.toThrow(/其他设备/)
+  expect(mock).toHaveBeenCalledTimes(3)
+})
+
+it('偏好仅限普通选号，锁定冲突由用户确认，发送版本而不上传整份偏好', async () => {
+  await expect(sendTurn(csrf, { ...ordinary, temporary: true }, input, signal, memory)).rejects.toThrow()
+  await expect(sendTurn(csrf, ordinary, { ...input, action: 'analyze', draft: null }, signal, memory)).rejects.toThrow()
+  mock.mockResolvedValueOnce(reply({ error: { code: 'MEMORY_LOCK_CONFLICT' } }, 409))
+    .mockResolvedValueOnce(reply({ conversation: item, result, memory: usage }))
+  await expect(sendTurn(csrf, ordinary, input, signal, memory)).rejects.toMatchObject({ code: 'MEMORY_LOCK_CONFLICT' })
+  expect(mock).toHaveBeenCalledTimes(1)
+  const response = await sendTurn(csrf, ordinary, input, signal, memory, true)
+  expect(response.note).toContain('本次沿用「保留红球 02」')
+  expect(response.note).toContain('本次未采用「排除蓝球 01」')
+  const body = { mode: 'ordinary', conversation_id: null, base_version: 0, suggestion: turn.suggestion, memory_version: 4 }
+  expect(mock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([body, { ...body, confirm_locked: true }])
+})
+
+it.each([undefined, { ...usage, version: 3 }, { ...usage, skipped: [] },
+  { ...usage, skipped: [keep] }, { ...usage, applied: [keep, avoid], skipped: [] },
+])('拒绝与本次偏好或候选号码不符的解释 %#', async use => {
+  mock.mockResolvedValueOnce(reply({ conversation: item, result, memory: use }))
+  await expect(sendTurn(csrf, ordinary, input, signal, memory)).rejects.toThrow(AccountError)
+})
+
+it('旧卡片沿用当时的解释，不读取或恢复当前账号偏好', async () => {
+  mock.mockResolvedValueOnce(reply({ ...detail, turns: [{ ...turn, memory: usage }] }))
+  const { archived } = await openConversation(csrf, item, signal)
+  expect(archived[0].memory).toContain('本次未采用「排除蓝球 01」')
+  expect(mock).toHaveBeenCalledTimes(1)
+})
 
 it('临时请求不带会话引用或原始输入，拒绝返回持久会话的响应', async () => {
   mock.mockResolvedValueOnce(reply({ conversation: null, result })).mockResolvedValueOnce(reply({ conversation: item, result }))
