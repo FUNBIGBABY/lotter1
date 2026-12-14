@@ -8,13 +8,14 @@ import { HistoryOnly } from './HistoryOnly'
 import type { ChartView } from './useAnalysis'
 import type { Mark } from '../domain/marks'
 import type { History } from '../domain/picker'
+import { accountEnabled, assistantEnabled } from '../trialModes'
 
 export type LiveReturn = ChartView & {
   source: ReadonlyDataset['source']
   temporary?: { lastCode: string; draft: History; marks: readonly Mark[] }
 }
 type StartReplay = (code: string, bookmark: LiveReturn) => void
-const AccountAccess = import.meta.env.MODE === 'account' ? lazy(() => import('./AccountAccess')) : null
+const AccountAccess = accountEnabled ? lazy(() => import('./AccountAccess')) : null
 type Hold = 'saving' | 'unsaved' | null
 export type IssueSession = {
   readonly: boolean
@@ -72,7 +73,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const locked = clock.expired || switching
   const session: IssueSession = {
     locked, readonly: locked || !!clock.error, refresh, report: setHold,
-    assistantChanged: import.meta.env.MODE === 'assistant' &&
+    assistantChanged: assistantEnabled &&
       (initial.next?.code !== data.next?.code || initial.generation !== data.generation),
     accountAnchor: AccountAccess ? setAnchor : undefined,
     identity,

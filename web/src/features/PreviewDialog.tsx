@@ -1,3 +1,4 @@
+import { accountEnabled } from '../trialModes'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import type { ReadonlyDataset } from '../data/draws'
@@ -57,7 +58,7 @@ export function PreviewDialog({ panel, data, close }: { panel: Panel; data: Read
           <h3>保存和调用号码</h3>
           <p>草稿自动保存已选号码、锁定和排除。加入号码单确认一注后，可在下方查看、编辑、收藏或删除。删除后可撤销最近一次删除。退出页面会清空撤销记录。</p>
           <p>「常用号码」里可以命名、修改和使用收藏。试选或使用收藏只会复制到空白草稿，不会改动原记录。请先确认或清空已有草稿。</p>
-          {import.meta.env.MODE === 'account' ? <>
+          {accountEnabled ? <>
             <p>本机号码单和账号号码单各自保留草稿、收藏及标记。账号模式下这些记录会同步，登录时未完成的本机草稿仍在本机。关闭标签页前请确认同步成功。</p>
             <p>在「我的账号」点「导入本机记录」，勾选后确认才会上传。本机原件会保留。同一期有两份不同草稿时，可以把本机版另存到「导入的草稿」里。</p>
             <p>导入时断网，可在同一标签页重新打开「导入本机记录」，点「重试原导入」。本页的「上次导入结果」可查看哪些记录未新增及原因，刷新后清除。</p>

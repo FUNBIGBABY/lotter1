@@ -10,6 +10,7 @@ import { Numbers } from './Numbers'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
+  archived?: { issue: string; generation: number; version: number }
   instruction: Instruction
   version: number
   range: string
@@ -19,6 +20,11 @@ export type Turn = {
 }
 
 type Props = {
+  generation: number
+  archived?: Turn[]
+  navigation?: ReactNode
+  earlier?: ReactNode
+  temporary?: boolean
   issue: string
   rowLabel: string
   draft: Draft
@@ -53,20 +59,22 @@ function FrequenciesTable({ stats }: { stats: Frequencies }) {
 
 function Reply({ turn, props }: { turn: Turn; props: Props }) {
   const { instruction, ticket, statistics, answer } = turn
+  const issue = turn.archived?.issue ?? props.issue
+  const outdated = issue !== props.issue || (turn.archived && turn.archived.generation !== props.generation)
   const [comparing, setComparing] = useState(false)
   return <article className="chat-turn">
     <div className="chat-user">{instruction.label}</div>
     <div className="chat-reply">
       <div className="chat-meta">{instruction.action === 'compare' ? '本机比较 · 不计次数' :
-        statistics ? '走势分析 · ' + turn.range : '模拟组合 · 第 ' + props.issue + ' 期'}</div>
+        statistics ? '走势分析 · ' + turn.range : '模拟组合 · 第 ' + issue + ' 期'}</div>
       {ticket ? <>
         <Numbers pick={ticket} />
         <p>{constraints(instruction)}。{answer}</p>
-        <div className="chat-card-actions">
+        {outdated ? <p className="chat-readonly">原期记录，仅供查看</p> : <div className="chat-card-actions">
           <button className="primary" disabled={props.paused} onClick={() => props.onPlace(turn)}>放到图上</button>
-          <button disabled={props.disabled} onClick={() => props.again(turn)}><RefreshCw size={13} />再生成</button>
+          {!turn.archived && <button disabled={props.disabled} onClick={() => props.again(turn)}><RefreshCw size={13} />再生成</button>}
           <button aria-expanded={comparing} onClick={() => setComparing(!comparing)}>对比已存</button>
-        </div>
+        </div>}
         {comparing && <p role="status">{compareTickets(props.saved, ticket)}</p>}
       </> : <p>{answer}</p>}
       {statistics && <FrequenciesTable stats={statistics} />}
@@ -103,17 +111,22 @@ export function AssistantChat(props: Props) {
         <h2>拾彩助手</h2><span className="chat-badge">本机模拟</span>
         <button className="icon-button" type="button" aria-label="关闭助手" onClick={onClose}><X size={19} /></button>
       </header>
+      {props.navigation}
       <div className="chat-context">
         <strong>第 {issue} 期</strong><span>当前 {history.length} 期</span>
         <span>{history[0].code} – {history.at(-1)!.code}</span>
         <div>{rowLabel} · {summary}</div>
       </div>
       <div ref={list} className="chat-log" role="log" aria-label="本页对话" tabIndex={0}>
-        <div className="chat-welcome">
+        {props.earlier}
+        {props.archived?.map(turn => <Reply key={'old-' + turn.archived!.version} turn={turn} props={props} />)}
+        {!props.archived?.length && <div className="chat-welcome">
           <h3>想怎么选这一注？</h3>
           <p>我可以补齐试选、统计当前走势，也能比较本期号码单。先看建议，点「放到图上」再编辑。</p>
-          <p>试试「保留红球 08、16，排除蓝球 05」。本机按固定规则模拟，对话只在本页保留。</p>
-        </div>
+          <p>试试「保留红球 08、16，排除蓝球 05」。{props.navigation
+            ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' : '账号保存选号指令和回复，本机比较不存档。'
+            : '本机按固定规则模拟，对话只在本页保留。'}</p>
+        </div>}
         {turns.map((turn, index) => <Reply key={index} turn={turn} props={props} />)}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>
           <div className="chat-thinking" role="status">正在核实本次请求…</div>

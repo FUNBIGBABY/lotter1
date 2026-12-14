@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import type { Ticket } from '../domain/tickets'
-import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota, type TrialContext } from './assistantTrialApi'
+import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
 import { AssistantChat, type Turn } from './AssistantChat'
 import { Numbers } from './Numbers'
 import './assistantTrial.css'
 import './assistantChat.css'
 import './candidateRows.css'
 
-type Props = TrialContext & {
+export type TrialProps = TrialContext & {
+  csrf?: string
+  switchTemporary: (enabled: boolean) => void
   paused: boolean
   history: readonly Draw[]
   saved: readonly Ticket[]
@@ -23,18 +26,33 @@ type Props = TrialContext & {
   onPlace: (ticket: Ticket, rules: Draft) => string
 }
 
-export function AssistantTrial(props: Props) {
+type Session = {
+  temporary: boolean
+  startOpen: boolean
+  notice: string
+  archived: Turn[]
+  variant: number
+  earlier: ReactNode
+  navigation: (pending: boolean) => ReactNode
+  read: typeof readQuota
+  suggest: Suggest
+}
+
+export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const { issue, generation, fromIssue, toIssue, draft, paused, history, saved, active } = props
+  const session = props.conversation
+  const loadQuota = session?.read ?? readQuota
   const [quota, setQuota] = useState<Quota | null>(null)
   const [reading, setReading] = useState(true)
   const [guarded, setGuarded] = useState(false)
-  const [notice, setNotice] = useState(props.changed ? '期次或开奖版本已变化，已清除旧对话和临时候选。' : '')
-  const [open, setOpen] = useState(false)
+  const [notice, setNotice] = useState(session?.notice ??
+    (props.changed ? '期次或开奖版本已变化，已清除旧对话和临时候选。' : ''))
+  const [open, setOpen] = useState(!!session?.startOpen)
   const [text, setText] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [pending, setPending] = useState('')
   const sending = !!pending
-  const variant = useRef(0)
+  const variant = useRef(session?.variant ?? 0)
   const reader = useRef<AbortController | null>(null)
   const sender = useRef<AbortController | null>(null)
   const channel = useRef<BroadcastChannel | null>(null)
@@ -52,7 +70,7 @@ export function AssistantTrial(props: Props) {
     setReading(true)
     const timer = window.setTimeout(() => controller.abort(), 6000)
     try {
-      const status = await readQuota(controller.signal).catch(() => null)
+      const status = await loadQuota(controller.signal).catch(() => null)
       if (reader.current !== controller) return
       reader.current = null
       setQuota(status)
@@ -60,9 +78,9 @@ export function AssistantTrial(props: Props) {
     } finally {
       window.clearTimeout(timer)
     }
-  }, [])
+  }, [loadQuota])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const visible = () => { if (!document.hidden) void refresh() }
     try {
       channel.current = new BroadcastChannel('shicai-assistant')
@@ -109,6 +127,14 @@ export function AssistantTrial(props: Props) {
   }
 
   function submit(command?: Command) {
+    if (!command && session?.temporary) {
+      const rule = text.trim().match(/^以后都?(保留.+)$/)
+      if (rule) {
+        setText(rule[1])
+        setNotice('临时对话不会修改长期偏好。请核对号码后再次发送，仅用于本次选号。')
+        return
+      }
+    }
     const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(text, draft)
     if (typeof instruction === 'string') return setNotice(instruction)
     if ('birthday' in instruction && instruction.birthday) {
@@ -141,7 +167,7 @@ export function AssistantTrial(props: Props) {
     const timer = window.setTimeout(() => controller.abort(), 15000)
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue, toIssue, draft: instruction.draft },
-        version, action, '', variant.current, history, controller.signal)
+        version, action, '', variant.current, history, controller.signal, session?.suggest)
       if (sender.current !== controller) return
       if (revision.current !== version) {
         setNotice('试选或走势范围已变化，本次结果未展示。')
@@ -153,7 +179,8 @@ export function AssistantTrial(props: Props) {
         statistics: action === 'analyze' ? result.statistics : undefined }])
     } catch (error) {
       if (sender.current === controller) {
-        setNotice(error instanceof TrialError ? error.message : '本次结果待核实，请先查看剩余次数。')
+        setNotice(error instanceof TrialError || error instanceof AccountError
+          ? error.message : '本次结果待核实，请先查看剩余次数。')
       }
     } finally {
       window.clearTimeout(timer)
@@ -180,11 +207,13 @@ export function AssistantTrial(props: Props) {
 
   return <section className="assistant-trial surface" aria-label="助手试用">
     <div className="assistant-summary">
-      <h2><Sparkles size={17} aria-hidden />助手试用</h2>
+      <h2><Sparkles size={17} aria-hidden />{session?.temporary ? '临时对话' : '助手试用'}</h2>
       <span aria-live="polite">{remaining}</span>
       {reload}
     </div>
-    <p className="assistant-hint" aria-live="polite">{status}</p>
+    <p className="assistant-hint" aria-live="polite">
+      {session && (session.temporary ? '临时对话不存档。' : '普通对话会保存至试用账号。')}{status}
+    </p>
     <div className="assistant-actions">
       <button className="assistant-send" type="button" disabled={disabled || filled} aria-busy={sending}
         onClick={event => { if (event.detail <= 1) submit('complete') }}>模拟补齐</button>
@@ -203,6 +232,8 @@ export function AssistantTrial(props: Props) {
       <button type="button" disabled={paused} onClick={() => place(last)}>放到图上</button>
     </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
+      generation={generation} archived={session?.archived} navigation={session?.navigation(sending)}
+      earlier={session?.earlier} temporary={session?.temporary}
       paused={paused} remaining={remaining} reload={reload} notice={notice} blocked={blocked}
       issue={issue} draft={draft} rowLabel={props.rowLabel} history={history} saved={saved}
       text={text} input={value => { setText(value); setNotice('') }}

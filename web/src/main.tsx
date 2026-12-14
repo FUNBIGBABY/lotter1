@@ -4,6 +4,7 @@ import { App } from './App'
 import { DrawFailure, loadDraws } from './data/drawApi'
 import { LiveDraws, type LiveReturn } from './features/LiveDraws'
 import { replayEnabled } from './replayEnabled'
+import { accountEnabled, assistantEnabled } from './trialModes'
 import './styles.css'
 import './features/marks.css'
 import './features/picker.css'
@@ -99,7 +100,7 @@ if (replayEnabled && params.has('replay')) {
     <p className="my-4">已保存的回放进度仍在本机。返回当期后会显示最新的开奖结果。</p>
     <a className="primary" href="/">返回当期</a>
   </main>)
-} else if (import.meta.env.MODE === 'guest' || import.meta.env.MODE === 'account' || import.meta.env.MODE === 'assistant' ||
+} else if (import.meta.env.MODE === 'guest' || accountEnabled || assistantEnabled ||
     (import.meta.env.DEV && ['api', 'rollover'].includes(params.get('source') ?? ''))) {
   void connect()
 } else {

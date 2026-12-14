@@ -1,3 +1,4 @@
+import { accountEnabled } from '../trialModes'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, ChartSpline, ChevronRight, Grid3X3, NotebookPen } from 'lucide-react'
 import type { ReadonlyDataset } from '../data/draws'
@@ -20,7 +21,7 @@ export function AnalysisArchive({ data, close, unsaved, sync }: ArchiveProps) {
   const [content, setContent] = useState<Page | null>(null)
   const [query, setQuery] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const account = import.meta.env.MODE === 'account' && !!sync
+  const account = accountEnabled && !!sync
   const example = import.meta.env.MODE !== 'guest' && !account && target === 'example'
   const selected = sync?.records.find(item => item.target === target)
   function open(code: string | null) {

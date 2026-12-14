@@ -96,7 +96,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
     script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
-    if suite in ("imports", "retry", "deletion", "rollout", "boundaries"):
+    if suite in ("imports", "retry", "deletion", "rollout", "boundaries", "conversations"):
         args.append("--" + suite)
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -163,9 +163,21 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "deletion": (2, 0, 2, 2, 2, 3, 0),
             "rollout": (2, 0, 1, 1, 2, 1, 2),
             "boundaries": (1, 0, 2, 1, 0, 2, 6),
+            "conversations": (1, 0, 1, 0, 0, 0, 1),
         }[suite]
         if counts != expected:
             raise RuntimeError(f"Unexpected trial counts: {counts} (expected {expected})")
+        if suite == "conversations":
+            totals = conn.execute("""
+                SELECT (SELECT count(*) FROM shicai.conversation), (SELECT count(*) FROM shicai.message),
+                       (SELECT count(*) FROM shicai.preference), (SELECT count(*) FROM shicai.mark),
+                       (SELECT count(*) FROM shicai.app_user WHERE memory_enabled OR memory_version<>0),
+                       (SELECT count(*) FROM shicai.pick WHERE origin='ai'),
+                       count(*), count(*) FILTER (WHERE state='success'), count(DISTINCT subject_mac)
+                  FROM shicai.ai_request
+            """).fetchone()
+            if totals != (0, 0, 0, 0, 0, 1, 6, 6, 1):
+                raise RuntimeError(f"Unexpected conversation or accounting data: {totals}")
         if suite in ("rollout", "boundaries"):
             marks, receipts = conn.execute("""
                 SELECT (SELECT count(*) FROM shicai.mark), (SELECT count(*) FROM shicai.import_receipt)
@@ -193,7 +205,9 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if deleted != (2, 2, 1, 4, 3, 10):
                 raise RuntimeError("Unexpected deletion events, remaining marks or retained import keys")
-    if suite == "boundaries":
+    if suite == "conversations":
+        print(f"{browser} OK: A25, 2 devices, 6 metered requests, 1 confirmed pick, no history after deletion")
+    elif suite == "boundaries":
         print(f"{browser} OK: A13/A18, 2 sheets, 6 picks, 1 draft, 2 analyses, 2 marks")
     elif suite == "rollout":
         print(f"{browser} OK: staged access and recovery, 2 accounts, 0 sessions, 2 picks, 4 imports")
@@ -211,18 +225,24 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
 
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
         check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None,
-        check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off"):
+        check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off",
+        conversations: bool = False, check_conversations: str | None = None):
     suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
-              "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout, "boundaries": check_boundaries}
+              "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout,
+              "boundaries": check_boundaries, "conversations": check_conversations}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
-    public = WEB / "dist-sync"
+    conversations = bool(check_conversations) or conversations
+    if browser and conversations and not check_conversations:
+        raise ValueError("Use --check-conversations for the conversation trial")
+    public = WEB / ("dist-conversation" if conversations else "dist-sync")
     if not (public / "index.html").is_file() or public.is_symlink():
-        raise RuntimeError("Build the trial first with npm --prefix web run build:account")
+        raise RuntimeError("Build the trial first with npm --prefix web run build:" +
+                           ("conversation" if conversations else "account"))
     with socket.socket() as sock, temporary_postgres(pg_bin) as cluster:
         sock.bind(("127.0.0.1", 0 if browser else port))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
         with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
-            command.upgrade(Config(str(API / "alembic.ini")), "0004_imports")
+            command.upgrade(Config(str(API / "alembic.ini")), "0006_quota" if conversations else "0004_imports")
         inbox = cluster.root / "inbox.txt"
         inbox.write_text("模拟收件箱为空。请在拾彩试用页获取验证码。\n", encoding="utf8")
 
@@ -239,7 +259,17 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
                            deliver=deliver, secret=secret, origin=origin)
         sheets = SheetStore(cluster.dsn("shicai_app"), secrets.token_bytes(32))
         rollout = AccountRollout("write" if browser and not check_rollout else stage)
-        app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, rollout=rollout)
+        runtime = quota = None
+        if conversations:
+            from app.assistant_models import MockAdapter
+            from app.assistant_pg import PostgresLedger
+            from app.assistant_quota import Policy, QuotaService
+            from app.assistant_runtime import AssistantRuntime
+
+            runtime = AssistantRuntime(MockAdapter(), enabled=True)
+            quota = QuotaService(PostgresLedger(sheets.pool), Policy(guest_limit=20))
+        app = create_app(trial_feed(cluster), auth=auth, sheets=sheets, rollout=rollout,
+                         conversations=conversations, assistant=runtime, quota=quota)
         if check_boundaries:
             # Verify the browser omits credentials on the wire, independently
             # of the replay handlers (which never inspect account identity).
@@ -299,6 +329,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
     parser.add_argument("--port", type=int, default=5188)
+    parser.add_argument("--conversations", action="store_true", help="Serve the isolated account conversation build")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--stage", choices=OPERATIONS, default="off", help="Initial interactive trial stage")
     checks.add_argument("--check", choices=("chrome", "webkit"), help="Run the A16 browser checks and exit")
@@ -308,4 +339,5 @@ if __name__ == "__main__":
     checks.add_argument("--check-deletion", choices=("chrome", "webkit"), help="Check history deletion across devices")
     checks.add_argument("--check-rollout", choices=("chrome", "webkit"), help="Check staged access and recovery")
     checks.add_argument("--check-boundaries", choices=("chrome", "webkit"), help="Check account replay and cutoff")
+    checks.add_argument("--check-conversations", choices=("chrome", "webkit"), help="Check ordinary and temporary chats")
     run(**vars(parser.parse_args()))

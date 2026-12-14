@@ -1,0 +1,113 @@
+import { AccountError, accountRequest } from '../data/accountRequest'
+import type { components } from '../data/api.generated'
+import { instant } from '../data/drawApi'
+import { validDraft } from '../domain/book'
+import { createHistory } from '../domain/picker'
+import { checkedQuota, explain, verifyCandidate } from './assistantTrialApi'
+import type { Turn } from './AssistantChat'
+
+type Api = components['schemas']
+export type Conversation = Api['ConversationSummary']
+export type Destination = { temporary: boolean; current: Conversation | null }
+
+const root = 'me/conversations'
+const errors: Record<string, string> = {
+  VERSION_CONFLICT: '会话已在其他设备更新，请重新打开会话历史。',
+  CONVERSATION_NOT_FOUND: '会话已被删除，请打开会话历史或新建对话。',
+  SESSION_CHANGED: '登录状态已变化，请重新登录。',
+  LOGIN_REQUIRED: '请先登录后再使用账号会话。',
+  ACCOUNT_PAUSED: '账号服务已暂停，仍可使用本机选号。',
+  QUOTA_EXHAUSTED: '今日次数已用完。',
+  BUDGET_EXHAUSTED: '今日试用预算不足。',
+  STALE_GENERATION: '开奖版本已变化，请重新核实期次。',
+  STALE_ISSUE: '本期已截止，请重新核实期次。',
+  ASSISTANT_BUSY: '助手正忙，请稍后再试。',
+  ASSISTANT_DISABLED: '助手已暂停，仍可手选与存图。',
+}
+const failure = (code?: string) => new AccountError(code && Object.hasOwn(errors, code) ? errors[code] :
+  '未能核实会话，请重新打开会话历史查看结果。')
+function check(value: unknown): asserts value {
+  if (!value) throw failure()
+}
+const positive = (n: number) => Number.isSafeInteger(n) && n > 0
+function verifySummary(item: Conversation) {
+  check(typeof item?.id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.id) &&
+    positive(item.version) && typeof item.title === 'string' && item.title.trim())
+  instant(item.updated_at)
+}
+
+export async function accountQuota(csrf: string, signal: AbortSignal) {
+  return checkedQuota(await accountRequest<Api['AssistantQuota']>(root + '/quota', 'GET', csrf, undefined, signal, failure))
+}
+
+export async function sendTurn(csrf: string, target: Destination, input: Api['SuggestionInput'], signal: AbortSignal) {
+  const { temporary, current } = target
+  check(!temporary || !current)
+  const body: Api['ConversationInput'] = {
+    mode: temporary ? 'temporary' : 'ordinary', conversation_id: current?.id ?? null,
+    base_version: current?.version ?? 0, suggestion: { ...input, message: '' },
+  }
+  const reply = await accountRequest<Api['ConversationReply']>(root + '/suggest', 'POST', csrf, body, signal,
+    failure, crypto.randomUUID())
+  const { conversation } = reply
+  if (temporary) check(conversation === null)
+  else {
+    check(conversation)
+    verifySummary(conversation)
+    check((!current || conversation.id === current.id) && conversation.version === (current?.version ?? 0) + 1)
+  }
+  return reply
+}
+
+export async function listConversations(csrf: string, offset: number, signal: AbortSignal) {
+  const page = await accountRequest<Api['ConversationList']>(root + '?offset=' + offset, 'GET', csrf, undefined, signal, failure)
+  check(Array.isArray(page.items) && page.items.length <= 20 && (page.next_offset === null ||
+    (page.items.length > 0 && page.next_offset === offset + page.items.length)))
+  page.items.forEach(verifySummary)
+  return page
+}
+
+export async function deleteConversation(csrf: string, item: Conversation, signal: AbortSignal) {
+  verifySummary(item)
+  const result = await accountRequest<Api['ConversationDeleted']>(root + '/' + item.id + '?version=' + item.version,
+    'DELETE', csrf, undefined, signal, failure)
+  check(result.id === item.id)
+}
+
+// Old results are snapshots. Do not reinterpret them with today's range, draft or issue.
+function restoreTurn({ suggestion, result, label, version }: Api['ConversationTurn']): Turn {
+  const { issue, generation, from_issue, to_issue, action, draft } = suggestion
+  check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
+    [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
+    result.simulated === true && result.source === 'sample' && result.issue === issue &&
+    result.generation === generation && result.from_issue === from_issue && result.to_issue === to_issue &&
+    result.action === action && result.draft_version === suggestion.draft_version &&
+    ['analyze', 'suggest', 'complete'].includes(action) && (action === 'analyze') === (draft === null))
+  const rules = draft ? { ...draft, origin: 'manual' as const } : createHistory().present
+  check(validDraft(rules))
+  const { sample_size: size, red_counts: reds, blue_counts: blues } = result.statistics
+  const counts = (values: number[], length: number, total: number) => Array.isArray(values) && values.length === length &&
+    values.every(n => Number.isSafeInteger(n) && n >= 0 && n <= size) && values.reduce((a, b) => a + b, 0) === total
+  check(Number.isSafeInteger(size) && size >= (action === 'analyze' ? 1 : 0) && size <= 100 &&
+    counts(reds, 33, size * 6) && counts(blues, 16, size))
+  return {
+    instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
+    archived: { issue, generation, version }, ticket: verifyCandidate(result.candidate, draft),
+    answer: explain(suggestion, result.statistics), statistics: action === 'analyze' ? result.statistics : undefined,
+  }
+}
+
+export async function openConversation(csrf: string, item: Conversation, signal: AbortSignal, before?: number) {
+  verifySummary(item)
+  const path = root + '/' + item.id + (before ? '?before=' + before : '')
+  const { conversation, turns, next_before } = await accountRequest<Api['ConversationDetail']>(path,
+    'GET', csrf, undefined, signal, failure)
+  verifySummary(conversation)
+  check(conversation.id === item.id && conversation.version >= item.version)
+  if (before && conversation.version !== item.version) throw failure('VERSION_CONFLICT')
+  const end = before ?? conversation.version + 1
+  check(Array.isArray(turns) && turns.length > 0 && turns.length <= 20 &&
+    turns.every((turn, i) => turn.version === end - turns.length + i) &&
+    next_before === (turns[0].version === 1 ? null : turns[0].version))
+  return { conversation, archived: turns.map(restoreTurn), before: next_before }
+}

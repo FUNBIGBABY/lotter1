@@ -1,0 +1,144 @@
+"""Account-scoped ordinary history. No database lease spans suggestion generation."""
+
+from collections.abc import Callable
+from contextlib import contextmanager
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from .assistant_models import SuggestionResult
+from .conversation_models import ConversationInput, ConversationSummary, ConversationTurn
+from .service import ApiError
+from .sheet_store import SheetError, SheetStore
+
+PAGE = 20
+LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势"}
+
+
+def unavailable() -> ApiError:
+    return ApiError(503, "CONVERSATION_UNAVAILABLE", "会话记录暂不可用，请刷新会话列表后再试", True)
+
+
+def summary(row) -> ConversationSummary:
+    if row is None:
+        raise ApiError(404, "CONVERSATION_NOT_FOUND", "找不到这段会话，请刷新会话列表")
+    return ConversationSummary(id=row[0], title=row[1], version=row[2], updated_at=row[3])
+
+
+def require_version(row, version: int) -> ConversationSummary:
+    item = summary(row)
+    if item.version != version:
+        raise ApiError(409, "VERSION_CONFLICT", "会话已更新，请重新打开后再操作")
+    return item
+
+
+def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
+    # The stored pair is immutable. Never attach history to the current issue or relabel old cards.
+    turn = ConversationTurn.model_validate_json(reply_row[4])
+    data, result = turn.suggestion, turn.result
+    if (turn.version != version or data.message or turn.label != LABELS[data.action]
+            or user_row[:4] != (2 * version - 1, "user", turn.label, data.issue)
+            or reply_row[:4] != (2 * version, "assistant", result.explanation, data.issue)
+            or any(getattr(data, key) != getattr(result, key) for key in
+                   ("action", "issue", "generation", "from_issue", "to_issue", "draft_version"))
+            or (data.action == "analyze") != (result.candidate is None)):
+        raise unavailable()
+    return turn
+
+
+@dataclass(frozen=True)
+class ConversationStore:
+    store: SheetStore
+    user: UUID
+
+    def subject(self) -> bytes:
+        return self.store.payload_mac(b"account-assistant-ledger", [str(self.user)])
+
+    @contextmanager
+    def _transaction(self):
+        try:
+            with self.store._transaction(self.user) as conn:
+                yield conn
+        except (SheetError, ValueError):
+            raise unavailable() from None
+
+    def recent(self, offset: int) -> dict:
+        with self._transaction() as conn:
+            rows = conn.execute("""
+                SELECT id, title, version, updated_at FROM shicai.conversation
+                WHERE user_id=%s ORDER BY updated_at DESC, id LIMIT %s OFFSET %s
+            """, (self.user, PAGE + 1, offset)).fetchall()
+            return dict(items=[summary(row) for row in rows[:PAGE]],
+                        next_offset=offset + PAGE if len(rows) > PAGE else None)
+
+    def detail(self, id: UUID, before: int | None) -> dict:
+        with self._transaction() as conn:
+            # Keep header and both halves of each turn consistent with a concurrent append or delete.
+            item = summary(conn.execute("""
+                SELECT id, title, version, updated_at FROM shicai.conversation
+                WHERE user_id=%s AND id=%s FOR SHARE
+            """, (self.user, id)).fetchone())
+            last = item.version if before is None else min(before - 1, item.version)
+            first = max(1, last - PAGE + 1)
+            rows = conn.execute("""
+                SELECT ordinal, role, body, code, (cards->0)::text FROM shicai.message
+                WHERE user_id=%s AND conversation_id=%s AND ordinal BETWEEN %s AND %s ORDER BY ordinal
+            """, (self.user, id, 2 * first - 1, 2 * last)).fetchall()
+            if len(rows) != 2 * (last - first + 1):
+                raise unavailable()
+            turns = [read_turn(rows[n], rows[n + 1], first + n // 2) for n in range(0, len(rows), 2)]
+            return dict(conversation=item, turns=turns, next_before=first if first > 1 else None)
+
+    def check(self, id: UUID, version: int):
+        with self._transaction() as conn:
+            row = conn.execute("""
+                SELECT id, title, version, updated_at FROM shicai.conversation WHERE user_id=%s AND id=%s
+            """, (self.user, id)).fetchone()
+            require_version(row, version)
+
+    def remove(self, id: UUID, version: int):
+        with self._transaction() as conn:
+            row = conn.execute("""
+                SELECT id, title, version, updated_at FROM shicai.conversation
+                WHERE user_id=%s AND id=%s FOR UPDATE
+            """, (self.user, id)).fetchone()
+            require_version(row, version)
+            conn.execute("DELETE FROM shicai.conversation WHERE user_id=%s AND id=%s", (self.user, id))
+
+    def append(self, data: ConversationInput, result: SuggestionResult,
+               guard: Callable[[], None]) -> ConversationSummary:
+        if data.mode != "ordinary":
+            raise ValueError("临时对话不能写入历史")
+        turn = ConversationTurn(version=data.base_version + 1, label=LABELS[data.suggestion.action],
+                                suggestion=data.suggestion, result=result)
+        with self._transaction() as conn:
+            if data.conversation_id is None:
+                row = conn.execute("""
+                    INSERT INTO shicai.conversation (user_id, id, title, updated_at)
+                    VALUES (%s, %s, %s, clock_timestamp()) RETURNING id, title, version, updated_at
+                """, (self.user, uuid4(), f"第 {result.issue} 期 · {turn.label}")).fetchone()
+            else:
+                row = conn.execute("""
+                    UPDATE shicai.conversation SET version=version+1, updated_at=clock_timestamp()
+                    WHERE user_id=%s AND id=%s RETURNING id, title, version, updated_at
+                """, (self.user, data.conversation_id)).fetchone()
+            item = require_version(row, turn.version)
+            # A schedule may close during a row-lock wait. Resolve the issue and recheck the
+            # publication after the lock, using the same application role as sheet confirmations.
+            conn.execute("SELECT code FROM shicai.lock_issue(%s)", (result.issue,))
+            guard()
+            current = conn.execute("""
+                SELECT p.revision, shicai.can_confirm(i, clock_timestamp())
+                FROM shicai.issue i CROSS JOIN shicai.publication p WHERE i.code=%s
+            """, (result.issue,)).fetchone()
+            if not current or not current[1]:
+                raise ApiError(409, "STALE_ISSUE", "可选期次已变化，请核实当前期次", True)
+            if current[0] != result.generation:
+                raise ApiError(409, "STALE_GENERATION", "开奖数据已更新，请重新读取期次", True)
+            conn.execute("""
+                INSERT INTO shicai.message(user_id, conversation_id, ordinal, role, body, code, created_at, cards)
+                VALUES (%s, %s, %s, 'user', %s, %s, %s, '[]'),
+                       (%s, %s, %s, 'assistant', %s, %s, %s, jsonb_build_array(%s::jsonb))
+            """, (self.user, item.id, 2 * item.version - 1, turn.label, result.issue, item.updated_at,
+                  self.user, item.id, 2 * item.version, result.explanation, result.issue, item.updated_at,
+                  turn.model_dump_json()))
+            return item

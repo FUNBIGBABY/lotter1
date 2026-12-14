@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Cloud, HardDrive, RefreshCw } from 'lucide-react'
 import type { DrawDataset } from '../data/draws'
-import { getSheet, SheetFailure, writeSheet, type AccountSheet, type SheetChange } from '../data/sheetApi'
+import { candidateChange, getSheet, SheetFailure, writeSheet, type AccountSheet, type SheetChange } from '../data/sheetApi'
 import { emptyBook, hasDraft, newId, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
 import { historyRemoved, slot, type SyncReplica } from '../data/syncReplica'
 import { OlderDrafts, SyncNotice } from './SyncNotice'
 import type { AnalysisSync } from './useAnalysis'
 import { createHistory, type History } from '../domain/picker'
+import { conversations } from '../trialModes'
 import { AccountHistory } from './AccountHistory'
 import type { IssueSession } from './LiveDraws'
 import { useBook, type BookControls } from './useBook'
@@ -162,6 +163,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
   }
   async function send(operation: Operation): Promise<string> {
     if (!csrf || !sync || active.current || busy || !sheet) return '请等待号码单更新'
+    if (pending && pending !== operation) return '请先核实上次号码单操作'
     if (!pending) {
       if (unavailable || readonly) return '请先核实本期号码单'
       try { session?.guard(code) } catch {
@@ -232,6 +234,10 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
       if (!row?.version || snapshot.pending) return '请等待账号草稿同步'
       return send({ change: { ...start(), action: 'add', entry: next.picks.at(-1)!, draft_version: row.version } })
     },
+    confirmCandidate: conversations ? async candidate => {
+      const change = candidateChange(book, candidate)
+      return typeof change === 'string' ? change : send({ change })
+    } : undefined,
     async edit(entry) {
       const next = saveEntry(book, { pick: entry, origin: entry.origin }, entry.id)
       if (typeof next === 'string') return next

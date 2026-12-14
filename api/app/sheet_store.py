@@ -15,6 +15,7 @@ from .models import PickOrigin
 
 if TYPE_CHECKING:
     from psycopg import Connection
+    from psycopg_pool import ConnectionPool
 
 
 class SheetError(Exception):
@@ -201,6 +202,11 @@ class SheetStore:
 
     def close(self) -> None:
         self._pool.close()
+
+    @property
+    def pool(self) -> ConnectionPool:
+        """The account ledger shares this bounded application-role pool."""
+        return self._pool
 
     def payload_mac(self, scope: bytes, fields: list) -> bytes:
         payload = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()

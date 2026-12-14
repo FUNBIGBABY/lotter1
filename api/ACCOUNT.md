@@ -1,10 +1,10 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
-2026-12-14 · U03–U09 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03–U09、I04 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。限用 `alice@example.invalid`、`anna@example.invalid`、`bob@example.invalid`、`cancel@example.invalid`、`discard@example.invalid` 五个模拟邮箱。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
-**I03 号码来源**　账号号码单、增量同步和游客导入均识别 `ai`（AI 辅助）与 `mixed`（混合）。[模拟助手](./ASSISTANT.md#chat)为独立游客试用版。账号试用页不提供聊天，导入范围也不包括聊天和临时候选行。
+**I03 号码来源**　账号号码单、增量同步和游客导入均识别 `ai`（AI 辅助）与 `mixed`（混合）。[模拟助手](./ASSISTANT.md#chat)为独立游客试用版。默认账号试用页不提供聊天，另有[账号会话入口](#conversations)。导入范围不包括聊天和临时候选行。
 
 ## 启动
 
@@ -24,6 +24,50 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 5. 点「加入账号号码单」确认一注，再选几颗球作为草稿。在运行服务的终端输入 `cutoff` 并回车，网页点「核实期次」进入 2026143 期。「账号历史」可查看 2026142 期正式注并保存图片。「账号往期草稿」可查看未确认号码、复制号码或放弃原稿。本机记录可通过「本机上期号码单」查看。试用日期与真实开奖无关。
 6. 在「账号历史」中打开已截止的号码单，按[删除步骤](#deletion)分别验证取消、保留分析和同时删除。可在另一台模拟设备上先打开详情，联网同步后核对列表与标记。
 7. 按 Ctrl+C 关闭服务。请勿将此工具用于正式登录。模拟收件箱仅供单人使用，临时目录中包括测试数据库和凭据。不要分享、提交或公开整个目录。
+
+<a id="conversations"></a>
+
+## I04 普通会话和临时对话
+
+在仓库根目录执行下列命令，单独启动会话试用版。默认账号版和游客助手版保持独立。该服务只监听本机，使用固定样本和模拟器。测试账号数据可跨浏览器和页面刷新保留，停止服务时一次性数据库随之清除。
+
+```powershell
+npm --prefix web run build:conversation
+Set-Location api
+$pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --conversations --stage write --port 5189
+```
+
+打开[本机会话版](http://127.0.0.1:5189/)，按照上方步骤在模拟收件箱取码登录。选择「账号号码单」后打开「选号助手」。仍使用[有限中文句式和快捷指令](./ASSISTANT.md#chat)。两种对话按同一账号计次，演练暂定每个北京时间自然日 20 次、总预算 100 模拟单位。仅供测试，正式额度待 Q01 确认。
+
+1. **普通对话**　第一条选号或分析请求成功后才建会话。保存规范化指令、当时的约束、统计和结果，不发送输入原文。比较已存方案只在本机计算，不计次、不存档。刷新或换设备登录后从「会话历史」打开并继续。用终端的 `cutoff` 演练跨期，旧期或旧发布版本的卡片仅供查看，继续选号使用当前期和当前行。
+2. **临时对话**　点「临时对话」后不读写会话历史和长期偏好。点「放到图上」始终使用独立行，不自动同步为主行草稿。收起面板仍可编辑候选。点「结束临时对话」清除临时输入、消息和独立候选，恢复先前的普通候选。刷新、换期、退出账号或切回本机号码单也会结束临时对话。主行手选与明确加入账号号码单的选注保留。
+3. **删除**　在「会话历史」点垃圾桶并确认。删除仅影响指定会话和消息，已确认号码、草稿、计次与偏好不随之删除。另一设备已更新会话时，请先刷新历史，核对后再操作。请求超时或连接中断时先查看会话历史与余量。
+
+### 账号会话接口
+
+以下路径相对 `/api/v1/me/conversations`。所有操作仅在 `write` 阶段启用，均需登录 Cookie 和当前会话的 `X-CSRF-Token`。编号和版本取自服务端。完整字段见 [OpenAPI](./openapi.json)。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET ?offset=0` | 最近更新的普通会话优先，每页 20 项。按 `next_offset` 继续 |
+| `GET /{id}` | 返回最近 20 轮，页内按时间正序。按 `?before={next_before}` 向前查询 |
+| `DELETE /{id}?version=N` | 按当前版本删除普通会话，版本冲突返回 409 |
+| `GET /quota` | 获取本账号剩余次数、待核实次数、重置时间与预算可用状态 |
+| `POST /suggest` | 带唯一的 `Idempotency-Key`。请求包含 `mode`、`conversation_id`、`base_version` 和结构化 `suggestion`。返回 `result` 和普通会话摘要，临时对话的 `conversation` 固定为 `null` |
+
+新普通对话用 `ordinary`，首次请求的会话编号为 `null`，版本为 0。续聊传回原编号和当前版本。临时对话用 `temporary`，每次编号均为 `null`，版本为 0。指令中的 `message` 留空，分析时不传草稿号码，另选时只传锁定和排除条件。浏览器不携带用户标识或回放数据。
+
+### 本机复验
+
+从 `api/` 执行，沿用上面的 `$pgBin` 和构建产物。每次使用新的临时库。浏览器路径按本机 Playwright 安装情况设置。
+
+```powershell
+.venv/Scripts/python.exe -m pytest -q tests/test_conversations.py
+.venv/Scripts/python.exe -m tests.rehearse_conversations --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-conversations chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-conversations webkit
+```
 
 <a id="rollout"></a>
 ## U09 开放与恢复演练

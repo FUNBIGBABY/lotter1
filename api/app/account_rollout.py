@@ -14,7 +14,8 @@ TRIAL_EMAILS = frozenset(name + "@example.invalid" for name in ("alice", "anna",
 SESSION = {"getSession", "logout"}
 LOGIN = SESSION | {"sendCode", "verifyCode", "registerAccount"}
 IMPORT = LOGIN | {"getSheet", "getHistory", "getChanges", "importGuest"}
-WRITE = IMPORT | {"addPick", "editPick", "removePick", "deleteHistory", "putDraft", "putFavorite", "putAnalysis"}
+WRITE = IMPORT | {"addPick", "editPick", "removePick", "deleteHistory", "putDraft", "putFavorite", "putAnalysis",
+                  "listConversations", "getConversation", "deleteConversation", "getConversationQuota", "suggestTurn"}
 OPERATIONS = {"off": SESSION, "login": LOGIN, "import": IMPORT, "write": WRITE}
 
 

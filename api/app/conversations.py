@@ -1,0 +1,84 @@
+"""Authenticated assistant trial. Temporary requests never call the history store."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, FastAPI, Query, Request
+from starlette.concurrency import run_in_threadpool
+
+from .account_rollout import AccountRoute
+from .assistant_http import AssistantQuota, AssistantService, Key
+from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
+from .conversation_models import (ConversationDeleted, ConversationDetail, ConversationInput,
+                                  ConversationList, ConversationReply)
+from .conversation_store import ConversationStore
+from .service import ApiError
+from .sheet_store import SheetStore
+from .sheets import account
+
+PREFIX = "/api/v1/me/conversations"
+
+
+def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: SheetStore | None,
+                            service: AssistantService | None) -> None:
+    router = APIRouter(prefix=PREFIX, route_class=AccountRoute, responses={
+        status: {"model": AuthFailure} for status in (403, 404, 409, 422, 500, 503)
+    })
+
+    def identity(request: Request, csrf: str, **query: int | None) -> ConversationStore:
+        if any(value is not None and request.query_params.get(key, str(value)) != str(value)
+               for key, value in query.items()):
+            raise AuthError("INVALID_QUERY")
+        store, user = account(auth, sheets, request, csrf, allowed=tuple(query))
+        return ConversationStore(store, user)
+
+    @router.get("", operation_id="listConversations", summary="按最近更新顺序查看普通会话，每页 20 项")
+    def recent(request: Request, x_csrf_token: CsrfHeader,
+               offset: Annotated[int, Query(ge=0, le=2**53 - 1)] = 0) -> ConversationList:
+        history = identity(request, x_csrf_token, offset=offset)
+        return ConversationList(request_id=request.state.request_id, **history.recent(offset))
+
+    @router.get("/quota", operation_id="getConversationQuota", summary="查看本账号普通和临时对话共用的模拟额度")
+    def quota(request: Request, x_csrf_token: CsrfHeader) -> AssistantQuota:
+        history = identity(request, x_csrf_token)
+        return service.remaining(request, history.subject())
+
+    @router.post("/suggest", operation_id="suggestTurn", summary="获取账号模拟建议，仅普通会话保存本轮消息",
+                 responses={s: {"model": AuthFailure} for s in (400, 429, 502, 504)})
+    async def suggest(request: Request, body: ConversationInput, x_csrf_token: CsrfHeader,
+                      idempotency_key: Key) -> ConversationReply:
+        history = await run_in_threadpool(identity, request, x_csrf_token)
+        if body.conversation_id is not None:
+            # Reject stale or foreign history before spending any budget. Recheck under the write lock.
+            await run_in_threadpool(history.check, body.conversation_id, body.base_version)
+        epoch = service.runtime.epoch
+
+        def guard():
+            # Recheck after generation and any write-lock wait. A session may have been revoked.
+            if identity(request, x_csrf_token).user != history.user:
+                raise AuthError("SESSION_CHANGED")
+            if epoch != service.runtime.epoch or not service.runtime.enabled:
+                raise ApiError(503, "ASSISTANT_DISABLED", "模拟助手已停用，仍可手选与存图")
+
+        async with service.suggest(request, body.suggestion, history.subject(), idempotency_key) as result:
+            if body.mode == "ordinary":
+                summary = await run_in_threadpool(history.append, body, result, guard)
+            else:
+                await run_in_threadpool(guard)
+                summary = None
+            return ConversationReply(request_id=request.state.request_id, conversation=summary, result=result)
+
+    @router.get("/{id}", operation_id="getConversation", summary="查看普通会话内容，读取指定版本之前的最近 20 轮")
+    def detail(id: UUID, request: Request, x_csrf_token: CsrfHeader,
+               before: Annotated[int | None, Query(ge=1, le=2**53 - 1)] = None) -> ConversationDetail:
+        history = identity(request, x_csrf_token, before=before)
+        return ConversationDetail(request_id=request.state.request_id, **history.detail(id, before))
+
+    @router.delete("/{id}", operation_id="deleteConversation", summary="按版本删除普通会话及其消息，保留选注和偏好")
+    def remove(id: UUID, request: Request, x_csrf_token: CsrfHeader,
+               version: Annotated[int, Query(ge=1, le=2**53 - 1)]) -> ConversationDeleted:
+        history = identity(request, x_csrf_token, version=version)
+        history.remove(id, version)
+        return ConversationDeleted(request_id=request.state.request_id, id=id)
+
+    api.include_router(router)

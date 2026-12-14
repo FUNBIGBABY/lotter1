@@ -26,9 +26,11 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
                auth: "AuthService | None" = None, sheets: "SheetStore | None" = None,
                rollout: "AccountRollout | None" = None,
                assistant: "AssistantRuntime | None" = None, quota: "QuotaService | None" = None,
-               guest_secret: bytes | None = None) -> FastAPI:
+               guest_secret: bytes | None = None, conversations: bool = False) -> FastAPI:
     if sheets is not None and auth is None:
         raise ValueError("账号号码单需要登录服务")
+    if conversations and (auth is None or sheets is None or assistant is None):
+        raise ValueError("账号会话需要登录服务、账号数据和模拟助手")
     source = feed or configured_feed()
 
     @asynccontextmanager
@@ -47,6 +49,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     api = FastAPI(title="拾彩 · 双色球期次与开奖", version="1.0.0", docs_url=None, redoc_url=None,
                   lifespan=lifespan)
     api.state.account_rollout = rollout
+    metered_paths = ()
     if auth is not None:
         from .auth import add_auth_routes
         add_auth_routes(api, auth)
@@ -63,7 +66,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
     @api.middleware("http")
     async def headers(request: Request, call_next):
         request.state.request_id = uuid4()
-        suggestion = assistant is not None and request.url.path in (SUGGEST_PATH, QUOTA_PATH)
+        suggestion = request.url.path in metered_paths
         if suggestion:
             started = time.monotonic()
         try:
@@ -107,8 +110,16 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         return View(snapshot, source.now()), replay_enabled
 
     if assistant is not None:
-        from .assistant_http import QUOTA_PATH, SUGGEST_PATH, add_assistant_routes
-        add_assistant_routes(api, assistant, load, source.source, quota, guest_secret)
+        from .assistant_http import QUOTA_PATH, SUGGEST_PATH, AssistantService, add_assistant_routes
+        from .assistant_quota import MemoryLedger, QuotaService
+        service = AssistantService(assistant, load, source.source, quota or QuotaService(MemoryLedger()))
+        if conversations:
+            from .conversations import PREFIX, add_conversation_routes
+            metered_paths = (PREFIX + "/quota", PREFIX + "/suggest")
+            add_conversation_routes(api, auth, sheets, service)
+        else:
+            metered_paths = (QUOTA_PATH, SUGGEST_PATH)
+            add_assistant_routes(api, service, guest_secret)
 
     errors = {422: {"model": Failure, "description": "参数错误"},
               500: {"model": Failure, "description": "服务异常"},

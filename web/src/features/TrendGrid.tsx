@@ -3,6 +3,7 @@ import { ArrowDownToLine, MousePointerClick, PenLine } from 'lucide-react'
 import { newId } from '../domain/book'
 import { buildLines, canForecast, columns, countHits, empty, pickerHeight, type Color, type Selection } from '../domain/chart'
 import type { Draft } from '../domain/picker'
+import { assistantEnabled } from '../trialModes'
 import { excludedBall, lockedBall, type Picker } from './usePicker'
 import { LockBadge, PickerTools, PickRules } from './PickerTools'
 import { hasResult, type Draw } from '../domain/draw'
@@ -173,7 +174,7 @@ export function TrendGrid(props: GridProps) {
   const editor = props.picker ? props.analysis.editor : null
   const replay = props.picker && props.analysis.replay
   const draft = picker?.draft.pick ?? empty
-  const rows = import.meta.env.MODE === 'assistant' ? props.rows : undefined
+  const rows = assistantEnabled ? props.rows : undefined
   const activeRow = rows ? rows.candidates.findIndex(row => row.id === rows.active) + 1 : 0
   const plotHeight = history.length + (1 + (rows?.candidates.length ?? 0)) * pickerHeight
   const editing = !!editor?.tool

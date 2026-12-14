@@ -12,21 +12,25 @@ export type TrialContext = {
   issue: string; generation: number; fromIssue: string; toIssue: string; draft: Draft
 }
 export class TrialError extends Error {}
+export type Suggest = (input: Api['SuggestionInput'], signal: AbortSignal) => Promise<Api['SuggestionResult']>
 
 const base = '/api/v1/assistant/'
 const options = { cache: 'no-store', credentials: 'same-origin', redirect: 'error' } as const
+
+export function checkedQuota(quota: Quota) {
+  const { limit, remaining, pending, enabled, budget_available, resets_at } = quota
+  if (![limit, remaining, pending].every(n => Number.isSafeInteger(n) && n >= 0) ||
+    remaining > Math.max(0, limit - pending) ||
+    typeof enabled !== 'boolean' || typeof budget_available !== 'boolean') throw new Error()
+  instant(resets_at)
+  return quota
+}
 
 export async function readQuota(signal: AbortSignal): Promise<Quota> {
   const read = async () => {
     const response = await fetch(base + 'quota', { ...options, signal })
     if (!response.ok) throw new Error()
-    const quota: Quota = await response.json()
-    const { limit, remaining, pending, enabled, budget_available, resets_at } = quota
-    if (![limit, remaining, pending].every(n => Number.isSafeInteger(n) && n >= 0) ||
-      remaining > Math.max(0, limit - pending) ||
-      typeof enabled !== 'boolean' || typeof budget_available !== 'boolean') throw new Error()
-    instant(resets_at)
-    return quota
+    return checkedQuota(await response.json())
   }
   // The first read can set a guest cookie. Serialize it across newly opened tabs.
   return globalThis.navigator?.locks ? navigator.locks.request('shicai-assistant-quota', { signal }, read) : read()
@@ -57,7 +61,7 @@ function matchesNumbers(received: number[], expected: readonly number[]) {
     expected.every((n, i) => received[i] === n)
 }
 
-function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['SuggestionDraft'] | null): Ticket | null {
+export function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['SuggestionDraft'] | null): Ticket | null {
   if (!draft && candidate === null) return null
   const ticket = candidate && toTicket(candidate)
   if (!draft || !candidate || !ticket || Object.keys(candidate).length !== 2 ||
@@ -70,7 +74,7 @@ function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['Suggest
   return ticket
 }
 
-function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies']) {
+export function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies']) {
   const caution = '开奖具有随机性，历史次数不代表未来概率。'
   if (!input.draft) {
     const top = (counts: number[]) => {
@@ -87,8 +91,22 @@ function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies']) {
   return source + '的 ' + kept + ' 个号码，模拟补齐 ' + (7 - kept) + ' 个。'
 }
 
+async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSignal): Promise<Api['SuggestionResult']> {
+  const response = await fetch(base + 'suggest', {
+    ...options, method: 'POST', signal, body: JSON.stringify(input),
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+  })
+  if (!response.ok) {
+    const failure: Api['Failure'] = await response.json()
+    const message = failure?.error?.message
+    if (typeof message === 'string' && message) throw new TrialError(message)
+    throw new Error()
+  }
+  return response.json()
+}
+
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
-  message: string, variant: number, history: readonly Draw[], signal: AbortSignal) {
+  message: string, variant: number, history: readonly Draw[], signal: AbortSignal, suggest: Suggest = guestSuggestion) {
   signal.throwIfAborted()
   if (!history.length || ctx.fromIssue !== history[0].code || ctx.toIssue !== history.at(-1)?.code) {
     throw new TrialError('走势范围已变化，请重新选择。')
@@ -100,17 +118,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
     draft_version: version, draft: constraints(ctx.draft, action), action, message, variant,
   }
-  const response = await fetch(base + 'suggest', {
-    ...options, method: 'POST', signal, body: JSON.stringify(input),
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-  })
-  if (!response.ok) {
-    const failure: Api['Failure'] = await response.json()
-    const message = failure?.error?.message
-    if (typeof message === 'string' && message) throw new TrialError(message)
-    throw new Error()
-  }
-  const result: Api['SuggestionResult'] = await response.json()
+  const result = await suggest(input, signal)
   signal.throwIfAborted()
   if (result?.simulated !== true || result.source !== 'sample' ||
     result.action !== input.action || result.issue !== input.issue || result.generation !== input.generation ||

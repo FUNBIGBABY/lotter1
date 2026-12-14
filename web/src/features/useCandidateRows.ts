@@ -5,7 +5,7 @@ import type { Color } from '../domain/chart'
 import { ticketKey, type Ticket } from '../domain/tickets'
 
 type Row = { id: string; history: History }
-type Stack = { scope: string; selected: string | null; rows: Row[] }
+type Stack = { scope: string; selected: string | null; rows: Row[]; ordinary?: Stack }
 
 function emptyStack(scope: string): Stack {
   return { scope, selected: null, rows: [] }
@@ -61,7 +61,7 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     const candidate: Draft = { pick: ticket, origin: 'ai', locked: rules.locked, excluded: rules.excluded }
     if (!key || !validDraft(candidate)) return '组合与本次规则冲突，请重新生成。'
     // Reopening a card should locate its existing row, never append another copy.
-    if (main.present.origin === 'ai' && ticketKey(main.present.pick) === key) {
+    if (!current.ordinary && main.present.origin === 'ai' && ticketKey(main.present.pick) === key) {
       focus(null)
       return ''
     }
@@ -71,7 +71,7 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
       return ''
     }
     const { pick, excluded } = main.present
-    if (!pick.reds.length && !pick.blue) {
+    if (!current.ordinary && !pick.reds.length && !pick.blue) {
       const combined = { ...candidate, excluded: {
         reds: unite(excluded.reds, rules.excluded.reds), blues: unite(excluded.blues, rules.excluded.blues),
       } }
@@ -85,8 +85,14 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     return ''
   }
 
+  // Temporary cards must never become a synced main draft, even on an empty sheet.
+  function switchTemporary(enabled: boolean) {
+    if (enabled && !current.ordinary) setStack({ ...emptyStack(scope), ordinary: current })
+    if (!enabled && current.ordinary) setStack(current.ordinary)
+  }
+
   return {
-    active, main: main.present, history: selected?.history ?? main,
+    active, main: main.present, history: selected?.history ?? main, switchTemporary,
     candidates: rows.map(row => ({ id: row.id, draft: row.history.present })),
     label: active ? 'AI 选号 ' + (index + 1) : main.present.origin === 'ai' ? '本期选号 · AI' : '本期选号',
     change: (history: History) => update(active, history), choose, focus, remove, place,

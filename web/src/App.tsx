@@ -23,12 +23,12 @@ import { AnalysisArchive } from './features/AnalysisArchive'
 import type { IssueSession } from './features/LiveDraws'
 import { PastSheets } from './features/PastSheets'
 import { replayEnabled } from './replayEnabled'
+import { accountEnabled as account, assistantEnabled, conversations } from './trialModes'
 
 const guest = import.meta.env.MODE === 'guest'
-const account = import.meta.env.MODE === 'account'
-const Assistant = import.meta.env.MODE === 'assistant'
-  ? lazy(() => import('./features/AssistantTrial').then(m => ({ default: m.AssistantTrial }))) : null
-const useRows = import.meta.env.MODE === 'assistant' ? useCandidateRows : () => undefined
+const Assistant = conversations ? lazy(() => import('./features/ConversationTrial'))
+  : assistantEnabled ? lazy(() => import('./features/AssistantTrial').then(m => ({ default: m.AssistantTrial }))) : null
+const useRows = assistantEnabled ? useCandidateRows : () => undefined
 const useWorkspaceBook = account ? useAccountBook : useBook
 const useWaitingRecords = account ? usePersonalRecords : () => undefined
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
@@ -107,7 +107,9 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   const changeDraft = controls?.change ?? setTrial
   const main = controls?.history ?? trial
   const blocked = !!controls?.blocked || !!controls?.locked
-  const scope = Assistant && next && data.source === 'sample' && !session?.locked ? next.code + ':' + data.generation : ''
+  const accessible = !conversations || (identity && controls?.remote)
+  const scope = Assistant && accessible && next && data.source === 'sample' && !session?.locked
+    ? next.code + ':' + data.generation : ''
   const candidates = useRows(scope, main, changeDraft, blocked, notify)
   const rows = scope ? candidates : undefined
   const picker = usePicker(rows?.history ?? main, rows?.change ?? changeDraft,
@@ -246,8 +248,10 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
         </SelectionBar>
         {Assistant && next && rows && <Suspense fallback={null}>
           <Assistant key={scope} issue={next.code} generation={data.generation}
+            csrf={identity} switchTemporary={rows.switchTemporary}
             fromIssue={analysis.history[0].code} toIssue={analysis.history.at(-1)!.code}
-            draft={picker.draft} paused={picker.blocked || !!session?.readonly || analysis.status === 'loading' || !!editor.tool}
+            draft={picker.draft} paused={picker.blocked || !!session?.readonly || !!controls?.remote?.unavailable ||
+              analysis.status === 'loading' || !!editor.tool}
             history={analysis.history} saved={saved} rowLabel={rows.label} active={rows.active}
             changed={session?.assistantChanged} onRemove={() => {
               if (rows.active) rows.remove(rows.active)

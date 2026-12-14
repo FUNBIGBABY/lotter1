@@ -141,4 +141,4 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 [A08、A11 联调](../web/scripts/check-chat.mjs)加 `--chat`，验证两种视口下的范围分析、生日确认、主行与多条候选、虚线对齐、重复号码、迟到回复和跨期核对。检查浏览器只向本机请求，数据库没有新增聊天消息。
 
-I04–I06 接入普通会话、长期记忆和临时授权。I07 再按授权、预算与数据边界决定真实调用范围。
+[I04 账号会话试用版](./ACCOUNT.md#conversations)复用模拟器、计次和候选校验，使用单独的账号接口。I05、I06 再接入长期记忆和临时授权。I07 再按授权、预算与数据边界决定真实调用范围。

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { deleteHistory, getHistory, getSheet, writeSheet, type SheetChange } from './sheetApi'
+import { emptyBook } from '../domain/book'
+import { createHistory } from '../domain/picker'
+import { candidateChange, deleteHistory, getHistory, getSheet, writeSheet, type SheetChange } from './sheetApi'
 
 const fetchMock = vi.fn<typeof fetch>()
 const csrf = 'a'.repeat(64)
@@ -49,6 +51,40 @@ it('retains the original request id on an explicit retry and uses the newer shee
     expect(JSON.parse(String(init?.body))).toEqual({ request_id, base_version: 0,
       reds: pick.reds, blue: pick.blue, origin: 'manual' })
   }
+})
+
+it.each(['ai', 'mixed'] as const)('A25 confirms only the %s candidate without consuming an account draft', async origin => {
+  const draft = { ...createHistory({ reds: [12], blue: null }).present, id: code }
+  const book = { ...emptyBook(code), ...sheet, draft }
+  const ticket = { reds: [2, 7, 8, 9, 11, 15], blue: 8 }
+  const candidate = createHistory(ticket, origin).present
+  const change = candidateChange(book, candidate)
+  if (typeof change === 'string') throw new Error(change)
+  const picks = [pick, { ...ticket, id: crypto.randomUUID(), origin }]
+  fetchMock.mockResolvedValueOnce(reply({ ...receipt, sheet: { ...sheet, version: 2, picks } }))
+  expect((await writeSheet(code, csrf, change)).sheet.picks).toEqual(picks)
+  const [url, request] = fetchMock.mock.calls[0]
+  expect(url).toBe('/api/v1/me/issues/' + code + '/picks')
+  expect(request).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': csrf } })
+  expect(JSON.parse(String(request?.body))).toEqual({
+    request_id: change.request_id, base_version: sheet.version, ...ticket, origin,
+  })
+  expect(book.draft).toBe(draft)
+  expect(candidateChange({ ...book, picks }, candidate)).toContain('已在本期')
+  expect(candidateChange(book, { ...candidate, pick: draft.pick })).toContain('还需选择')
+  expect(fetchMock).toHaveBeenCalledOnce()
+})
+
+it('A25 ignores a delayed candidate receipt after leaving its account or issue', async () => {
+  const candidate = createHistory(pick, 'ai').present
+  const change = candidateChange(emptyBook(code), candidate)
+  if (typeof change === 'string') throw new Error(change)
+  const active = new AbortController()
+  fetchMock.mockResolvedValueOnce(reply({ ...receipt, sheet: { ...sheet, picks: [{ ...pick, origin: 'ai' }] } }))
+  const saved = writeSheet(code, csrf, change, active.signal)
+  active.abort()
+  await expect(saved).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetchMock).toHaveBeenCalledOnce()
 })
 
 it('sends only the changed row and version, never the other entries or device fields', async () => {

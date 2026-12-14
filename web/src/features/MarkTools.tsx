@@ -1,3 +1,4 @@
+import { accountEnabled } from '../trialModes'
 import { useEffect } from 'react'
 import { Check, Circle, Eraser, Eye, EyeOff, PenLine, Redo2, Undo2, X } from 'lucide-react'
 import { pointLabel, type Tool } from '../domain/marks'
@@ -67,7 +68,7 @@ export function MarkTools({ analysis }: { analysis: AnalysisControls }) {
   }, [dispatch, tool, start])
 
   const warning = status === 'unavailable' || status === 'conflict'
-  const label = import.meta.env.MODE === 'account' && analysis.account ? {
+  const label = accountEnabled && analysis.account ? {
     ...statusLabel, ready: '标记自动同步到账号', saving: '同步中…', saved: '已同步到账号',
     unavailable: '标记待同步，请保持页面打开', conflict: '标记有冲突，请选择要保留的版本',
   }[status] : statusLabel[status]

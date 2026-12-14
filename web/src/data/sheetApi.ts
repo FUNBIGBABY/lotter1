@@ -1,5 +1,6 @@
-import { emptyBook, validateBook, type Entry } from '../domain/book'
+import { emptyBook, newId, saveCandidate, validateBook, type Book, type Entry } from '../domain/book'
 import { validDate } from '../domain/exportSheet'
+import type { Draft } from '../domain/picker'
 import type { components } from './api.generated'
 import { AccountError, accountRequest } from './accountRequest'
 
@@ -11,6 +12,13 @@ export type SheetChange = { request_id: string; base_version: number } & (
   | { action: 'edit'; entry: Entry }
   | { action: 'remove'; id: string }
 )
+
+// Supplying draft_version would consume the synced main row in this transaction.
+export function candidateChange(book: Book, candidate: Draft): SheetChange | string {
+  const next = saveCandidate(book, candidate)
+  if (typeof next === 'string') return next
+  return { action: 'add', request_id: newId(), base_version: book.version, entry: next.picks.at(-1)! }
+}
 
 const errors = {
   SESSION_CHANGED: '登录已变化，请重新核实账号。',
