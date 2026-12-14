@@ -10,7 +10,7 @@ from .models import Code, Model
 from .sheet_store import SheetError, SheetStore, _accept, begin_write, primary_draft, record_changes
 from .sheets import PickFields, SheetMutation, Version
 from .sync_models import RecordId, SyncAnalysis, SyncDraft, SyncFavorite
-from .sync_store import _save_draft, analysis_codes, insert_marks, mark_rows, valid_analysis_range
+from .sync_store import _save_draft, analysis_codes, insert_marks, latest_removals, mark_rows, valid_analysis_range
 
 
 class ImportPick(PickFields):
@@ -273,6 +273,7 @@ def _analyses(conn, user_id, values, issues, decisions, targets, revision, stamp
     existing = {row[0] for row in conn.execute("""
         SELECT target FROM shicai.analysis WHERE user_id=%s AND target=ANY(%s::text[])
     """, (user_id, list(values)))}
+    existing.update(key for _, key, _, joint in latest_removals(conn, user_id, list(values)) if joint)
     ids = [UUID(mark["id"]) for value in values.values() for mark in value["marks"]]
     used = {str(row[0]) for row in conn.execute("""
         SELECT id FROM shicai.mark WHERE user_id=%s AND id=ANY(%s::uuid[])

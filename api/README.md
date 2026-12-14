@@ -4,7 +4,7 @@
 
 默认服务只读，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
 
-**U03–U07 登录、选号、同步与导入**　[账号试用与验收](./ACCOUNT.md)使用单独的账号构建、模拟收件箱和隔离数据库。完整 OpenAPI 另外描述 `/auth/code`、`/auth/verify`、`/auth/register`、`/session` 及 `/me` 下的号码单、历史、变化游标、草稿、收藏、分析和[游客记录导入](./ACCOUNT.md#import)接口，包含[逐项结果与原请求重试](./ACCOUNT.md#retry)。账号路由仅在显式注入对应服务时开放。以下常规开发和游客服务不提供登录。
+**U03–U08 登录、选号、同步与导入**　[账号试用与验收](./ACCOUNT.md)使用单独的账号构建、模拟收件箱和隔离数据库。完整 OpenAPI 另外描述 `/auth/code`、`/auth/verify`、`/auth/register`、`/session` 及 `/me` 下的号码单、[历史查询与删除](./ACCOUNT.md#deletion)、变化游标、草稿、收藏、分析和[游客记录导入](./ACCOUNT.md#import)接口，包含[逐项结果与原请求重试](./ACCOUNT.md#retry)。账号路由仅在显式注入对应服务时开放。以下常规开发和游客服务不提供登录。
 
 **U01–U02 数据库演练**　[第 3 批迁移与复验](./migrations/README.md)和[快照导入、切换与回退](./HANDOVER.md)使用单独的 `requirements-db.lock` 和临时 PostgreSQL 16。默认游客服务与回放仍使用文件，启动时不加载数据库驱动或打开连接。
 

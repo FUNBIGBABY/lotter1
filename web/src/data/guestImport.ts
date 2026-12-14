@@ -61,9 +61,17 @@ export function compareRecords(local: GuestRecords, account: ReadonlyMap<string,
     names.add(key)
     return true
   })
-  const analyses = local.analyses.filter(item => !account.get(slot('analysis', item.issue))?.value)
+  let deletedAnalyses = 0
+  const analyses = local.analyses.filter(item => {
+    const row = account.get(slot('analysis', item.issue))
+    if (row?.entity === 'analysis' && row.historyDeleted) {
+      deletedAnalyses++
+      return false
+    }
+    return !row?.value
+  })
   const markCount = analyses.reduce((sum, item) => sum + item.value.marks.length, 0)
-  return { picks, draft, conflict, favorites, analyses, markCount, closed,
+  return { picks, draft, conflict, favorites, analyses, deletedAnalyses, markCount, closed,
     repeated: current.length - picks.length + Number(!!identical) }
 }
 

@@ -36,7 +36,7 @@ export function MarkButton({ analysis }: { analysis: AnalysisControls }) {
   const { editor, dispatch, status } = analysis
   const active = editor.tool !== null
   return (
-    <button type="button" aria-label="标记工具" title="标记工具" disabled={status === 'loading'}
+    <button type="button" aria-label="标记工具" title="标记工具" disabled={status === 'loading' || analysis.locked}
       className="mark-button" aria-expanded={active} aria-controls={active ? 'mark-tools' : undefined}
       onClick={() => dispatch({ type: 'tool', tool: active ? null : 'circle' })}>
       <PenLine size={16} /><span>标记</span>

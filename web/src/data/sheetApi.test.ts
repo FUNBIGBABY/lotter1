@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { getHistory, getSheet, writeSheet, type SheetChange } from './sheetApi'
+import { deleteHistory, getHistory, getSheet, writeSheet, type SheetChange } from './sheetApi'
 
 const fetchMock = vi.fn<typeof fetch>()
 const csrf = 'a'.repeat(64)
@@ -8,6 +8,9 @@ const pick = { id: crypto.randomUUID(), reds: [1, 2, 3, 4, 5, 6], blue: 7, origi
 const sheet = { code, draw_date: '2026-12-10', version: 1, closed: false, picks: [pick] }
 const receipt = { sheet, revision: 4, accepted_at: '2026-12-10T18:00:00+08:00', replayed: false }
 const item = { code, draw_date: sheet.draw_date, count: 1 }
+const deletion = { request_id: crypto.randomUUID(), base_version: 1, analysis_version: 4, delete_analysis: true }
+const deleted = { code, operation_id: deletion.request_id, revision: 6, replayed: false, delete_analysis: true }
+const signal = () => new AbortController().signal
 function reply(body: object, status = 200) {
   const id = crypto.randomUUID()
   return Response.json({ ...body, request_id: id }, {
@@ -70,6 +73,41 @@ it('rejects mismatched issues, impossible dates, duplicate combinations and inva
     fetchMock.mockResolvedValueOnce(reply(invalid))
     await expect(getHistory(csrf)).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
   }
+})
+
+it.each([false, true])('only submits the approved scope and original versions on a deletion retry (%s)', async delete_analysis => {
+  const input = { ...deletion, delete_analysis, picks: [pick], user_id: 'other' }
+  const replay = { ...deleted, delete_analysis, replayed: true }
+  fetchMock.mockRejectedValueOnce(new Error('connection lost')).mockResolvedValueOnce(reply(replay))
+  await expect(deleteHistory(code, csrf, input, signal())).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  await expect(deleteHistory(code, csrf, input, signal())).resolves.toMatchObject(replay)
+  for (const [url, init] of fetchMock.mock.calls) {
+    expect(url).toBe('/api/v1/me/history/2026142')
+    expect(init).toMatchObject({ method: 'DELETE', redirect: 'error', cache: 'no-store',
+      credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
+    expect(JSON.parse(String(init?.body))).toEqual({ ...deletion, delete_analysis })
+  }
+})
+
+it.each([{ code: '2026143' }, { operation_id: crypto.randomUUID() }, { revision: 4 },
+  { revision: 4.5 }, { delete_analysis: false }, { replayed: 0 }])(
+  'rejects an invalid or mismatched history receipt %#', async invalid => {
+    fetchMock.mockResolvedValueOnce(reply({ ...deleted, ...invalid }))
+    await expect(deleteHistory(code, csrf, deletion, signal())).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
+  })
+
+it.each(['VERSION_CONFLICT', 'ISSUE_OPEN', 'HISTORY_NOT_FOUND', 'SCHEDULE_UNKNOWN', 'REQUEST_REUSED'])(
+  'does not retry a rejected deletion (%s)', async reason => {
+    fetchMock.mockResolvedValueOnce(reply({ error: { code: reason } }, reason === 'HISTORY_NOT_FOUND' ? 404 : 409))
+    await expect(deleteHistory(code, csrf, deletion, signal())).rejects.toMatchObject({ code: reason })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+it('never sends an invalid issue or a cancelled deletion', async () => {
+  await expect(deleteHistory('../other', csrf, deletion, signal())).rejects.toMatchObject({ code: 'INVALID_HISTORY' })
+  await expect(deleteHistory(code, csrf, deletion, AbortSignal.abort())).rejects.toThrow()
+  expect(fetchMock).not.toHaveBeenCalled()
 })
 
 it('propagates conflicts without retrying or echoing untrusted details', async () => {

@@ -70,7 +70,7 @@ function PreviewOptions({ preview: { plan, local, issue }, choices, onChange }: 
   preview: Preview; choices: Choices; onChange: (next: Choices) => void
 }) {
   const { picks, draft, conflict, favorites, analyses, markCount, closed, repeated } = plan
-  const skippedAnalyses = local.analyses.length - analyses.length
+  const skippedAnalyses = local.analyses.length - analyses.length - plan.deletedAnalyses
   const skippedFavorites = local.favorites.length - favorites.length
   const categories = [
     { key: 'selection', name: '选号记录', icon: Tickets, summary: local.picks.length + ' 注 · ' + local.drafts.length + ' 份草稿',
@@ -85,6 +85,7 @@ function PreviewOptions({ preview: { plan, local, issue }, choices, onChange }: 
       local.analyses.reduce((n, item) => n + item.value.marks.length, 0) + ' 个标记',
       available: !!analyses.length && analyses.length <= 100 && markCount <= 1000,
       note: [(analyses.length > 100 || markCount > 1000) && '超过单次 100 期或 1000 个标记上限，暂留本机',
+        plan.deletedAnalyses && plan.deletedAnalyses + ' 期分析已随账号选注删除，本机标记不再导入',
         skippedAnalyses && skippedAnalyses + ' 期账号已有分析，保留账号原图'] },
   ] as const
   return <>

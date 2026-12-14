@@ -1,4 +1,4 @@
-"""Account-scoped picks and read-only issue history."""
+"""Account-scoped picks, issue history and explicit whole-issue erasure."""
 
 from datetime import date
 from typing import Annotated, Literal, Self
@@ -15,6 +15,10 @@ from .sheet_store import SheetError, SheetStore
 Version = Annotated[int, Field(ge=0, le=2**53 - 1)]
 ERRORS = {
     "ISSUE_CLOSED": (409, "该期已不能修改，请刷新期次。"),
+    "ISSUE_OPEN": (409, "该期尚未截止，不能删除选号历史。"),
+    "HISTORY_NOT_FOUND": (404, "未找到该期选号历史，请刷新记录。"),
+    "INVALID_HISTORY": (422, "请检查要删除的期次和记录版本。"),
+    "ANALYSIS_DELETED": (409, "该期分析已随选号历史删除，不能重新写入。"),
     "SCHEDULE_UNKNOWN": (409, "期次安排尚未核实，请刷新期次。"),
     "VERSION_CONFLICT": (409, "账号记录已更新，请重新核对后再保存。"),
     "DRAFT_CONFLICT": (409, "草稿已变化，请重新核对号码后再确认。"),
@@ -89,6 +93,21 @@ class SheetHistory(Model):
     next_before: Code | None
 
 
+class HistoryDeleteInput(SheetMutation):
+    base_version: Revision = Field(description="确认框所示的号码单版本")
+    delete_analysis: bool = Field(description="仅明确勾选时同时删除本期分析标记")
+    analysis_version: Version = Field(description="本期分析的同步版本。从未保存过则传 0")
+
+
+class HistoryDeleteResult(Model):
+    request_id: UUID
+    operation_id: UUID = Field(description="原始删除请求体的 request_id")
+    code: Code
+    revision: Revision
+    replayed: bool
+    delete_analysis: bool
+
+
 def sheet_failure(request: Request, exc: SheetError) -> JSONResponse:
     code = exc.code if exc.code in ERRORS else "SHEET_UNAVAILABLE"
     status, message = ERRORS[code]
@@ -127,6 +146,14 @@ def add_sheet_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore 
         store, user_id = account(auth, sheets, request, x_csrf_token, allowed=("before", "limit"))
         result = store.history(user_id, before=before, limit=limit)
         return SheetHistory(request_id=request.state.request_id, **result)
+
+    @router.delete("/history/{issue}", operation_id="deleteHistory",
+                   summary="删除本人已截止期的全部正式选注，按确认范围保留或删除该期分析")
+    def delete_history(issue: Code, body: HistoryDeleteInput, request: Request,
+                       x_csrf_token: CsrfHeader) -> HistoryDeleteResult:
+        store, user_id = account(auth, sheets, request, x_csrf_token)
+        result = store.delete_history(user_id, issue, **body.model_dump())
+        return HistoryDeleteResult(request_id=request.state.request_id, **result)
 
     def write(request: Request, csrf: str, issue: str, action: str,
               body: SheetMutation, pick_id: UUID | None = None) -> SheetReceipt:

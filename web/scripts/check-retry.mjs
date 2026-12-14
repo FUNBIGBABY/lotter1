@@ -11,7 +11,7 @@ const ticket = p => p.getByTestId('saved-ticket').locator('.ball')
 const isImport = req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/me/imports'
 const hasRecovery = p => p.evaluate(() => !!sessionStorage.getItem('shicai-import-v1'))
 
-async function interrupt(p, reachedServer) {
+export async function interrupt(p, reachedServer) {
   const dialog = modal(p)
   await expect(dialog).toContainText('1 期 · 2 个标记')
   await expect(button(dialog, '重试原导入')).toHaveCount(0)

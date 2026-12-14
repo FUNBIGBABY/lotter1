@@ -80,7 +80,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
     """Browser controls the fixture via private pipes. The site has no test or inbox endpoints."""
     script = "scripts/check-account.mjs" if suite == "account" else "scripts/check-sheets.mjs"
     args = ["node", script, browser, origin, str(inbox)]
-    if suite in ("imports", "retry"):
+    if suite in ("imports", "retry", "deletion"):
         args.append("--" + suite)
     with subprocess.Popen(args, cwd=WEB, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
@@ -140,6 +140,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "sheets": (2, 0, 1, 2, 1, 2, 5),
             "imports": (2, 0, 1, 2, 1, 1, 1),
             "retry": (2, 0, 1, 1, 2, 2, 1),
+            "deletion": (2, 0, 2, 2, 2, 3, 0),
         }[suite]
         if counts != expected:
             raise RuntimeError("Unexpected session or private data remaining after the trial")
@@ -152,7 +153,21 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if receipts != (4, 8, 2, 2):
                 raise RuntimeError("Expected four marks, eight imported items and one batch per account")
-    if suite == "retry":
+        if suite == "deletion":
+            deleted = conn.execute("""
+                SELECT (SELECT count(*) FROM shicai.sheet WHERE history_deleted_at IS NOT NULL),
+                       (SELECT count(*) FROM shicai.change_log WHERE entity='sheet' AND removed),
+                       (SELECT count(*) FROM shicai.change_log WHERE entity='analysis' AND removed),
+                       (SELECT count(*) FROM shicai.mark),
+                       (SELECT count(*) FROM shicai.mark WHERE kind='circle'
+                        AND a_issue='2026139' AND a_color='red' AND a_num=8),
+                       (SELECT count(*) FROM shicai.import_receipt)
+            """).fetchone()
+            if deleted != (2, 2, 1, 4, 3, 10):
+                raise RuntimeError("Unexpected deletion events, remaining marks or retained import keys")
+    if suite == "deletion":
+        print(f"{browser} OK: A22/A28/A29, 2 deleted sheets, 0 picks, 2 drafts, 2 favorites, 3 analyses, 4 marks")
+    elif suite == "retry":
         print(f"{browser} OK: A27, 2 accounts, 0 sessions, 1 pick, 1 draft, 2 favorites, 2 analyses, 4 marks")
     elif suite == "imports":
         print(f"{browser} OK: A10/A26, 2 accounts, 0 sessions, 1 pick, 2 drafts, 1 favorite, 1 analysis")
@@ -163,8 +178,9 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
 
 
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None,
-        check_imports: str | None = None, check_retry: str | None = None):
-    suites = {"account": check, "sheets": check_sheets, "imports": check_imports, "retry": check_retry}
+        check_imports: str | None = None, check_retry: str | None = None, check_deletion: str | None = None):
+    suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
+              "retry": check_retry, "deletion": check_deletion}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
     public = WEB / "dist-sync"
     if not (public / "index.html").is_file() or public.is_symlink():
@@ -230,4 +246,5 @@ if __name__ == "__main__":
     checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Check account sheets and sync")
     checks.add_argument("--check-imports", choices=("chrome", "webkit"), help="Check guest preview and draft conflicts")
     checks.add_argument("--check-retry", choices=("chrome", "webkit"), help="Check per-item receipts and interrupted imports")
+    checks.add_argument("--check-deletion", choices=("chrome", "webkit"), help="Check history deletion across devices")
     run(**vars(parser.parse_args()))

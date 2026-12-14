@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHistory, type Draft } from '../domain/picker'
 import { PendingSync } from './pendingSync'
 import type { Edit, Values } from './syncApi'
-import { slot, SyncReplica } from './syncReplica'
+import { historyRemoved, slot, SyncReplica } from './syncReplica'
 
 const csrf = 'a'.repeat(64)
 const code = '2026142'
@@ -221,4 +221,70 @@ it('keeps the same historical point independent across target issues, even after
   await replica.refresh()
   expect(get(code)).toBeNull()
   expect(get(next)).toEqual(recent.value)
+})
+
+const pastSheet = { entity: 'sheet', key: code, value: null, removed: false, version: 3 }
+const deletedSheet = { ...pastSheet, removed: true, version: 4 }
+const drawing = {
+  startCode: '2026138', endCode: '2026141', connected: true, updatedAt: 1797200000000,
+  marks: [{ kind: 'circle' as const, id: crypto.randomUUID(), a: { code: '2026139', color: 'red' as const, n: 8 } }],
+}
+const pastDrawing = { entity: 'analysis', key: code, value: drawing, removed: false, version: 5 }
+const deletedDrawing = { ...pastDrawing, value: null, removed: true, history_deleted: true, version: 7 }
+const deletion = { request_id: crypto.randomUUID(), base_version: 3, analysis_version: 5, delete_analysis: true }
+
+it.each([false, true])('keeps a history receipt when an older refresh finishes and the next read fails (%s)', async include => {
+  network.mockResolvedValueOnce(page(5, [pastSheet, pastDrawing, star(1, favorite)], true))
+  const replica = await open()
+  expect(historyRemoved(replica.getSnapshot().items, code)).toBe(false)
+  let finish!: (response: Response) => void
+  network.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+    .mockRejectedValueOnce(new Error('disconnected'))
+  const reading = replica.refresh()
+  replica.historyDeleted(code, { ...deletion, delete_analysis: include }, 7)
+  finish(page(6, [pastSheet, pastDrawing], true))
+  await reading
+  const { status, items, cursor } = replica.getSnapshot()
+  expect(status).toBe('offline')
+  expect(cursor).toBe(5)
+  expect(items.get(slot('sheet', code))).toEqual(deletedSheet)
+  expect(historyRemoved(items, code)).toBe(true)
+  expect(items.get(slot('analysis', code))?.value).toEqual(include ? null : drawing)
+  expect(items.get(slot('favorite', id))?.value).toEqual(favorite)
+  expect(network.mock.calls.at(-1)?.[0]).toBe(changes + '?after=5')
+})
+
+it.each([false, true])('does not overlay or retry offline marks after joint deletion on another device (reset %s)', async reset => {
+  network.mockResolvedValueOnce(page(6, [pastSheet, pastDrawing], true))
+  const replica = await open()
+  window.dispatchEvent(new Event('offline'))
+  replica.set('analysis', code, { ...drawing, connected: false })
+  network.mockResolvedValueOnce(page(7, [deletedSheet, deletedDrawing], reset))
+  await replica.refresh()
+  const { items, conflicts } = replica.getSnapshot()
+  expect(historyRemoved(items, code)).toBe(true)
+  expect(items.get(slot('analysis', code))).toMatchObject({ value: null, version: 7, historyDeleted: true })
+  expect(conflicts[0].local).toMatchObject({ conflict: 'ANALYSIS_DELETED', value: { connected: false } })
+  replica.resolve(conflicts[0].local, true)
+  expect(replica.getSnapshot().pending).toBe(1)
+  replica.resolve(conflicts[0].local, false)
+  expect(replica.getSnapshot().pending).toBe(0)
+  expect(writes()).toHaveLength(0)
+})
+
+it('allows a new drawing after a separate erasure even if the sheet was removed', async () => {
+  const erased = { ...deletedDrawing, history_deleted: undefined }
+  network.mockResolvedValueOnce(page(7, [deletedSheet, erased], true))
+    .mockResolvedValueOnce(accepted(8, { ...pastDrawing, version: 8 }))
+  const replica = await open()
+  replica.set('analysis', code, drawing)
+  await replica.flush()
+  expect(writes()[0].body.base_version).toBe(7)
+  expect(replica.getSnapshot().items.get(slot('analysis', code))?.value).toEqual(drawing)
+})
+
+it.each([pastSheet, pastDrawing, star(1, null)])('rejects a joint deletion flag on the wrong record %#', async record => {
+  network.mockResolvedValueOnce(page(1, [{ ...record, history_deleted: true }], true))
+  const replica = await open()
+  expect(replica.getSnapshot()).toMatchObject({ cursor: undefined, status: 'offline' })
 })

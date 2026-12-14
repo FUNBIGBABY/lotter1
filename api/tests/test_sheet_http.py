@@ -1,4 +1,4 @@
-"""U04 HTTP checks. No database, delivery provider or network is needed."""
+"""Account history HTTP checks. No database, delivery provider or network is needed."""
 
 import secrets
 from datetime import date, datetime, timezone
@@ -25,6 +25,8 @@ PICK = PICKS + "/" + str(PICK_ID)
 USER = Identity(uuid4(), "alex@example.org")
 NUMBERS = {"reds": [1, 2, 14, 16, 17, 33], "blue": 16, "origin": "mixed"}
 BODY = {"request_id": str(uuid4()), "base_version": 0, **NUMBERS}
+HISTORY = f"me/history/{ISSUE}"
+ERASE = {"request_id": str(uuid4()), "base_version": 4, "delete_analysis": False, "analysis_version": 7}
 DAY = date(2026, 12, 10)
 STAMP = datetime(2026, 12, 10, 2, tzinfo=timezone.utc)
 
@@ -84,6 +86,7 @@ async def test_routes_require_both_account_services(auth):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
             failure(await client.get(SHEET), 404, "NOT_FOUND")
             failure(await client.get("me/history"), 404, "NOT_FOUND")
+            failure(await client.request("DELETE", HISTORY, json=ERASE), 404, "NOT_FOUND")
             failure(await client.post(PICKS, json=BODY), 404, "NOT_FOUND")
     with pytest.raises(ValueError):
         create_app(sample_feed(), sheets=Mock())
@@ -106,6 +109,55 @@ async def test_read_uses_only_session_and_preserves_issue_codes(http, store):
         "items": [], "next_before": None,
     }
     store.history.assert_called_with(USER.user_id, before=ISSUE, limit=100)
+
+
+@pytest.mark.parametrize(("include_analysis", "version"), [(False, 7), (True, 7), (True, 0)])
+async def test_delete_history_binds_scope_versions_and_operation(http, store, include_analysis, version):
+    body = ERASE | dict(delete_analysis=include_analysis, analysis_version=version)
+    operation_id = UUID(body["request_id"])
+    store.delete_history.return_value = dict(operation_id=operation_id, code=ISSUE, revision=12,
+                                             replayed=False, delete_analysis=include_analysis)
+    response = await http.request("DELETE", HISTORY, json=body)
+    assert response.headers["x-request-id"] != body["request_id"]
+    result = payload(response)
+    assert result == dict(operation_id=body["request_id"], code=ISSUE, revision=12,
+                          replayed=False, delete_analysis=include_analysis)
+    store.delete_history.assert_called_once_with(USER.user_id, ISSUE, request_id=operation_id,
+                                                 base_version=4, delete_analysis=include_analysis,
+                                                 analysis_version=version)
+    store.delete_history.return_value["replayed"] = True
+    assert payload(await http.request("DELETE", HISTORY, json=body)) == result | dict(replayed=True)
+    assert store.delete_history.call_args_list[0] == store.delete_history.call_args_list[1]
+    store.write.assert_not_called()
+
+
+@pytest.mark.parametrize("change", [
+    dict(request_id="bad"), dict(base_version=0), dict(base_version=True), dict(base_version=2**53),
+    dict(delete_analysis=1), dict(delete_analysis="false"), dict(delete_analysis=None),
+    dict(analysis_version=False), dict(analysis_version=-1), dict(analysis_version=2**53),
+    dict(user_id=str(uuid4())), dict(pick_id=str(PICK_ID)), dict(target="02026143"),
+])
+async def test_delete_history_rejects_ambiguous_scope(http, store, change):
+    failure(await http.request("DELETE", HISTORY, json=ERASE | change), 422, "INVALID_QUERY")
+    assert not store.mock_calls
+
+
+async def test_delete_history_requires_explicit_scope_and_valid_issue(http, store):
+    for omitted in ERASE:
+        failure(await http.request("DELETE", HISTORY, json={k: v for k, v in ERASE.items() if k != omitted}),
+                422, "INVALID_QUERY")
+    for path in ("me/history/abc", HISTORY + "?user_id=other", HISTORY + "?include_marks=true"):
+        failure(await http.request("DELETE", path, json=ERASE), 422, "INVALID_QUERY")
+    assert not store.mock_calls
+
+
+@pytest.mark.parametrize(("code", "status"), [
+    ("ISSUE_OPEN", 409), ("SCHEDULE_UNKNOWN", 409), ("VERSION_CONFLICT", 409), ("REQUEST_REUSED", 409),
+    ("HISTORY_NOT_FOUND", 404), ("INVALID_HISTORY", 422), ("SHEET_UNAVAILABLE", 503),
+])
+async def test_delete_history_rejects_invalid_or_stale_targets(http, store, code, status):
+    store.delete_history.side_effect = SheetError(code)
+    failure(await http.request("DELETE", HISTORY, json=ERASE), status, code)
 
 
 @pytest.mark.parametrize(("method", "path", "action"), [
@@ -155,6 +207,7 @@ async def test_private_reads_and_writes_reject_changed_session(http, store, auth
         http.cookies.set(auth.session_name, token)
     failure(await http.get(SHEET), 403, "SESSION_CHANGED")
     failure(await http.get("me/history"), 403, "SESSION_CHANGED")
+    failure(await http.request("DELETE", HISTORY, json=ERASE), 403, "SESSION_CHANGED")
     failure(await http.post(PICKS, json=BODY), 403, "SESSION_CHANGED")
     assert not store.mock_calls
 
@@ -162,7 +215,9 @@ async def test_private_reads_and_writes_reject_changed_session(http, store, auth
 async def test_mutations_require_exact_origin(http, store):
     del http.headers["Origin"]
     failure(await http.post(PICKS, json=BODY), 403, "SESSION_CHANGED")
+    failure(await http.request("DELETE", HISTORY, json=ERASE), 403, "SESSION_CHANGED")
     http.headers["Origin"] = ORIGIN + ".elsewhere"
+    failure(await http.request("DELETE", HISTORY, json=ERASE), 403, "SESSION_CHANGED")
     failure(await http.put(PICK, json=BODY), 403, "SESSION_CHANGED")
     failure(await http.request("DELETE", PICK, json={"request_id": str(uuid4()), "base_version": 1}),
             403, "SESSION_CHANGED")

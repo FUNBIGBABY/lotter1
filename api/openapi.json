@@ -456,6 +456,89 @@
         "title": "FavoriteInput",
         "type": "object"
       },
+      "HistoryDeleteInput": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis_version": {
+            "description": "本期分析的同步版本。从未保存过则传 0",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Analysis Version",
+            "type": "integer"
+          },
+          "base_version": {
+            "description": "确认框所示的号码单版本",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "delete_analysis": {
+            "description": "仅明确勾选时同时删除本期分析标记",
+            "title": "Delete Analysis",
+            "type": "boolean"
+          },
+          "request_id": {
+            "description": "本次操作的唯一编号，重试时保持不变",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "base_version",
+          "delete_analysis",
+          "analysis_version"
+        ],
+        "title": "HistoryDeleteInput",
+        "type": "object"
+      },
+      "HistoryDeleteResult": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9]+$",
+            "title": "Code",
+            "type": "string"
+          },
+          "delete_analysis": {
+            "title": "Delete Analysis",
+            "type": "boolean"
+          },
+          "operation_id": {
+            "description": "原始删除请求体的 request_id",
+            "format": "uuid",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "operation_id",
+          "code",
+          "revision",
+          "replayed",
+          "delete_analysis"
+        ],
+        "title": "HistoryDeleteResult",
+        "type": "object"
+      },
       "HistoryIssue": {
         "additionalProperties": false,
         "properties": {
@@ -1603,6 +1686,18 @@
             ],
             "title": "Entity",
             "type": "string"
+          },
+          "history_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅分析随该期选号历史一并删除时返回 true",
+            "title": "History Deleted"
           },
           "key": {
             "description": "主草稿使用期号，并存草稿使用 期号:副本UUID。收藏使用 UUID，其他使用期号",
@@ -2853,6 +2948,117 @@
           }
         },
         "summary": "按期倒序读取有正式选注的已截止期次"
+      }
+    },
+    "/api/v1/me/history/{issue}": {
+      "delete": {
+        "operationId": "deleteHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "title": "Issue",
+              "type": "string"
+            }
+          },
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryDeleteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryDeleteResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "删除本人已截止期的全部正式选注，按确认范围保留或删除该期分析"
       }
     },
     "/api/v1/me/imports": {

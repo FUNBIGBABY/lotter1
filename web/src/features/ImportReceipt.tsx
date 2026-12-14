@@ -42,7 +42,7 @@ export function ImportReceipt({ input, result }: { input: Batch; result?: Receip
       <strong>已导入 {result.imported} 项</strong>
       {!!result.skipped && <span>未新增 {result.skipped} 项</span>}
     </div> : <div className="import-summary"><RefreshCw size={18} /><strong>等待确认 {rows.length} 项记录</strong></div>}
-    {result?.replayed && <p>已取回上次的导入结果。本次没有重复写入。</p>}
+    {result?.replayed && <p>已取回上次的导入结果。没有重复写入，之后删除的记录也不会恢复。</p>}
     {copy && <p>可在「我的账号」的「导入的草稿」中查看副本。</p>}
     {result && <p>本机原件已保留。切到账号模式可查看同步结果。</p>}
     {!!result?.skipped && result.imported > 0 && <label className="import-filter">

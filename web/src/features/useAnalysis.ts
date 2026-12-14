@@ -9,6 +9,7 @@ type SaveStatus = 'temporary' | 'loading' | 'ready' | 'saving' | 'saved' | 'unav
 export type ChartView = { startCode: string | null; endCode: string | null; connected: boolean }
 export type AnalysisSync = {
   loading: boolean
+  locked?: boolean
   status: 'ready' | 'saving' | 'offline' | 'conflict'
   records: readonly (Analysis & { updatedAt: number })[]
   save: (record: Analysis) => void
@@ -54,6 +55,16 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
   useLayoutEffect(() => {
     if (!remote || !issue || remote.loading) return
     const marks = editor.marks
+    if (remote.locked) {
+      // A stale, still-open chart may have just learned that another device
+      // deleted its history. Never save the old editor or keep its undo stack.
+      if (received.current !== null || editor.tool || marks.length || editor.undo.length || editor.redo.length) {
+        received.current = null
+        priorMarks.current = lastSnapshot.current = []
+        dispatch({ type: 'load', marks: lastSnapshot.current })
+      }
+      return
+    }
     const edited = priorMarks.current !== marks && lastSnapshot.current !== marks
     priorMarks.current = marks
     if (edited) {
@@ -144,7 +155,7 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
   }
 
   return { editor, dispatch, visible, status, history, range, connected, changeRange, changeView, target, replay,
-    account: !!remote }
+    account: !!remote, locked: !!remote?.locked }
 }
 
 export type AnalysisControls = ReturnType<typeof useAnalysis>

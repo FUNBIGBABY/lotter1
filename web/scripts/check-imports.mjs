@@ -19,7 +19,7 @@ export async function localRecords(p) {
   return Object.fromEntries(db.stores.map(({ name, records }) => [name, records]))
 }
 
-export async function addGuestData(p, { line = false } = {}) {
+export async function addGuestData(p, { line = false, point = '[data-code="2026141"] [data-ball=red-5]' } = {}) {
   await button(p, '随机一注').click()
   await button(p, '加入号码单').click()
   await expect(ticket(p)).toHaveCount(7)
@@ -35,7 +35,7 @@ export async function addGuestData(p, { line = false } = {}) {
   await button(p, '手选').click()
   await expect(p.getByTestId('book-status')).toContainText('已保存')
   await button(p, '标记工具').click()
-  const source = p.locator('[data-code="2026141"] [data-ball=red-5]')
+  const source = p.locator(point)
   await source.click()
   if (line) {
     await button(p, '画线').click()

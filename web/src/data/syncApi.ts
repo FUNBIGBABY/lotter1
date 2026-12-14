@@ -11,7 +11,7 @@ export type Values = { draft: Draft; favorite: Omit<Favorite, 'id'>; analysis: S
 export type Entity = Exclude<keyof Values, 'sheet'>
 export type Change = { [K in keyof Values]: {
   entity: K; key: string; version: number; value: Values[K] | null
-} }[keyof Values]
+} & (K extends 'sheet' ? { removed: boolean } : K extends 'analysis' ? { historyDeleted?: boolean } : unknown) }[keyof Values]
 export type Edit = { entity: Entity; key: string; request_id: string; base_version: number; value: Change['value'] }
 const paths = { draft: 'drafts', favorite: 'favorites', analysis: 'analyses' }
 export class SyncError extends AccountError {
@@ -32,11 +32,14 @@ export function copyIssue(key: string) {
   if (parts.length === 2 && issue(parts[0]) && uuid(parts[1])) return parts[0]
 }
 function changeOf(change: Api['SyncChange']): Change {
-  const { entity, key, version, removed, value } = change
+  const { entity, key, version, removed, value, history_deleted } = change
   if (!Number.isSafeInteger(version) || version < 0 || typeof removed !== 'boolean' ||
+    (history_deleted != null && (typeof history_deleted !== 'boolean' || (history_deleted && (entity !== 'analysis' || !removed)))) ||
     (entity === 'favorite' ? !uuid(key) : !issue(key) && !(entity === 'draft' && copyIssue(key))) ||
     (entity !== 'sheet' && removed !== (value === null))) throw failure()
-  const record = { entity, key, version, value } as Change
+  // Both live and deleted sheets have null content on the changes feed.
+  const record = { entity, key, version, value, ...(entity === 'sheet' && { removed }),
+    ...(history_deleted && { historyDeleted: true }) } as Change
   switch (record.entity) {
     case 'draft':
       if (record.value && (!validDraft(record.value) || !hasDraft(record.value))) throw failure()

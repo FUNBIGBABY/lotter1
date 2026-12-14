@@ -6,6 +6,74 @@
   color: #a53d18;
 }
 .history-back { margin: 5px 0; }
+.history-actions, .history-delete-actions, .history-scope, .history-option,
+.history-scope span, .history-option small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.history-actions, .history-scope { justify-content: space-between; }
+.history-remove {
+  min-height: 44px;
+  font-size: 13px;
+  color: #aa361f;
+  gap: 5px;
+}
+.history-delete {
+  --inset: clamp(15px, 4vw, 22px);
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  background: linear-gradient(#fff5eb, #fff 140px);
+}
+.history-delete[open] { display: flex; flex-direction: column; }
+.history-delete .dialog-header {
+  border-bottom: none;
+  padding: 14px var(--inset) 10px;
+  color: #412a1d;
+  font-size: 18px;
+}
+.history-delete-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--inset) 6px;
+}
+.history-delete p { line-height: 1.65; color: #705c4d; }
+.history-scope {
+  background: #fff9f2;
+  color: #6a3823;
+  border: 1px solid #efdccc;
+  padding: 14px;
+  flex-wrap: wrap;
+  border-radius: 12px;
+}
+.history-scope strong { font-size: 16px; }
+.history-scope span { font-size: 12px; color: #87604a; }
+.history-scope p { margin: 0; font-size: 14px; }
+.history-scope b, .history-delete [role=alert] { color: #a82f19; }
+.history-option {
+  cursor: pointer;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #503326;
+  background: white;
+  border: 1px solid #e6dbd1;
+  border-radius: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+}
+.history-option input { flex: none; width: 18px; height: 18px; accent-color: #bc381b; }
+.history-option small { font-size: 12px; margin-top: 4px; font-weight: 400; color: #785643; line-height: 1.5; }
+.history-option:has(input:checked) { border-color: #da8867; background: #fff5ee; }
+.history-option:has(input:checked) small { color: #a6321c; }
+.history-option:has(input:disabled) { cursor: default; }
+.history-delete-actions { gap: 12px; padding: 12px var(--inset) 16px; border-top: 1px solid var(--grid); }
+.history-delete-actions button { flex: 1; min-height: 44px; font-size: 14px; padding-inline: 8px; }
+.history-delete-actions .primary { background: #ba391d; }
+.history-delete-actions .primary:enabled:hover { background: #9e2b14; }
+@media (max-height: 480px) {
+  .history-delete .dialog-header, .history-delete-actions { padding-block: 6px; }
+}
 .account-history .history-note, .history-pages {
   display: flex;
   align-items: center;

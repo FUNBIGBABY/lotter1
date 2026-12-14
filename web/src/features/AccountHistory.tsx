@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeft, ChevronLeft, ChevronRight, History, LockKeyhole, RefreshCw, Tickets } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, History, LockKeyhole, RefreshCw, Tickets, Trash2 } from 'lucide-react'
+import { historyRemoved, type SyncReplica } from '../data/syncReplica'
 import { getHistory, getSheet, type AccountSheet } from '../data/sheetApi'
 import { digits } from '../domain/chart'
 import { hasResult, type Draw } from '../domain/draw'
@@ -11,8 +12,9 @@ import { Dialog } from './PreviewDialog'
 import { ResultStamp } from './ResultStamp'
 import { ExportButtons, SheetPreview } from './SheetExport'
 import { CheckedTicket } from './TicketCheck'
+import { DeleteHistory } from './DeleteHistory'
 
-type Props = { csrf: string; history: readonly Draw[]; demo?: boolean }
+type Props = { csrf: string; sync: SyncReplica; history: readonly Draw[]; demo?: boolean }
 type Page = Awaited<ReturnType<typeof getHistory>>
 type Summary = Page['items'][number]
 
@@ -57,7 +59,8 @@ function HistorySheet({ sheet, draw, demo, preview }: {
   </div>
 }
 
-function HistoryDialog({ csrf, history, demo = true, close }: Props & { close: () => void }) {
+function HistoryDialog({ csrf, sync, history, demo = true, close }: Props & { close: () => void }) {
+  const { items } = useSyncExternalStore(sync.subscribe, sync.getSnapshot)
   const [cursors, setCursors] = useState<string[]>([])
   const [page, setPage] = useState<Page | null>(null)
   const [selected, setSelected] = useState<Summary | null>(null)
@@ -65,9 +68,30 @@ function HistoryDialog({ csrf, history, demo = true, close }: Props & { close: (
   const [preview, setPreview] = useState<ExportSheet | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [confirming, setConfirming] = useState(false)
+  const [notice, setNotice] = useState('')
   const opener = useRef<HTMLButtonElement>(null)
   const back = useRef<HTMLButtonElement>(null)
+  const remove = useRef<HTMLButtonElement>(null)
   const before = cursors.at(-1)
+
+  function reload(message: string) {
+    setNotice(message)
+    setConfirming(false)
+    setPreview(null)
+    setSelected(null)
+    setSheet(null)
+    setFailed(false)
+    setCursors([])
+    setPage(null)
+  }
+
+  // A remote removal also invalidates a preview or confirmation already open.
+  const deleted = selected && historyRemoved(items, selected.code)
+  const stale = !selected && page?.items.some(item => historyRemoved(items, item.code))
+  useLayoutEffect(() => {
+    if (deleted || stale) reload('其他设备已删除选注，列表已更新。')
+  }, [deleted, stale])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -76,6 +100,7 @@ function HistoryDialog({ csrf, history, demo = true, close }: Props & { close: (
       if (selected) {
         const result = await getSheet(selected.code, csrf, signal)
         if (signal.aborted) return
+        if (result.closed && !result.picks.length) return reload('本期已无账号选注，列表已更新。')
         if (!result.closed || result.code !== selected.code || result.draw_date !== selected.draw_date ||
           result.picks.length !== selected.count) return setFailed(true)
         setSheet(result)
@@ -89,27 +114,32 @@ function HistoryDialog({ csrf, history, demo = true, close }: Props & { close: (
   }, [csrf, before, page, selected, attempt])
 
   useLayoutEffect(() => {
-    if (selected) back.current?.focus()
+    if (selected && !confirming) back.current?.focus()
     else opener.current?.focus()
   }, [selected, preview])
 
   function turn(next?: string) {
+    setNotice('')
     setFailed(false)
     setPage(null)
     setCursors(next ? [...cursors, next] : cursors.slice(0, -1))
   }
 
+  if (confirming && sheet) return <DeleteHistory sheet={sheet} csrf={csrf} sync={sync}
+    cancel={() => { setConfirming(false); window.requestAnimationFrame(() => remove.current?.focus()) }}
+    reload={reload} />
   if (preview) return <Dialog title="图片预览" className="export-dialog" close={close}>
     <SheetPreview sheet={preview} back={() => setPreview(null)} />
   </Dialog>
   const title = selected ? '第 ' + selected.code + ' 期 · 账号历史' : '账号历史'
   return <Dialog title={title} className="past-dialog account-history" close={close}>
     <div className="dialog-list" hidden={!!selected} key={before}>
+      {notice && <p className="history-note" role="status">{notice}</p>}
       {page && (page.items.length ? <>
         <p className="history-note"><LockKeyhole size={14} />仅显示已截止的账号号码单</p>
         {page.items.map(item => <button type="button" className="history-issue"
           data-testid="account-history-issue" key={item.code} data-code={item.code}
-          onClick={e => { opener.current = e.currentTarget; setSelected(item) }}>
+          onClick={e => { opener.current = e.currentTarget; setNotice(''); setSelected(item) }}>
           <span><strong>第 {item.code} 期</strong><time dateTime={item.draw_date}>开奖日 {item.draw_date}</time></span>
           <span>{item.count} 注</span>
           <span>{stateLabel(drawFor(item, history))}</span>
@@ -129,10 +159,15 @@ function HistoryDialog({ csrf, history, demo = true, close }: Props & { close: (
       </div>}
     </div>
     {selected && <div className="dialog-list">
-      <button type="button" ref={back} className="history-back"
-        onClick={() => { setSelected(null); setSheet(null); setFailed(false) }}>
-        <ArrowLeft size={15} />返回列表
-      </button>
+      <div className="history-actions">
+        <button type="button" ref={back} className="history-back"
+          onClick={() => { setSelected(null); setSheet(null); setFailed(false) }}>
+          <ArrowLeft size={15} />返回列表
+        </button>
+        {sheet && <button type="button" ref={remove} className="history-remove" onClick={() => setConfirming(true)}>
+          <Trash2 size={14} />删除本期选注
+        </button>}
+      </div>
       {sheet && <HistorySheet sheet={sheet} draw={drawFor(sheet, history)} demo={demo} preview={setPreview} />}
     </div>}
     {failed ? <div className="history-feedback" role="alert">

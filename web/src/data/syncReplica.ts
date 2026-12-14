@@ -1,6 +1,7 @@
 import { newId } from '../domain/book'
 import { PendingSync } from './pendingSync'
 import { ImportSession } from './importSession'
+import type { HistoryDeletion } from './sheetApi'
 import { getChanges, SyncError, writeChange, type Change, type Edit, type Entity, type Values } from './syncApi'
 
 export type Pending = Omit<Edit, 'request_id'> & {
@@ -10,7 +11,13 @@ export type Pending = Omit<Edit, 'request_id'> & {
 }
 export const slot = (entity: keyof Values, key: string) => entity + ':' + key
 const idOf = ({ entity, key }: Change | Pending) => slot(entity, key)
-const permanent = ['VERSION_CONFLICT', 'INVALID_SYNC', 'INVALID_QUERY', 'REQUEST_REUSED', 'ISSUE_CLOSED', 'SCHEDULE_UNKNOWN']
+const permanent = ['VERSION_CONFLICT', 'INVALID_SYNC', 'INVALID_QUERY', 'REQUEST_REUSED',
+  'ISSUE_CLOSED', 'SCHEDULE_UNKNOWN', 'ANALYSIS_DELETED']
+
+export function historyRemoved(items: ReadonlyMap<string, Change>, code: string) {
+  const sheet = items.get(slot('sheet', code))
+  return sheet?.entity === 'sheet' && sheet.removed
+}
 
 // All reads and writes for a tab share one queue. A receipt acknowledges a
 // single entity, never the cursor: other devices may have written in between.
@@ -20,6 +27,7 @@ export class SyncReplica {
   private journal: PendingSync
   readonly imports: ImportSession
   private cursor?: number
+  private deletionGeneration = 0
   private offline = false
   private volatile = false
   private listeners = new Set<() => void>()
@@ -36,7 +44,7 @@ export class SyncReplica {
     const items = new Map(this.rows)
     const conflicts = []
     for (const [id, change] of this.queue) {
-      items.set(id, { ...change, version: change.base_version } as Change)
+      if (change.conflict !== 'ANALYSIS_DELETED') items.set(id, { ...change, version: change.base_version } as Change)
       if (change.conflict) conflicts.push({ local: change, remote: this.rows.get(id) })
     }
     const status = this.offline ? 'offline' : conflicts.length ? 'conflict' : this.queue.size ? 'saving' : 'ready'
@@ -109,7 +117,7 @@ export class SyncReplica {
   }
   resolve(change: Pending, keep: boolean) {
     const id = idOf(change)
-    if (this.queue.get(id) !== change || !change.conflict) return
+    if (this.queue.get(id) !== change || !change.conflict || (keep && change.conflict === 'ANALYSIS_DELETED')) return
     this.queue.delete(id)
     if (keep) this.set(change.entity, change.key, change.value)
     else this.publish(true)
@@ -121,6 +129,20 @@ export class SyncReplica {
       this.rows.set(id, { entity: 'draft', key: code, version: revision, value: null })
       this.publish()
     }
+    void this.refresh()
+  }
+  // A confirmed deletion must take effect even if the next pull fails. As
+  // with a pick receipt, the operation's revision cannot advance the cursor.
+  historyDeleted(code: string, input: HistoryDeletion, revision: number) {
+    this.deletionGeneration++
+    this.rows.set(slot('sheet', code), {
+      entity: 'sheet', key: code, version: input.base_version + 1, value: null, removed: true,
+    })
+    const id = slot('analysis', code)
+    if (input.delete_analysis && (this.rows.get(id)?.version ?? 0) < revision) {
+      this.rows.set(id, { entity: 'analysis', key: code, version: revision, value: null, historyDeleted: true })
+    }
+    this.publish()
     void this.refresh()
   }
   flush() {
@@ -139,6 +161,7 @@ export class SyncReplica {
   }
   private next() { return [...this.queue.values()].find(item => !item.conflict) }
   private async read(signal: AbortSignal) {
+    const generation = this.deletionGeneration
     let cursor = this.cursor
     let rows = new Map(this.rows)
     for (;;) {
@@ -154,9 +177,21 @@ export class SyncReplica {
       if (!page.more) break
     }
     // Never expose a partial refresh or move the cursor on a failed page.
+    if (generation !== this.deletionGeneration) return
     this.rows = rows
     this.cursor = cursor
-    this.publish()
+    let changed = false
+    for (const [id, pending] of this.queue) {
+      if (pending.entity !== 'analysis' || pending.conflict === 'ANALYSIS_DELETED') continue
+      const remote = rows.get(id)
+      if (remote?.entity === 'analysis' && remote.historyDeleted) {
+        // Keep the unsent edit available for inspection, but don't display
+        // it as saved history or resend it over a deletion from another tab.
+        this.queue.set(id, { ...pending, conflict: 'ANALYSIS_DELETED' })
+        changed = true
+      }
+    }
+    this.publish(changed)
   }
   private async run(signal: AbortSignal) {
     if (!this.restored) {

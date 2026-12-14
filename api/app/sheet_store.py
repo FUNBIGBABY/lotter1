@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -140,6 +141,47 @@ def _accept(conn: Connection, user_id, code):
     return row[0]
 
 
+def _lock_history(conn: Connection, user_id: UUID, code: str, base_version: int) -> None:
+    # A suspended or future issue is also read-only, but isn't history.
+    # Match the history list while holding a shared lock on the schedule.
+    issue = conn.execute("""
+        SELECT schedule_state, sealed_at, cutoff_at <= clock_timestamp() FROM shicai.lock_issue(%s)
+    """, (code,)).fetchone()
+    if not issue or (issue[0] != "verified" and issue[1] is None):
+        raise SheetError("SCHEDULE_UNKNOWN")
+    if issue[1] is None and not issue[2]:
+        raise SheetError("ISSUE_OPEN")
+    sheet = conn.execute("""
+        SELECT version FROM shicai.sheet s
+        WHERE user_id=%s AND code=%s AND history_deleted_at IS NULL AND EXISTS (
+            SELECT FROM shicai.pick p WHERE p.user_id=s.user_id AND p.code=s.code
+        ) FOR UPDATE
+    """, (user_id, code)).fetchone()
+    if not sheet:
+        raise SheetError("HISTORY_NOT_FOUND")
+    if sheet[0] != base_version:
+        raise SheetError("VERSION_CONFLICT")
+    if base_version == 2**53 - 1:
+        raise SheetError("SHEET_UNAVAILABLE")
+
+
+def _delete_analysis(conn: Connection, user_id: UUID, code: str, analysis_version: int) -> None:
+    # Match the analysis version the user saw, including an earlier erasure.
+    # No chart snapshot or individual mark has to be loaded for this check.
+    row = conn.execute("""
+        SELECT version FROM shicai.analysis WHERE user_id=%s AND target=%s FOR UPDATE
+    """, (user_id, code)).fetchone()
+    version = row[0] if row else conn.execute("""
+        SELECT coalesce(max(revision), 0) FROM shicai.change_log
+        WHERE user_id=%s AND entity='analysis' AND entity_key=%s AND removed
+    """, (user_id, code)).fetchone()[0]
+    if analysis_version != version:
+        raise SheetError("VERSION_CONFLICT")
+    # The FK cascades only to marks of this account and this analysis target.
+    if row:
+        conn.execute("DELETE FROM shicai.analysis WHERE user_id=%s AND target=%s", (user_id, code))
+
+
 class SheetStore:
     def __init__(self, dsn: str, secret: bytes):
         if not isinstance(secret, bytes) or len(secret) < 32:
@@ -203,6 +245,34 @@ class SheetStore:
             """, (user_id, cursor, cursor, limit + 1)).fetchall()
             items = [dict(code=code, draw_date=day, count=n) for code, day, n in rows[:limit]]
             return dict(items=items, next_before=items[-1]["code"] if len(rows) > limit else None)
+
+    def delete_history(self, user_id: UUID, code: str, *, request_id: UUID, base_version: int,
+                       delete_analysis: bool, analysis_version: int) -> dict:
+        if (not isinstance(request_id, UUID) or not isinstance(code, str) or not re.fullmatch("[0-9]+", code)
+                or type(base_version) is not int or not 0 < base_version < 2**53
+                or type(delete_analysis) is not bool or type(analysis_version) is not int
+                or not 0 <= analysis_version < 2**53):
+            raise SheetError("INVALID_HISTORY")
+        mac = self.payload_mac(b"delete-history", [str(user_id), code, base_version,
+                                                   delete_analysis, analysis_version])
+        with self._transaction(user_id) as conn:
+            revision, receipt = begin_write(conn, user_id, request_id, mac)
+            if not receipt:
+                _lock_history(conn, user_id, code, base_version)
+                events = [("sheet", code, True)]
+                if delete_analysis:
+                    _delete_analysis(conn, user_id, code, analysis_version)
+                    events.append(("analysis", code, True))
+                deleted = conn.execute("DELETE FROM shicai.pick WHERE user_id=%s AND code=%s", (user_id, code))
+                if not deleted.rowcount:
+                    raise SheetError("HISTORY_NOT_FOUND")
+                stamp = conn.execute("""
+                    UPDATE shicai.sheet SET version=version+1, history_deleted_at=clock_timestamp()
+                    WHERE user_id=%s AND code=%s RETURNING history_deleted_at
+                """, (user_id, code)).fetchone()[0]
+                finish_write(conn, user_id, request_id, mac, revision, stamp, events)
+            return dict(operation_id=request_id, code=code, revision=revision, replayed=receipt is not None,
+                        delete_analysis=delete_analysis)
 
     def write(self, user_id: UUID, code: str, *, action: str, request_id: UUID, base_version: int,
               pick_id: UUID | None = None, reds: list[int] | None = None, blue: int | None = None,

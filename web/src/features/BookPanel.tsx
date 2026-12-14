@@ -223,7 +223,8 @@ export function BookDialog({ view: requested, close, ...props }: Props & { view:
   const { book, warning } = controls
   // A conflict reload or a confirmed retry invalidates the old editor. Never
   // submit its stale fields using the newest version of somebody else's edit.
-  const view: BookView = requested.page === 'edit' && requested.version !== undefined && requested.version !== book.version
+  const view: BookView = (requested.page === 'edit' && requested.version !== undefined && requested.version !== book.version)
+    || (requested.page === 'export' && controls.remote && !book.picks.length)
     ? { page: 'tickets' } : requested
   const back = () => show({ page: 'tickets' })
   function save(form: FormView, ticket: Ticket, name: string) {

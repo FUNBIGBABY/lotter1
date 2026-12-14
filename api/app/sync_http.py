@@ -36,11 +36,15 @@ class SyncChange(Model):
     key: str = Field(description="主草稿使用期号，并存草稿使用 期号:副本UUID。收藏使用 UUID，其他使用期号")
     version: Revision
     removed: bool
+    history_deleted: bool | None = Field(default=None, exclude_if=lambda flag: not flag,
+                                        description="仅分析随该期选号历史一并删除时返回 true")
     value: SyncDraft | SyncFavorite | SyncAnalysisRecord | None = Field(
         description="删除和号码单通知返回 null，号码单详情另行读取")
 
     @model_validator(mode="after")
     def check_payload(self) -> Self:
+        if self.history_deleted and (self.entity != "analysis" or not self.removed):
+            raise ValueError("仅已删除的分析可标记为随选号历史删除")
         if self.removed or self.entity == "sheet":
             if self.value is not None:
                 raise ValueError("删除记录和号码单通知不能携带数据")

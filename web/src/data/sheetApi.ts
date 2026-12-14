@@ -5,6 +5,7 @@ import { AccountError, accountRequest } from './accountRequest'
 
 type Api = components['schemas']
 export type AccountSheet = Omit<Api['AccountSheet'], 'picks'> & { picks: Entry[] }
+export type HistoryDeletion = Api['HistoryDeleteInput']
 export type SheetChange = { request_id: string; base_version: number } & (
   | { action: 'add'; entry: Entry; draft_version?: number }
   | { action: 'edit'; entry: Entry }
@@ -17,6 +18,9 @@ const errors = {
   DRAFT_CONFLICT: '其他设备已更新草稿。请核实最新号码后重新确认。',
   REQUEST_REUSED: '这次操作与之前的请求不一致，请重新载入号码单。',
   ISSUE_CLOSED: '本期已截止，不能再修改。请到账号历史查看。',
+  ISSUE_OPEN: '本期尚未截止，无法删除历史记录。',
+  HISTORY_NOT_FOUND: '该期已经没有账号选注了。',
+  INVALID_HISTORY: '请重新核对需要删除的期次和记录版本。',
   SCHEDULE_UNKNOWN: '本期安排尚未核实，请稍后重试。',
   DUPLICATE_PICK: '这组号码已在账号号码单中。',
   PICK_NOT_FOUND: '这注号码已移除，请重新载入号码单。',
@@ -58,6 +62,18 @@ export async function getHistory(csrf: string, before?: string, signal?: AbortSi
     new Set(items.map(item => item.code)).size !== items.length ||
     (next_before !== null && (typeof next_before !== 'string' || next_before !== items.at(-1)?.code))) throw failure()
   return { items, next_before }
+}
+
+export async function deleteHistory(code: string, csrf: string, deletion: HistoryDeletion, signal: AbortSignal) {
+  if (!/^\d+$/.test(code)) throw failure('INVALID_HISTORY')
+  const { request_id, base_version, analysis_version, delete_analysis } = deletion
+  const result = await accountRequest<Api['HistoryDeleteResult']>('me/history/' + code, 'DELETE', csrf,
+    { request_id, base_version, analysis_version, delete_analysis }, signal,
+    code => failure(code === 'INVALID_QUERY' ? 'INVALID_HISTORY' : code))
+  if (result.operation_id !== request_id || result.code !== code || result.delete_analysis !== delete_analysis ||
+      !Number.isSafeInteger(result.revision) || result.revision < 1 ||
+      (delete_analysis && result.revision <= analysis_version) || typeof result.replayed !== 'boolean') throw failure()
+  return result
 }
 
 export async function writeSheet(code: string, csrf: string, change: SheetChange, signal?: AbortSignal) {

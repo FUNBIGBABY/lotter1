@@ -38,7 +38,8 @@ export function SyncNotice({ sync }: { sync: SyncReplica }) {
   }
   return <div className="book-warning sync-conflict" role="alert" data-testid="sync-conflict">
     <strong>{local.entity !== 'favorite' && '第 ' + local.key + ' 期'}{names[local.entity]}{stale
-      ? '在另一台设备上有更新' : local.conflict === 'ISSUE_CLOSED' ? '已过截止时间' : '未能保存'}</strong>
+      ? '在另一台设备上有更新' : local.conflict === 'ISSUE_CLOSED' ? '已过截止时间'
+      : local.conflict === 'ANALYSIS_DELETED' ? '已删除，本页改动未上传' : '未能保存'}</strong>
     <p>本页　{describe(local.value, local.key)}</p>
     <p>账号　{describe(remote?.value ?? null, local.key)}</p>
     <div>

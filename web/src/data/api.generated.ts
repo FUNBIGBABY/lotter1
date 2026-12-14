@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/history/{issue}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除本人已截止期的全部正式选注，按确认范围保留或删除该期分析 */
+        delete: operations["deleteHistory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/imports": {
         parameters: {
             query?: never;
@@ -469,6 +486,52 @@ export interface components {
              */
             request_id: string;
             value: components["schemas"]["SyncFavorite"] | null;
+        };
+        /** HistoryDeleteInput */
+        HistoryDeleteInput: {
+            /**
+             * Analysis Version
+             * @description 本期分析的同步版本。从未保存过则传 0
+             */
+            analysis_version: number;
+            /**
+             * Base Version
+             * @description 确认框所示的号码单版本
+             */
+            base_version: number;
+            /**
+             * Delete Analysis
+             * @description 仅明确勾选时同时删除本期分析标记
+             */
+            delete_analysis: boolean;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description 本次操作的唯一编号，重试时保持不变
+             */
+            request_id: string;
+        };
+        /** HistoryDeleteResult */
+        HistoryDeleteResult: {
+            /** Code */
+            code: string;
+            /** Delete Analysis */
+            delete_analysis: boolean;
+            /**
+             * Operation Id
+             * Format: uuid
+             * @description 原始删除请求体的 request_id
+             */
+            operation_id: string;
+            /** Replayed */
+            replayed: boolean;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Revision */
+            revision: number;
         };
         /** HistoryIssue */
         HistoryIssue: {
@@ -881,6 +944,11 @@ export interface components {
              * @enum {string}
              */
             entity: "draft" | "favorite" | "analysis" | "sheet";
+            /**
+             * History Deleted
+             * @description 仅分析随该期选号历史一并删除时返回 true
+             */
+            history_deleted?: boolean | null;
             /**
              * Key
              * @description 主草稿使用期号，并存草稿使用 期号:副本UUID。收藏使用 UUID，其他使用期号
@@ -1632,6 +1700,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SheetHistory"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    deleteHistory: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                issue: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryDeleteResult"];
                 };
             };
             /** @description Forbidden */

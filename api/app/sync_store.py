@@ -80,13 +80,11 @@ def _read(conn: Connection, user_id: UUID, wanted: set[Key] | None = None) -> di
     # A stale device cannot recreate it with base_version=0.
     missing = None if wanted is None else [key for _, key in wanted - result.keys()]
     if missing != []:
-        for entity, key, version in conn.execute("""
-            SELECT entity, entity_key, max(revision) FROM shicai.change_log
-            WHERE user_id=%s AND removed AND (%s::text[] IS NULL OR entity_key=ANY(%s::text[]))
-            GROUP BY entity, entity_key
-        """, (user_id, missing, missing)):
+        for entity, key, version, joint in latest_removals(conn, user_id, missing):
             if (entity, key) not in result and (wanted is None or (entity, key) in wanted):
                 put(entity, key, version, None, True)
+                if joint:
+                    result[entity, key]["history_deleted"] = True
     return result
 
 
@@ -160,6 +158,22 @@ def analysis_codes(value: dict) -> set[str]:
 def valid_analysis_range(value: dict, codes: set[str], order: dict[str, int], target: int) -> bool:
     return (codes <= order.keys() and order[value["startCode"]] <= order[value["endCode"]] < target
             and all(order[code] <= target for code in codes))
+
+
+def latest_removals(conn: Connection, user_id: UUID, keys: list[str] | None):
+    # The two retained deletion events share a revision only when the user
+    # selected both. Clearing the drawing separately must not lock it.
+    return conn.execute("""
+        WITH latest AS (
+            SELECT user_id, entity, entity_key, max(revision) AS revision FROM shicai.change_log
+            WHERE user_id=%s AND removed AND (%s::text[] IS NULL OR entity_key=ANY(%s::text[]))
+            GROUP BY user_id, entity, entity_key
+        )
+        SELECT a.entity, a.entity_key, a.revision, s.revision IS NOT NULL
+        FROM latest a LEFT JOIN shicai.change_log s
+          ON a.entity='analysis' AND s.user_id=a.user_id AND s.revision=a.revision
+          AND s.entity='sheet' AND s.entity_key=a.entity_key AND s.removed
+    """, (user_id, keys, keys))
 
 
 def _save_analysis(conn, user_id, target, value, revision, stamp):
@@ -261,6 +275,8 @@ def mutate(store: SheetStore, user_id: UUID, entity: str, key: str, *,
             if not current or current["removed"]:
                 raise SheetError("VERSION_CONFLICT")
         elif entity != "favorite":
+            if current and current.get("history_deleted"):
+                raise SheetError("ANALYSIS_DELETED")
             _check_target(conn, key, entity, value)
             if entity == "draft" and current and not current["removed"]:
                 # Never let an upsert wait on the draft after testing the cutoff.

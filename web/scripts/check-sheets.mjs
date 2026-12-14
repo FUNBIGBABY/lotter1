@@ -6,8 +6,9 @@ import { chromium, expect, webkit } from '@playwright/test'
 import { savePersonal, checkReconnect, checkArchive, synced } from './check-sync.mjs'
 import { checkImports } from './check-imports.mjs'
 import { checkRetry } from './check-retry.mjs'
+import { checkDeletion } from './check-deletion.mjs'
 
-const [engine, origin, inbox, suite] = process.argv.slice(2)
+const [engine, origin, inbox, suite = '--sheets'] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
   throw new Error('Run through the isolated account preview')
 }
@@ -17,9 +18,9 @@ async function fixture(action) {
   process.stdout.write(action + '\n')
   expect((await replies.next()).value).toBe('ok')
 }
-const [name, check] = suite === '--retry' ? ['retry', checkRetry]
-  : suite === '--imports' ? ['imports', checkImports] : ['sheets', checkSheets]
-const output = 'test-results/' + name + '-' + engine + '/'
+const checks = { '--retry': checkRetry, '--imports': checkImports, '--sheets': checkSheets, '--deletion': checkDeletion }
+if (!Object.hasOwn(checks, suite)) throw new Error('Unknown account exercise')
+const output = 'test-results/' + suite.slice(2) + '-' + engine + '/'
 await mkdir(output, { recursive: true })
 const system = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
 const browser = engine === 'webkit' ? await webkit.launch() :
@@ -36,16 +37,17 @@ const ready = async p => {
   await expect(p.locator('.selection')).not.toHaveAttribute('inert', '')
 }
 async function device(width) {
-  const p = await browser.newPage({ viewport: { width, height: 844 }, isMobile: width < 500, hasTouch: width < 500 })
-  p.setDefaultTimeout(10000)
-  p.on('pageerror', e => errors.push(e.name))
-  p.on('request', req => {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: width < 500, hasTouch: width < 500 })
+  context.setDefaultTimeout(10000)
+  context.on('page', page => page.on('pageerror', e => errors.push(e.name)))
+  context.on('request', req => {
     const url = new URL(req.url())
     if (url.origin !== origin && url.protocol.startsWith('http')) errors.push('unexpected origin')
     if (!url.pathname.startsWith('/api/v1/me/')) return
     if (!req.headers()['x-csrf-token']) errors.push('missing session binding')
     if (req.method() !== 'GET' && url.pathname.includes('/picks')) writes.push({ method: req.method(), data: req.postDataJSON() })
   })
+  const p = await context.newPage()
   await p.goto(origin)
   await expect(row(p)).toHaveAttribute('data-code', '2026142')
   return p
@@ -262,7 +264,7 @@ async function checkSheets() {
 }
 
 try {
-  await check({ device, signIn, login, logout, ready, fixture, shot })
+  await checks[suite]({ device, signIn, login, logout, ready, fixture, shot })
   expect(errors).toEqual([])
   process.stdout.write('done\n')
 } finally {

@@ -1,6 +1,6 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
-2026-12-14 · U03–U07 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
+2026-12-14 · U03–U08 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。建议使用 `alice@example.invalid` 等测试地址。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。
 
@@ -20,7 +20,8 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 3. 粘贴六位验证码。首次验证后需要明确确认建号。也可取消，继续使用本机选号。已有账号验证后直接登录。点击「账号」可核对脱敏地址、退出或切换账号。切换会先退出当前设备的会话。
 4. 有本机记录时，先按[导入预览](#import)选择，或点「暂不导入」。刚登录时如果有未完成的本机草稿，仍停留在本机模式。切到「账号号码单」后选球、收藏或画线，无需确认成注即可同步这些记录。用另一浏览器登录同一账号，刷新后继续选号。切换到「本机号码单」可找回原来的游客记录。切换位置不会搬移记录。
 5. 点「加入账号号码单」确认一注，再选几颗球作为草稿。在运行服务的终端输入 `cutoff` 并回车，网页点「核实期次」进入 2026143 期。「账号历史」可查看 2026142 期正式注并保存图片。「账号往期草稿」可查看未确认号码、复制号码或放弃原稿。本机记录可通过「本机上期号码单」查看。试用日期与真实开奖无关。
-6. 按 Ctrl+C 关闭服务。请勿将此工具用于正式登录。模拟收件箱仅供单人使用，临时目录中包括测试数据库和凭据。不要分享、提交或公开整个目录。
+6. 在「账号历史」中打开已截止的号码单，按[删除步骤](#deletion)分别验证取消、保留分析和同时删除。可在另一台模拟设备上先打开详情，联网同步后核对列表与标记。
+7. 按 Ctrl+C 关闭服务。请勿将此工具用于正式登录。模拟收件箱仅供单人使用，临时目录中包括测试数据库和凭据。不要分享、提交或公开整个目录。
 
 ## 本轮暂定规则
 
@@ -55,17 +56,40 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 | 同源接口 | 行为 |
 | --- | --- |
-| `GET /api/v1/me/issues/{issue}` | 返回期号、日期、号码单版本、是否只读和按顺序排列的选注。有效空期版本为 0 |
+| `GET /api/v1/me/issues/{issue}` | 返回期号、日期、号码单版本、是否只读和按顺序排列的选注。从未建立号码单的有效期版本为 0，已删历史仍保留版本且返回只读空单 |
 | `POST /api/v1/me/issues/{issue}/picks` | 新增一注，服务器分配 ID。传 `request_id`、`base_version`、严格升序的六个 `reds`、`blue` 和 `origin` |
 | `PUT /api/v1/me/issues/{issue}/picks/{pick_id}` | 与新增同样的请求体，按选注 ID 修改，保留位置 |
 | `DELETE /api/v1/me/issues/{issue}/picks/{pick_id}` | 请求体只传请求 ID 和基础版本。撤销时重新确认同一组号码，排在末尾 |
 | `GET /api/v1/me/history` | 只列已截止且仍有正式选注的期次，按开奖顺序倒序。默认每页 20 期，`limit` 为 1–100。下一页传 `before=上一页的 next_before` |
+| `DELETE /api/v1/me/history/{issue}` | 删除本账号已截止期的全部选注。请求体传操作编号、号码单版本、是否同时删除分析和分析版本 |
 
 写入先锁账号、查回执，再锁期次、号码单与选注。最后用数据库时间核准原期，排队期间跨过截止会拒绝写入。选注、号码单版本、账号同步版本、变化记录与回执一起提交。请求体的 `request_id` 是该操作的 UUID，响应中的同名字段对应本次 HTTP 请求的 `X-Request-ID`。
 
 从账号草稿确认新注时另传 `draft_version`。服务核对同一期的草稿版本、号码和来源，将新增选注和清空对应草稿放进同一个事务。回执重试不会清空后来写入的草稿。
 
 收到 `VERSION_CONFLICT` 时保留试选，重新载入后旧编辑框失效。响应丢失时点「重试原操作」复用请求 ID。服务返回原受理时间、当时的同步版本及当前号码单，已移除的号码不会重新出现。正式注待重试操作仅在当前页面保留，关闭页面后可重新登录查看最新号码单或历史。
+
+<a id="deletion"></a>
+
+## 删除个人选号历史
+
+1. 登录账号，打开「账号历史」中的一期，点「删除本期选注」。确认框先核对账号记录，显示期号、全部选注数和该期分析的标记数。点「取消」、关闭或按 Esc 均不会发送删除请求。重新打开时复选框仍默认不勾选。
+2. 点「确认删除」后，其他设备同步时会移除这一期的账号选注，已打开的详情或图片预览会返回列表。保留的分析仍可在账号模式下从「分析记录」查看。已另存的图片、本机游客原件、未确认草稿、常用号码和其他期记录不受影响。
+3. 只有勾选「同时删除本期分析标记」才清除本期分析。其他分析期即使圈了同一个历史球或连向本期也不受影响。试用按整期操作，确认后不能撤销、修改或补录。
+4. 提交后收不到完整回执，保持对话框打开，点「重试原删除」可按原范围核实。返回列表或刷新页面后请重新查看账号记录，不会自动重发删除操作。
+
+**请求与回执**　删除请求使用同源会话和 CSRF 令牌，路径中仅带期号。JSON 请求体的四个字段均必填。
+
+| 字段 | 含义 |
+| --- | --- |
+| `request_id` | 本次操作的 UUID，重试时保持不变 |
+| `base_version` | 当前详情显示的号码单版本 |
+| `delete_analysis` | 严格布尔值，仅主动勾选时为 `true` |
+| `analysis_version` | 同步得到的该期分析版本，含已清空的版本，从未保存过则为 0。仅勾选时校验 |
+
+响应中的 `request_id` 为 HTTP 跟踪号，`operation_id` 对应请求体中的编号。另返回 `code`、`delete_analysis`、账号版本 `revision` 和 `replayed`。相同编号和内容重试取回原回执，不再次删除。换内容重试返回 `REQUEST_REUSED`。期次未截止、安排未核实、本人无该期选注、确认范围内的版本已变化，分别返回 `ISSUE_OPEN`、`SCHEDULE_UNKNOWN`、`HISTORY_NOT_FOUND`、`VERSION_CONFLICT`。
+
+**同步与重试**　号码单的同步内容始终为空，客户端按 `removed` 判断是否已删除。随选注一起删除的分析收到同一账号版本的删除事件，附带 `history_deleted=true`。旧设备中尚未上传的这期标记可查看冲突内容，不能覆盖删除结果。独立擦空的分析仍可按最新版本编辑。重试原导入只返回当时的结果，重新预览跳过已随历史删除的分析，其他来源也不能重建它。
 
 ## 草稿、收藏与分析同步
 
@@ -133,15 +157,18 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 .venv/Scripts/python.exe -m tests.rehearse_sync --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.rehearse_import_migration --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.rehearse_imports --pg-bin $pgBin
+.venv/Scripts/python.exe -m tests.rehearse_history_deletion --pg-bin $pgBin
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-imports chrome
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-retry chrome
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-deletion chrome
 $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-browsers).Path
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-sheets webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-imports webkit
 .venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-retry webkit
+.venv/Scripts/python.exe -m tests.serve_account --pg-bin $pgBin --check-deletion webkit
 ```
 
 - [隔离库验收](./tests/rehearse_auth.py)覆盖并发发码、重复验证与建号、等待行锁期间过期、旧码失效、错误上限、限量清理、单设备退出及权限隔离。
@@ -154,4 +181,6 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - [导入隔离库](./tests/rehearse_imports.py)覆盖同账号并发、整批回滚、排队跨截止、过期预览、主稿与副本独立、删后不恢复、过期游标和账号隔离。另验混合结果、零版本回执、旧回执与原请求重放。
 - [A10、A26 浏览器验收](../web/scripts/check-imports.mjs)核对跳过和关闭零上传、按类别导入、冲突选择、双端反复同步、原始 IndexedDB 记录和换号隔离。最终检查两个账号、零个有效会话、一注、两份草稿、一组收藏和一期分析。
 - [A27 浏览器验收](../web/scripts/check-retry.mjs)用同一手机视口切换两个脱敏显示相同的账号。丢失响应后重试取回 5 项成功回执。另一账号首次送达已跨期，3 项成功、2 项截止。手机端验证回执回看和筛选，双端核对同步结果和记忆状态。结束时共两个账号、零个有效会话、一注、一份草稿、两组收藏、两份账号分析和四个标记。
+- [删除隔离库](./tests/rehearse_history_deletion.py)覆盖截止与封存、事务回滚、并发修改、旧游标、重放导入和离线写入。聊天使用无账号服务读写权限的独立会话与消息样本，I07 接入 AI 后复验真实会话。
+- [A22、A28、A29 浏览器验收](../web/scripts/check-deletion.mjs)在手机和电脑视口验证取消、两种删除范围、重试原删除、旧设备恢复联网、旧页补录失败以及重试原导入。两个账号的第 2026142 期均无选注，账号分析合计保留 3 份、4 个标记。
 - **仍待验证**　真实邮箱服务和送达率、中国大陆手机切换邮箱、实际 HTTPS 代理和 Cookie 配置、公开发信前的来源限流与发送预算、密钥保管、隐私说明及线上容量。接入前需在真实环境另行验收。

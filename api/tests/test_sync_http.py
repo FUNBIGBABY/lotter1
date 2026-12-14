@@ -129,6 +129,22 @@ async def test_pull_distinguishes_full_refresh_from_zero_cursor_and_keeps_whole_
     assert payload(await http.get("me/changes?after=999&limit=100")) == store.read_sync.return_value
 
 
+async def test_joint_history_removal_is_identifiable_in_full_pull_delta_and_replayed_edit(http, store):
+    erased = change("analysis", ISSUE, None, 12) | dict(history_deleted=True)
+    cleared = change("analysis", "02026143", None, 10)
+    sheet = change("sheet", ISSUE, None, 3) | dict(removed=True)
+    for path, reset in (("me/changes", True), ("me/changes?after=9", False)):
+        store.read_sync.return_value = dict(cursor=12, reset=reset, more=False, changes=[erased, cleared, sheet])
+        assert payload(await http.get(path)) == store.read_sync.return_value
+    store.write_sync.return_value = dict(revision=4, replayed=True, change=erased)
+    replay = await http.put(ANALYSIS_PATH, json=BASE_WRITE | dict(value=ANALYSIS))
+    assert payload(replay) == store.write_sync.return_value
+    for bad in (sheet, change("analysis", ISSUE, SAVED)):
+        store.read_sync.return_value = dict(cursor=12, reset=True, more=False,
+                                           changes=[bad | dict(history_deleted=True)])
+        rejected(await http.get("me/changes"), 500, "INTERNAL_ERROR")
+
+
 @pytest.mark.parametrize(("path", "entity", "key", "value"), [
     (DRAFT_PATH, "draft", ISSUE, DRAFT),
     (FAVORITE_PATH, "favorite", FAVORITE_ID, FAVORITE),
@@ -254,6 +270,8 @@ async def test_sync_failures_never_include_storage_details(http, store, caplog):
     rejected(await http.put(ANALYSIS_PATH, json={**BASE_WRITE, "value": ANALYSIS}), 422, "INVALID_SYNC")
     store.write_sync.side_effect = SheetError("VERSION_CONFLICT")
     rejected(await http.put(FAVORITE_PATH, json={**BASE_WRITE, "value": FAVORITE}), 409, "VERSION_CONFLICT")
+    store.write_sync.side_effect = SheetError("ANALYSIS_DELETED")
+    rejected(await http.put(ANALYSIS_PATH, json={**BASE_WRITE, "value": ANALYSIS}), 409, "ANALYSIS_DELETED")
     store.read_sync.side_effect = RuntimeError(USER.email)
     rejected(await http.get("me/changes"), 500, "INTERNAL_ERROR")
     assert USER.email not in caplog.text

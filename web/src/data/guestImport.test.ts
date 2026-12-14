@@ -70,6 +70,17 @@ it('omits matching tickets, identical copies and existing analyses, retaining di
   expect(chooseRecords(plan, all)).toEqual({ picks: [otherPick], drafts: [], favorites: [other], analyses: [] })
 })
 
+it.each([true, false])('only blocks a new analysis import after a joint history deletion (%s)', historyDeleted => {
+  const account = rows(
+    { entity: 'sheet', key: issue, value: null, version: 2, removed: true },
+    { entity: 'analysis', key: issue, value: null, version: 5, historyDeleted })
+  const plan = compareRecords(local, account, '2026143', [])
+  expect(plan.deletedAnalyses).toBe(historyDeleted ? 1 : 0)
+  expect(chooseRecords(plan, all)).toEqual({
+    picks: [], drafts: [], favorites: [favorite], analyses: historyDeleted ? [] : [analysis],
+  })
+})
+
 it('does not confuse a different issue or a malformed copy id with the current primary', () => {
   expect(copyIssue(issue)).toBeUndefined()
   expect(copyIssue(issue + ':broken')).toBeUndefined()

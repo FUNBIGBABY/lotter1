@@ -3,7 +3,7 @@ import { Cloud, HardDrive, RefreshCw } from 'lucide-react'
 import type { DrawDataset } from '../data/draws'
 import { getSheet, SheetFailure, writeSheet, type AccountSheet, type SheetChange } from '../data/sheetApi'
 import { emptyBook, hasDraft, newId, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
-import { slot, type SyncReplica } from '../data/syncReplica'
+import { historyRemoved, slot, type SyncReplica } from '../data/syncReplica'
 import { OlderDrafts, SyncNotice } from './SyncNotice'
 import type { AnalysisSync } from './useAnalysis'
 import { createHistory, type History } from '../domain/picker'
@@ -40,8 +40,9 @@ export function usePersonalRecords(sync?: SyncReplica, code?: string) {
       older.push({ code: change.key, draft: change.value })
     }
   }
+  const current = code ? snapshot.items.get(slot('analysis', code)) : undefined
   const analysis: AnalysisSync = {
-    loading: snapshot.loading, records,
+    loading: snapshot.loading, records, locked: current?.entity === 'analysis' && current.historyDeleted,
     status: !code || !snapshot.pendingKeys.has(slot('analysis', code)) ? 'ready'
       : snapshot.status === 'offline' ? 'offline'
       : snapshot.conflicts.some(c => c.local.entity === 'analysis' && c.local.key === code) ? 'conflict' : 'saving',
@@ -117,8 +118,9 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
 
   if (!csrf || !sync || !snapshot || !personal) return local
   const { sheet, pending, removed, problem, loading, saving } = state
+  const deleted = historyRemoved(snapshot.items, code)
   const busy = !!saving || (snapshot.loading && snapshot.status !== 'offline')
-  const unavailable = !!(!sheet || loading || saving || pending || state.blocked || snapshot.loading || snapshot.status !== 'ready')
+  const unavailable = !!(deleted || !sheet || loading || saving || pending || state.blocked || snapshot.loading || snapshot.status !== 'ready')
   const syncing = snapshot.status === 'saving'
   const { favorites, analysis, notice: syncNotice } = personal
   const older = personal.older.filter(item => data.history.some(draw => draw.code === item.code))
@@ -136,15 +138,16 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
     <span data-testid="sync-status" role="status">{device ? '本机记录不会自动上传' : message}</span>
     {!device && <button className="sheet-refresh" aria-label="刷新账号号码单" title="刷新账号号码单"
       disabled={busy || loading || !!pending} onClick={() => { void sync.refresh(); void load(csrf) }}><RefreshCw size={15} /></button>}
-    <AccountHistory key={csrf} csrf={csrf} history={data.history} demo={data.source !== 'snapshot'} />
+    <AccountHistory key={csrf} csrf={csrf} sync={sync} history={data.history} demo={data.source !== 'snapshot'} />
   </div>
   if (device) return { ...local, destinations }
 
-  const book = { ...emptyBook(code), picks: sheet?.picks ?? [], version: sheet?.version ?? 0, favorites,
+  const book = { ...emptyBook(code), picks: deleted ? [] : sheet?.picks ?? [],
+    version: deleted ? remoteVersion! : sheet?.version ?? 0, favorites,
     draft: draft ? { ...draft, id: code } : null }
-  const readonly = local.readonly || !!sheet?.closed
+  const readonly = deleted || local.readonly || !!sheet?.closed
   function change(next: History) {
-    if (busy || !sync || snapshot?.loading || local.locked) return
+    if (busy || !sync || snapshot?.loading || local.locked || deleted) return
     const value = hasDraft(next.present) ? next.present : null
     last.current = value
     setHistory(next)
@@ -198,7 +201,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
   </div> : loading ? <div className="sheet-loading" role="status">正在读取账号号码单…</div> : null
 
   return {
-    ...local, book, history, change, readonly, blocked: busy || snapshot.loading,
+    ...local, book, history, change, readonly, locked: local.locked || deleted, blocked: busy || snapshot.loading,
     status: saving || syncing ? 'saving' : snapshot.loading ? 'loading' : 'saved',
     warning: false, dirty: !!pending || !!snapshot.pending, other: null,
     destinations: <>{destinations}{syncNotice}
@@ -241,7 +244,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
       setUndo(null)
       return send({ change: { ...start(), action: 'remove', id } })
     },
-    removal: undo ? { scope: 'favorites', favorites: [undo] } : removed ? { scope: 'sheet', picks: [removed] } : null,
+    removal: undo ? { scope: 'favorites', favorites: [undo] } : removed && !deleted ? { scope: 'sheet', picks: [removed] } : null,
     undoRemoval() {
       if (undo) {
         sync.set('favorite', undo.id, { name: undo.name, reds: undo.reds, blue: undo.blue })

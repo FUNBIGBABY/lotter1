@@ -206,9 +206,9 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             {session.proceed && <button onClick={session.proceed}>继续切期</button>}
           </div>}
           <PastSheets data={data} controls={controls?.remote ? undefined : controls} session={session} onOpenChange={setPastOpen} />
-          {account && !next && identity && <>
-            <AccountHistory key={identity} csrf={identity} history={history} demo={data.source !== 'snapshot'} />
-            {waitingRecords?.notice}
+          {account && !next && identity && waitingRecords && <>
+            <AccountHistory key={identity} csrf={identity} sync={waitingRecords.sync} history={history} demo={data.source !== 'snapshot'} />
+            {waitingRecords.notice}
           </>}
         </>}
 
