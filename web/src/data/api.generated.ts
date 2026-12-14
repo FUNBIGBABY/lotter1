@@ -72,6 +72,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/analyses/{issue}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 按目标期保存分析，传 null 清空 */
+        put: operations["putAnalysis"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按账号版本读取变化，首次或旧游标返回完整记录 */
+        get: operations["getChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/drafts/{issue}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 保存本期账号草稿，传 null 清空 */
+        put: operations["putDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/favorites/{favorite_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 保存常用号码，传 null 删除 */
+        put: operations["putFavorite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/history": {
         parameters: {
             query?: never;
@@ -247,6 +315,43 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** AddPickInput */
+        AddPickInput: {
+            /** Base Version */
+            base_version: number;
+            /** Blue */
+            blue: number;
+            /**
+             * Draft Version
+             * @description 同时确认并清除指定版本的账号草稿
+             */
+            draft_version?: number | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "manual" | "mixed" | "random";
+            /** Reds */
+            reds: number[];
+            /**
+             * Request Id
+             * Format: uuid
+             * @description 本次操作的唯一编号，重试时保持不变
+             */
+            request_id: string;
+        };
+        /** AnalysisInput */
+        AnalysisInput: {
+            /** Base Version */
+            base_version: number;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description 本次操作的唯一编号，重试时保持不变
+             */
+            request_id: string;
+            value: components["schemas"]["SyncAnalysis"] | null;
+        };
         /** AuthFailure */
         AuthFailure: {
             error: components["schemas"]["AuthProblem"];
@@ -284,6 +389,18 @@ export interface components {
             /** Resend In */
             resend_in: number;
         };
+        /** DraftInput */
+        DraftInput: {
+            /** Base Version */
+            base_version: number;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description 本次操作的唯一编号，重试时保持不变
+             */
+            request_id: string;
+            value: components["schemas"]["SyncDraft"] | null;
+        };
         /** Draws */
         Draws: {
             /** Current Code */
@@ -308,6 +425,13 @@ export interface components {
             /** Email */
             email: string;
         };
+        /** Exclusions */
+        Exclusions: {
+            /** Blues */
+            blues: number[];
+            /** Reds */
+            reds: number[];
+        };
         /** Failure */
         Failure: {
             error: components["schemas"]["Problem"];
@@ -316,6 +440,18 @@ export interface components {
              * Format: uuid
              */
             request_id: string;
+        };
+        /** FavoriteInput */
+        FavoriteInput: {
+            /** Base Version */
+            base_version: number;
+            /**
+             * Request Id
+             * Format: uuid
+             * @description 本次操作的唯一编号，重试时保持不变
+             */
+            request_id: string;
+            value: components["schemas"]["SyncFavorite"] | null;
         };
         /** HistoryIssue */
         HistoryIssue: {
@@ -471,6 +607,13 @@ export interface components {
             /** Previous Code */
             previous_code: string | null;
         };
+        /** Selection */
+        Selection: {
+            /** Blue */
+            blue: number | null;
+            /** Reds */
+            reds: number[];
+        };
         /** SessionStatus */
         SessionStatus: {
             /** Csrf */
@@ -576,6 +719,136 @@ export interface components {
              * @enum {string}
              */
             source: "sample" | "snapshot";
+        };
+        /** SyncAnalysis */
+        SyncAnalysis: {
+            /** Connected */
+            connected: boolean;
+            /** Endcode */
+            endCode: string;
+            /** Marks */
+            marks: (components["schemas"]["SyncCircle"] | components["schemas"]["SyncLine"])[];
+            /** Startcode */
+            startCode: string;
+        };
+        /** SyncAnalysisRecord */
+        SyncAnalysisRecord: {
+            /** Connected */
+            connected: boolean;
+            /** Endcode */
+            endCode: string;
+            /** Marks */
+            marks: (components["schemas"]["SyncCircle"] | components["schemas"]["SyncLine"])[];
+            /** Startcode */
+            startCode: string;
+            /**
+             * Updatedat
+             * @description 服务器保存时间，Unix 毫秒
+             */
+            updatedAt: number;
+        };
+        /** SyncChange */
+        SyncChange: {
+            /**
+             * Entity
+             * @enum {string}
+             */
+            entity: "draft" | "favorite" | "analysis" | "sheet";
+            /** Key */
+            key: string;
+            /** Removed */
+            removed: boolean;
+            /**
+             * Value
+             * @description 删除和号码单通知返回 null，号码单详情另行读取
+             */
+            value: components["schemas"]["SyncDraft"] | components["schemas"]["SyncFavorite"] | components["schemas"]["SyncAnalysisRecord"] | null;
+            /** Version */
+            version: number;
+        };
+        /** SyncCircle */
+        SyncCircle: {
+            a: components["schemas"]["SyncPoint"];
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "circle";
+        };
+        /** SyncDraft */
+        SyncDraft: {
+            excluded: components["schemas"]["Exclusions"];
+            locked: components["schemas"]["Selection"];
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "manual" | "mixed" | "random";
+            pick: components["schemas"]["Selection"];
+        };
+        /** SyncFavorite */
+        SyncFavorite: {
+            /** Blue */
+            blue: number;
+            /** Name */
+            name: string;
+            /** Reds */
+            reds: number[];
+        };
+        /** SyncLine */
+        SyncLine: {
+            a: components["schemas"]["SyncPoint"];
+            b: components["schemas"]["SyncPoint"];
+            /** Id */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "line";
+        };
+        /** SyncPage */
+        SyncPage: {
+            /** Changes */
+            changes: components["schemas"]["SyncChange"][];
+            /** Cursor */
+            cursor: number;
+            /** More */
+            more: boolean;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Reset */
+            reset: boolean;
+        };
+        /** SyncPoint */
+        SyncPoint: {
+            /** Code */
+            code: string;
+            /**
+             * Color
+             * @enum {string}
+             */
+            color: "red" | "blue";
+            /** N */
+            n: number;
+        };
+        /** SyncReceipt */
+        SyncReceipt: {
+            change: components["schemas"]["SyncChange"];
+            /** Replayed */
+            replayed: boolean;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Revision */
+            revision: number;
         };
         /** VerifyInput */
         VerifyInput: {
@@ -914,6 +1187,299 @@ export interface operations {
             };
         };
     };
+    putAnalysis: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                issue: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncReceipt"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    getChanges: {
+        parameters: {
+            query?: {
+                after?: number | null;
+                limit?: number;
+            };
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncPage"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    putDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                issue: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncReceipt"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    putFavorite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                favorite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FavoriteInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncReceipt"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
     getHistory: {
         parameters: {
             query?: {
@@ -1087,7 +1653,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PickInput"];
+                "application/json": components["schemas"]["AddPickInput"];
             };
         };
         responses: {

@@ -8,9 +8,9 @@ import { projectMarks, type Mark, type Point } from '../domain/marks'
 import { RangeMenu } from './RangeMenu'
 import { TrendGrid } from './TrendGrid'
 
-type ViewProps = { record: Analysis; available: readonly Draw[]; example: boolean; back: () => void }
+type ViewProps = { record: Analysis; available: readonly Draw[]; example: boolean; account: boolean; back: () => void }
 
-export function AnalysisView({ record, available, example, back }: ViewProps) {
+export function AnalysisView({ record, available, example, account, back }: ViewProps) {
   const { rows, range: original, complete } = useMemo(() => archiveWindow(record, available), [record, available])
   const { target, marks } = record
   const [range, setRange] = useState(original)
@@ -55,7 +55,7 @@ export function AnalysisView({ record, available, example, back }: ViewProps) {
       <button type="button" className="archive-back" onClick={back}><ArrowLeft size={15} />返回列表</button>
       <span className="archive-readonly">只读</span>
       <span className="archive-context">{import.meta.env.MODE !== 'guest' && example ? '示例不会保存到本机' :
-        record.snapshot ? '标记时的历史数据' : '旧版记录'}
+        account ? '标记时的范围 · 当前开奖数据' : record.snapshot ? '标记时的历史数据' : '旧版记录'}
         <span> · {record.startCode} – {record.endCode}</span>
       </span>
       {!!rows.length && <button type="button" className="archive-restore" onClick={restore}>

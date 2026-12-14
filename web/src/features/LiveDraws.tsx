@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { App } from '../App'
 import type { ReadonlyDataset } from '../data/draws'
-import type { AuthSession } from '../data/authApi'
+import type { AccountIdentity } from './AccountAccess'
 import { initialClock, watchIssues } from '../data/issueClock'
 import { IssueWriteError } from '../data/drawApi'
 import { HistoryOnly } from './HistoryOnly'
@@ -26,7 +26,7 @@ export type IssueSession = {
   proceed?: () => void
   checking: boolean
   accountAnchor?: (element: HTMLSpanElement | null) => void
-  identity?: AuthSession | null
+  identity?: AccountIdentity | null
   replay?: StartReplay
   bookmark?: LiveReturn
   trial?: ReturnType<typeof import('../data/rolloverTrial').stage> & { advance: () => void }
@@ -45,7 +45,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   const [data, setData] = useState(initial)
   const [hold, setHold] = useState<Hold>(null)
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null)
-  const [identity, setIdentity] = useState<AuthSession | null>(null)
+  const [identity, setIdentity] = useState<AccountIdentity | null>(null)
   const watcher = useRef<ReturnType<typeof watchIssues> | null>(null)
 
   useEffect(() => {

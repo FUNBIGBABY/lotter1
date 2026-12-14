@@ -10,11 +10,15 @@ type Props = {
   current: Ticket | null
   review: (item: Favorite) => void
   close: () => void
+  personal?: ReturnType<typeof import('./useAccountBook').usePersonalRecords>
 }
 
 // No issue is open. Mount only on demand, with no sheet or draft access.
-export function TrialFavorites({ current, review, close }: Props) {
-  const [library, setLibrary] = useState<Library | null>(null)
+export function TrialFavorites({ current, review, close, personal }: Props) {
+  const [stored, setLibrary] = useState<Library | null>(null)
+  const library = personal ? personal.snapshot.loading ? null : {
+    favorites: personal.favorites, favoritesVersion: 0, sourceId: null,
+  } : stored
   const [form, setForm] = useState<FavoriteForm | null>(null)
   const [undo, setUndo] = useState<readonly Favorite[] | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -23,6 +27,7 @@ export function TrialFavorites({ current, review, close }: Props) {
   const [conflict, setConflict] = useState(false)
 
   useEffect(() => {
+    if (personal) return
     let ignore = false
     readFavorites().then(data => {
       if (!ignore) setLibrary(data)
@@ -30,7 +35,7 @@ export function TrialFavorites({ current, review, close }: Props) {
       if (!ignore) setError('无法读取常用号码，请检查浏览器存储设置后重试。')
     })
     return () => { ignore = true }
-  }, [attempt])
+  }, [attempt, !!personal])
 
   function reload() {
     setForm(null)
@@ -43,6 +48,24 @@ export function TrialFavorites({ current, review, close }: Props) {
 
   async function commit(next: Library | string, removed?: readonly Favorite[]) {
     if (typeof next === 'string') return next
+    if (personal) {
+      const original = form?.page === 'editFavorite' ? form.entry : null
+      if (original && !personal.favorites.some(f => f.id === original.id && f.name === original.name &&
+        f.blue === original.blue && f.reds.join() === original.reds.join())) {
+        return '其他设备已修改这组常用号码，请返回列表核对。'
+      }
+      const deleted = removed?.find(item => !next.favorites.includes(item))
+      if (deleted) {
+        personal.sync.set('favorite', deleted.id, null)
+        setUndo([deleted])
+      } else {
+        const item = original ? next.favorites.find(f => f.id === original.id) : next.favorites.at(-1)
+        if (!item) return '请返回列表核对这组常用号码。'
+        personal.sync.set('favorite', item.id, { name: item.name, reds: item.reds, blue: item.blue })
+        setUndo(null)
+      }
+      return ''
+    }
     setBusy(true)
     setError('')
     try {
@@ -67,6 +90,7 @@ export function TrialFavorites({ current, review, close }: Props) {
   const title = !form ? '常用号码' : form.page === 'favorite' ? '收藏号码' : '编辑常用号码'
   return <Dialog className="book-dialog" title={title} close={close}>
     <div className="dialog-list">
+      {personal?.notice}
       {error && <div role="alert" className="book-warning">
         <p>{error}</p>
         {(!library || conflict) && <button onClick={reload}>重新载入</button>}
@@ -76,7 +100,7 @@ export function TrialFavorites({ current, review, close }: Props) {
         <EditForm form={form} blocked={busy} warning={conflict} back={back} done={back}
           save={(ticket, name) => commit(saveFavorite(library, name, ticket,
             form.page === 'editFavorite' ? form.entry.id : undefined))} /> :
-        <Favorites favorites={library.favorites} current={current} blocked={busy} warning={conflict} trial
+        <Favorites favorites={library.favorites} current={current} blocked={busy} warning={conflict} trial synced={!!personal}
           show={setForm} review={review} remove={id => void commit({
             ...library, favorites: library.favorites.filter(favorite => favorite.id !== id),
           }, library.favorites)}>

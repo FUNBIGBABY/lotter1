@@ -10,7 +10,7 @@ import { toTicket, type Ticket } from './domain/tickets'
 import { BookDialog, BookShelf, type BookView } from './features/BookPanel'
 import { TrialFavorites } from './features/TrialFavorites'
 import { useBook, type BookControls } from './features/useBook'
-import { useAccountBook } from './features/useAccountBook'
+import { useAccountBook, usePersonalRecords } from './features/useAccountBook'
 import { AccountHistory } from './features/AccountHistory'
 import { SelectionBar } from './features/SelectionBar'
 import { usePicker } from './features/usePicker'
@@ -26,6 +26,7 @@ import { replayEnabled } from './replayEnabled'
 const guest = import.meta.env.MODE === 'guest'
 const account = import.meta.env.MODE === 'account'
 const useWorkspaceBook = account ? useAccountBook : useBook
+const useWaitingRecords = account ? usePersonalRecords : () => undefined
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
@@ -67,26 +68,34 @@ export function App({ data, retry, session }: AppProps) {
 
 // Mount the persistent book only for a known issue. A trial must never open another issue's drafts.
 function IssueWorkspace({ data, session }: { data: DrawDataset; session?: IssueSession }) {
-  const controls = useWorkspaceBook(data, session)
-  return <Workspace data={data} controls={controls} session={session} />
+  const controls: BookControls = useWorkspaceBook(data, session)
+  return <Workspace key={controls.remote ? session?.identity?.csrf : 'device'} data={data} controls={controls} session={session} />
 }
 
 function Workspace({ data, controls, retry, session }: AppProps & { controls?: BookControls }) {
   const { history, next, latest } = data
+  const waitingRecords = useWaitingRecords(!next ? session?.identity?.sync : undefined)
   const bookmark = session?.bookmark
   const temporary = !next && bookmark?.temporary?.lastCode === history.at(-1)?.code
     ? bookmark?.temporary : undefined
   const analysis = useAnalysis(history, next?.code ?? null,
-    bookmark && { ...bookmark, marks: temporary?.marks })
-  const { editor } = analysis
+    bookmark && { ...bookmark, marks: temporary?.marks }, controls?.remote?.analysis)
+  const { editor, dispatch: dispatchMarks } = analysis
   const [focus, setFocus] = useState(false)
   const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | 'replay' | null>(null)
   const identity = session?.identity?.csrf
+  const trialOwner = useRef(identity)
+  const [trial, setTrial] = useState(() => temporary?.draft ?? createHistory())
+  const waiting = !next
   useLayoutEffect(() => {
     // An open editor or export preview can contain private numbers from the old session.
-    setPanel(current => typeof current === 'object' ? null : current)
-  }, [identity])
-  const [trial, setTrial] = useState(() => temporary?.draft ?? createHistory())
+    setPanel(current => typeof current === 'object' || current === 'trialFavorites' || current === 'archive' ? null : current)
+    if (waiting && trialOwner.current && trialOwner.current !== identity) {
+      setTrial(createHistory())
+      dispatchMarks({ type: 'load', marks: [] })
+    }
+    trialOwner.current = identity
+  }, [identity, waiting, dispatchMarks])
   const [pastOpen, setPastOpen] = useState(false)
   const saved = controls?.book.picks ?? []
   const [message, setMessage] = useState('')
@@ -196,9 +205,11 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
               <a href="/readonly.html" target="_blank" rel="noopener" className="shrink-0 font-semibold underline underline-offset-4">本机号码单</a>}
             {session.proceed && <button onClick={session.proceed}>继续切期</button>}
           </div>}
-          <PastSheets data={data} controls={controls} session={session} onOpenChange={setPastOpen} />
-          {account && !next && identity &&
-            <AccountHistory key={identity} csrf={identity} history={history} demo={data.source !== 'snapshot'} />}
+          <PastSheets data={data} controls={controls?.remote ? undefined : controls} session={session} onOpenChange={setPastOpen} />
+          {account && !next && identity && <>
+            <AccountHistory key={identity} csrf={identity} history={history} demo={data.source !== 'snapshot'} />
+            {waitingRecords?.notice}
+          </>}
         </>}
 
         <TrendChart analysis={analysis} history={history} next={next} picker={picker}
@@ -241,9 +252,10 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             <button className="primary" disabled={saving || !session?.replay || !history.some(hasResult)}>开始回放</button>
           </form>
         </Dialog>
-      ) : panel === 'archive' ? <AnalysisArchive data={data} close={close}
+      ) : panel === 'archive' ? <AnalysisArchive data={data} close={close} sync={controls?.remote?.analysis ?? waitingRecords?.analysis}
         unsaved={analysis.status === 'unavailable' || analysis.status === 'conflict'} /> :
-        panel === 'trialFavorites' ? <TrialFavorites current={toTicket(picker.draft.pick)} review={review} close={close} /> :
+        panel === 'trialFavorites' ? <TrialFavorites current={toTicket(picker.draft.pick)} review={review} close={close}
+          personal={waitingRecords} /> :
           typeof panel === 'string' && <PreviewDialog panel={panel} data={data} close={close} />}
       {bookProps && panel && typeof panel !== 'string' && <BookDialog {...bookProps} view={panel} close={close} />}
     </div>

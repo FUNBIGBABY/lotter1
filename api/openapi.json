@@ -86,6 +86,106 @@
         "title": "AccountSheet",
         "type": "object"
       },
+      "AddPickInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "blue": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Blue",
+            "type": "integer"
+          },
+          "draft_version": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "同时确认并清除指定版本的账号草稿",
+            "title": "Draft Version"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "mixed",
+              "random"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "title": "Reds",
+            "type": "array"
+          },
+          "request_id": {
+            "description": "本次操作的唯一编号，重试时保持不变",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reds",
+          "blue",
+          "origin",
+          "request_id",
+          "base_version"
+        ],
+        "title": "AddPickInput",
+        "type": "object"
+      },
+      "AnalysisInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "request_id": {
+            "description": "本次操作的唯一编号，重试时保持不变",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncAnalysis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "base_version",
+          "value"
+        ],
+        "title": "AnalysisInput",
+        "type": "object"
+      },
       "AuthFailure": {
         "additionalProperties": false,
         "properties": {
@@ -171,6 +271,40 @@
         "title": "CodeSent",
         "type": "object"
       },
+      "DraftInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "request_id": {
+            "description": "本次操作的唯一编号，重试时保持不变",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "base_version",
+          "value"
+        ],
+        "title": "DraftInput",
+        "type": "object"
+      },
       "Draws": {
         "additionalProperties": false,
         "properties": {
@@ -238,6 +372,37 @@
         "title": "EmailInput",
         "type": "object"
       },
+      "Exclusions": {
+        "additionalProperties": false,
+        "properties": {
+          "blues": {
+            "items": {
+              "maximum": 16.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 15,
+            "title": "Blues",
+            "type": "array"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 27,
+            "title": "Reds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reds",
+          "blues"
+        ],
+        "title": "Exclusions",
+        "type": "object"
+      },
       "Failure": {
         "additionalProperties": false,
         "properties": {
@@ -255,6 +420,40 @@
           "error"
         ],
         "title": "Failure",
+        "type": "object"
+      },
+      "FavoriteInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "request_id": {
+            "description": "本次操作的唯一编号，重试时保持不变",
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncFavorite"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "base_version",
+          "value"
+        ],
+        "title": "FavoriteInput",
         "type": "object"
       },
       "HistoryIssue": {
@@ -684,6 +883,40 @@
         "title": "ReplayTarget",
         "type": "object"
       },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "blue": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blue"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "title": "Reds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reds",
+          "blue"
+        ],
+        "title": "Selection",
+        "type": "object"
+      },
       "SessionStatus": {
         "additionalProperties": false,
         "properties": {
@@ -960,6 +1193,392 @@
           "history_count"
         ],
         "title": "State",
+        "type": "object"
+      },
+      "SyncAnalysis": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "endCode": {
+            "pattern": "^[0-9]+$",
+            "title": "Endcode",
+            "type": "string"
+          },
+          "marks": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "circle": "#/components/schemas/SyncCircle",
+                  "line": "#/components/schemas/SyncLine"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SyncCircle"
+                },
+                {
+                  "$ref": "#/components/schemas/SyncLine"
+                }
+              ]
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Marks",
+            "type": "array"
+          },
+          "startCode": {
+            "pattern": "^[0-9]+$",
+            "title": "Startcode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startCode",
+          "endCode",
+          "connected",
+          "marks"
+        ],
+        "title": "SyncAnalysis",
+        "type": "object"
+      },
+      "SyncAnalysisRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "endCode": {
+            "pattern": "^[0-9]+$",
+            "title": "Endcode",
+            "type": "string"
+          },
+          "marks": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "circle": "#/components/schemas/SyncCircle",
+                  "line": "#/components/schemas/SyncLine"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SyncCircle"
+                },
+                {
+                  "$ref": "#/components/schemas/SyncLine"
+                }
+              ]
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Marks",
+            "type": "array"
+          },
+          "startCode": {
+            "pattern": "^[0-9]+$",
+            "title": "Startcode",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "服务器保存时间，Unix 毫秒",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Updatedat",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "startCode",
+          "endCode",
+          "connected",
+          "marks",
+          "updatedAt"
+        ],
+        "title": "SyncAnalysisRecord",
+        "type": "object"
+      },
+      "SyncChange": {
+        "additionalProperties": false,
+        "properties": {
+          "entity": {
+            "enum": [
+              "draft",
+              "favorite",
+              "analysis",
+              "sheet"
+            ],
+            "title": "Entity",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncDraft"
+              },
+              {
+                "$ref": "#/components/schemas/SyncFavorite"
+              },
+              {
+                "$ref": "#/components/schemas/SyncAnalysisRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "删除和号码单通知返回 null，号码单详情另行读取",
+            "title": "Value"
+          },
+          "version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entity",
+          "key",
+          "version",
+          "removed",
+          "value"
+        ],
+        "title": "SyncChange",
+        "type": "object"
+      },
+      "SyncCircle": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/SyncPoint"
+          },
+          "id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "circle",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "a"
+        ],
+        "title": "SyncCircle",
+        "type": "object"
+      },
+      "SyncDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded": {
+            "$ref": "#/components/schemas/Exclusions"
+          },
+          "locked": {
+            "$ref": "#/components/schemas/Selection"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "mixed",
+              "random"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "pick": {
+            "$ref": "#/components/schemas/Selection"
+          }
+        },
+        "required": [
+          "origin",
+          "pick",
+          "locked",
+          "excluded"
+        ],
+        "title": "SyncDraft",
+        "type": "object"
+      },
+      "SyncFavorite": {
+        "additionalProperties": false,
+        "properties": {
+          "blue": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Blue",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "title": "Reds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "reds",
+          "blue"
+        ],
+        "title": "SyncFavorite",
+        "type": "object"
+      },
+      "SyncLine": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/SyncPoint"
+          },
+          "b": {
+            "$ref": "#/components/schemas/SyncPoint"
+          },
+          "id": {
+            "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "line",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "a",
+          "b"
+        ],
+        "title": "SyncLine",
+        "type": "object"
+      },
+      "SyncPage": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SyncChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "cursor": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Cursor",
+            "type": "integer"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "reset": {
+            "title": "Reset",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request_id",
+          "cursor",
+          "reset",
+          "more",
+          "changes"
+        ],
+        "title": "SyncPage",
+        "type": "object"
+      },
+      "SyncPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9]+$",
+            "title": "Code",
+            "type": "string"
+          },
+          "color": {
+            "enum": [
+              "red",
+              "blue"
+            ],
+            "title": "Color",
+            "type": "string"
+          },
+          "n": {
+            "maximum": 33.0,
+            "minimum": 1.0,
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "color",
+          "n"
+        ],
+        "title": "SyncPoint",
+        "type": "object"
+      },
+      "SyncReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/SyncChange"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "revision",
+          "replayed",
+          "change"
+        ],
+        "title": "SyncReceipt",
         "type": "object"
       },
       "VerifyInput": {
@@ -1413,6 +2032,420 @@
         "summary": "读取同版本历史，含起止期和待核验期"
       }
     },
+    "/api/v1/me/analyses/{issue}": {
+      "put": {
+        "operationId": "putAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "title": "Issue",
+              "type": "string"
+            }
+          },
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按目标期保存分析，传 null 清空"
+      }
+    },
+    "/api/v1/me/changes": {
+      "get": {
+        "operationId": "getChanges",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "按账号版本读取变化，首次或旧游标返回完整记录"
+      }
+    },
+    "/api/v1/me/drafts/{issue}": {
+      "put": {
+        "operationId": "putDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "title": "Issue",
+              "type": "string"
+            }
+          },
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "保存本期账号草稿，传 null 清空"
+      }
+    },
+    "/api/v1/me/favorites/{favorite_id}": {
+      "put": {
+        "operationId": "putFavorite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "favorite_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$",
+              "title": "Favorite Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "保存常用号码，传 null 删除"
+      }
+    },
     "/api/v1/me/history": {
       "get": {
         "operationId": "getHistory",
@@ -1664,7 +2697,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PickInput"
+                "$ref": "#/components/schemas/AddPickInput"
               }
             }
           },

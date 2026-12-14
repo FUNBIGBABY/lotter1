@@ -250,6 +250,8 @@ export function useBook(dataset: DrawDataset, session?: IssueSession) {
 export type BookControls = ReturnType<typeof useBook> & {
   destinations?: ReactNode
   remote?: {
+    analysis: import('./useAnalysis').AnalysisSync
+    syncNotice?: ReactNode
     title: string
     confirmLabel: string
     info: string

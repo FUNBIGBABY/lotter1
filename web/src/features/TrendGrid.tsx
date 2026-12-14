@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import { ArrowDownToLine, MousePointerClick, PenLine } from 'lucide-react'
+import { newId } from '../domain/book'
 import { buildLines, canForecast, columns, countHits, empty, pickerHeight, type Selection } from '../domain/chart'
 import { excludedBall, lockedBall, type Picker } from './usePicker'
 import { LockBadge, PickerTools, PickRules } from './PickerTools'
@@ -228,8 +229,7 @@ export function TrendGrid(props: GridProps) {
       return
     }
     setHover(null)
-    const id = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-')
-    dispatch({ type: 'draw', point, id })
+    dispatch({ type: 'draw', point, id: newId() })
   }
 
   return (

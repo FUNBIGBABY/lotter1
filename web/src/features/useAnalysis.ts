@@ -1,15 +1,21 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { AnalysisConflictError, readAnalysis, writeAnalysis } from '../data/markStore'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { AnalysisConflictError, readAnalysis, writeAnalysis, type Analysis } from '../data/markStore'
 import type { Draw } from '../domain/draw'
-import { markReducer, newEditor, projectMarks, trialTarget, type Mark } from '../domain/marks'
+import { markReducer, newEditor, projectMarks, sameMarks, trialTarget, type Mark } from '../domain/marks'
 import { recent, type Range } from './RangeMenu'
 
 type SaveStatus = 'temporary' | 'loading' | 'ready' | 'saving' | 'saved' | 'unavailable' | 'conflict'
 
 export type ChartView = { startCode: string | null; endCode: string | null; connected: boolean }
+export type AnalysisSync = {
+  loading: boolean
+  status: 'ready' | 'saving' | 'offline' | 'conflict'
+  records: readonly (Analysis & { updatedAt: number })[]
+  save: (record: Analysis) => void
+}
 
 export function useAnalysis(draws: readonly Draw[], scope: string | null | { replay: string },
-  initial?: ChartView & { marks?: readonly Mark[] }) {
+  initial?: ChartView & { marks?: readonly Mark[] }, sync?: AnalysisSync) {
   // A replay has a real target code for drawing but never opens the live mark store.
   const replay = scope !== null && typeof scope === 'object'
   const issue = replay ? null : scope
@@ -29,14 +35,48 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
   const [connected, setConnected] = useState(initial?.connected ?? true)
   const history = useMemo(() => draws.slice(range.start, range.end + 1), [draws, range])
   const [editor, dispatch] = useReducer(markReducer, undefined, () => newEditor(issue ? [] : initial?.marks))
-  const [status, setStatus] = useState<SaveStatus>(issue ? 'loading' : 'temporary')
+  const [localStatus, setStatus] = useState<SaveStatus>(issue ? 'loading' : 'temporary')
+  const remote = issue ? sync : undefined
+  const record = remote?.records.find(item => item.target === issue) ?? null
+  const status: SaveStatus = !remote ? localStatus : remote.loading ? 'loading'
+    : remote.status === 'offline' ? 'unavailable' : remote.status === 'ready'
+      ? editor.marks.length ? 'saved' : 'ready' : remote.status
   // A live bookmark takes priority over the older range attached to saved marks.
   const viewChanged = useRef(!!initial)
   const lastSnapshot = useRef(editor.marks)
   const queue = useRef(Promise.resolve<number | null>(0))
 
+  // Keep an account editor entirely separate from the visitor's IndexedDB
+  // queue. A change that originated here is staged before a server update can
+  // reset the editor. Only new server content may invalidate undo and redo.
+  const priorMarks = useRef(editor.marks)
+  const received = useRef<Analysis | null | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!remote || !issue || remote.loading) return
+    const marks = editor.marks
+    const edited = priorMarks.current !== marks && lastSnapshot.current !== marks
+    priorMarks.current = marks
+    if (edited) {
+      lastSnapshot.current = marks
+      remote.save({ target: issue, version: received.current?.version ?? 0, marks, connected,
+        startCode: history[0].code, endCode: history[history.length - 1].code })
+      return
+    }
+    if (received.current === record || (received.current !== undefined && remote.status !== 'ready')) return
+    received.current = record
+    const incoming = record?.marks ?? []
+    if (sameMarks(marks, incoming)) return
+    lastSnapshot.current = incoming
+    dispatch({ type: 'sync', marks: incoming })
+    if (record && !viewChanged.current && !editor.start) {
+      setBounds({ startCode: record.startCode, endCode: record.endCode })
+      setConnected(record.connected)
+    }
+  }, [remote, record, editor.marks, editor.start, issue, connected, history])
+
+  const local = !!issue && !remote
   useEffect(() => {
-    if (!issue) return
+    if (!issue || !local) return
     let ignore = false
     setStatus('loading')
     const restore = (marks: readonly Mark[]) => {
@@ -59,12 +99,12 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
       setStatus('unavailable')
     })
     return () => { ignore = true }
-  }, [issue])
+  }, [issue, local])
 
   // Capture the view at edit time. Browsing a different range alone must not replace the analysis.
   useEffect(() => {
     const marks = editor.marks
-    if (!issue || lastSnapshot.current === marks || status === 'loading') return
+    if (!local || !issue || lastSnapshot.current === marks || status === 'loading') return
     lastSnapshot.current = marks
     if (status === 'unavailable' || status === 'conflict') return
     const startCode = history[0].code
@@ -86,7 +126,7 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
       }
     })
     queue.current = next
-  }, [connected, editor.marks, history, status, issue, draws])
+  }, [connected, editor.marks, history, status, issue, draws, local])
 
   const visible = useMemo(() => editor.hidden ? [] : projectMarks(editor.marks, history, target),
     [editor.hidden, editor.marks, history, target])
@@ -103,7 +143,8 @@ export function useAnalysis(draws: readonly Draw[], scope: string | null | { rep
     setConnected(value)
   }
 
-  return { editor, dispatch, visible, status, history, range, connected, changeRange, changeView, target, replay }
+  return { editor, dispatch, visible, status, history, range, connected, changeRange, changeView, target, replay,
+    account: !!remote }
 }
 
 export type AnalysisControls = ReturnType<typeof useAnalysis>

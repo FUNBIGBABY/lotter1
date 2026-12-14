@@ -42,7 +42,9 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         add_auth_routes(api, auth)
     if sheets is not None:
         from .sheets import add_sheet_routes
+        from .sync_http import add_sync_routes
         add_sheet_routes(api, auth, sheets)
+        add_sync_routes(api, auth, sheets)
 
     def problem(request: Request, exc: ApiError) -> JSONResponse:
         body = Failure(request_id=request.state.request_id, error=exc.problem)

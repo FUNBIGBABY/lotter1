@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { previewHistory, previewNext } from '../data/preview'
-import { eraseTarget, isMark, markReducer, newEditor, projectMarks, type Mark, type Point } from './marks'
+import { eraseTarget, isMark, markReducer, newEditor, projectMarks, sameMarks, type Mark, type Point } from './marks'
 
 const a: Point = { code: '2026139', color: 'red', n: 8 }
 const b: Point = { code: '2026141', color: 'red', n: 16 }
@@ -11,6 +11,13 @@ const draw = (point: Point, id: string) => ({ type: 'draw' as const, point, id }
 const history = previewHistory.slice(-4)
 
 describe('按期定位', () => {
+  it('回执重排不会重置撤销栈，不同编号或端点仍算作外部更改', () => {
+    expect(sameMarks([circle, line], [structuredClone(line), structuredClone(circle)])).toBe(true)
+    expect(sameMarks([circle], [{ ...circle, id: '3' }])).toBe(false)
+    expect(sameMarks([line], [{ ...line, b: c }])).toBe(false)
+    expect(sameMarks([circle, line], [line])).toBe(false)
+  })
+
   it('区分红蓝、期号、下一期及不完整端点', () => {
     const marks: Mark[] = [circle, line, { ...line, id: '3', b: c }]
     const all = projectMarks(marks, history, previewNext.code)
@@ -40,6 +47,17 @@ describe('按期定位', () => {
 })
 
 describe('标记工具', () => {
+  it('另一台设备的更改保留当前工具和连线起点，清除已过期的撤销记录', () => {
+    let state = markReducer(newEditor(), { type: 'tool', tool: 'circle' })
+    state = markReducer(state, draw(a, 'a'))
+    state = markReducer(state, { type: 'tool', tool: 'line' })
+    state = markReducer(state, draw(b, 'b'))
+    expect(state.undo).toHaveLength(1)
+    const fresh = markReducer(state, { type: 'sync', marks: [circle] })
+    expect(fresh).toMatchObject({ tool: 'line', start: b, marks: [circle], undo: [], redo: [] })
+    expect(markReducer(fresh, draw(c, 'c')).marks).toEqual([circle, { kind: 'line', id: 'c', a: b, b: c }])
+  })
+
   it('重复圈号取消，对同一列不同期的标记无影响', () => {
     let s = markReducer(newEditor(), { type: 'tool', tool: 'circle' })
     s = markReducer(s, draw(a, '1'))

@@ -4,6 +4,7 @@ dist-guest/
 dist-replay/
 dist-account/
 dist-sheets/
+dist-sync/
 .vite/
 *.tsbuildinfo
 .env

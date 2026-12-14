@@ -16,11 +16,13 @@ Version = Annotated[int, Field(ge=0, le=2**53 - 1)]
 ERRORS = {
     "ISSUE_CLOSED": (409, "该期已不能修改，请刷新期次。"),
     "SCHEDULE_UNKNOWN": (409, "期次安排尚未核实，请刷新期次。"),
-    "VERSION_CONFLICT": (409, "号码单已更新，请重新核对后再保存。"),
+    "VERSION_CONFLICT": (409, "账号记录已更新，请重新核对后再保存。"),
+    "DRAFT_CONFLICT": (409, "草稿已变化，请重新核对号码后再确认。"),
     "REQUEST_REUSED": (409, "该请求编号已用于其他操作，请重新核对号码单。"),
     "DUPLICATE_PICK": (409, "本期号码单中已有这注号码。"),
     "PICK_NOT_FOUND": (404, "找不到这注号码，请刷新号码单。"),
     "INVALID_PICK": (422, "请检查号码和请求参数。"),
+    "INVALID_SYNC": (422, "请检查同步记录和请求参数。"),
     "SHEET_UNAVAILABLE": (503, "账号号码单暂不可用，请稍后重试。"),
 }
 
@@ -44,6 +46,10 @@ class SheetMutation(Model):
 
 class PickInput(SheetMutation, PickFields):
     pass
+
+
+class AddPickInput(PickInput):
+    draft_version: Revision | None = Field(default=None, description="同时确认并清除指定版本的账号草稿")
 
 
 class AccountPick(PickFields):
@@ -90,25 +96,26 @@ def sheet_failure(request: Request, exc: SheetError) -> JSONResponse:
     return JSONResponse(body.model_dump(mode="json", exclude_none=True), status)
 
 
+def account(auth: AuthService | None, sheets: SheetStore | None, request: Request, csrf: str,
+            *, allowed: tuple[str, ...] = ()) -> tuple[SheetStore, UUID]:
+    if auth is None or sheets is None:
+        raise SheetError("SHEET_UNAVAILABLE")
+    query = request.query_params
+    if any(key not in allowed for key in query) or len(query.multi_items()) != len(query):
+        raise AuthError("INVALID_QUERY")
+    user, _ = auth.inspect(request, csrf, account=True)
+    return sheets, user.user_id
+
+
 def add_sheet_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore | None) -> None:
     app.add_exception_handler(SheetError, sheet_failure)
     router = APIRouter(prefix="/api/v1/me", responses={
         status: {"model": AuthFailure} for status in (403, 404, 409, 422, 500, 503)
     })
 
-    def account(request: Request, csrf: str, *, history: bool = False) -> tuple[SheetStore, UUID]:
-        if auth is None or sheets is None:
-            raise SheetError("SHEET_UNAVAILABLE")
-        query = request.query_params
-        allowed = {"before", "limit"} if history else set()
-        if set(query) - allowed or len(query.multi_items()) != len(query):
-            raise AuthError("INVALID_QUERY")
-        user, _ = auth.inspect(request, csrf, account=True)
-        return sheets, user.user_id
-
     @router.get("/issues/{issue}", operation_id="getSheet", summary="读取账号指定期次的号码单")
     def get_sheet(issue: Code, request: Request, x_csrf_token: CsrfHeader) -> SheetResponse:
-        store, user_id = account(request, x_csrf_token)
+        store, user_id = account(auth, sheets, request, x_csrf_token)
         return SheetResponse(request_id=request.state.request_id, **store.get(user_id, issue))
 
     @router.get("/history", operation_id="getHistory", summary="按期倒序读取有正式选注的已截止期次")
@@ -116,18 +123,18 @@ def add_sheet_routes(app: FastAPI, auth: AuthService | None, sheets: SheetStore 
                 limit: Annotated[int, Query(ge=1, le=100)] = 20) -> SheetHistory:
         if request.query_params.get("limit", str(limit)) != str(limit):
             raise AuthError("INVALID_QUERY")
-        store, user_id = account(request, x_csrf_token, history=True)
+        store, user_id = account(auth, sheets, request, x_csrf_token, allowed=("before", "limit"))
         result = store.history(user_id, before=before, limit=limit)
         return SheetHistory(request_id=request.state.request_id, **result)
 
     def write(request: Request, csrf: str, issue: str, action: str,
               body: SheetMutation, pick_id: UUID | None = None) -> SheetReceipt:
-        store, user_id = account(request, csrf)
-        result = store.write(user_id, issue, action=action, pick_id=pick_id, **body.model_dump())
+        store, user_id = account(auth, sheets, request, csrf)
+        result = store.write(user_id, issue, action=action, pick_id=pick_id, **body.model_dump(exclude_none=True))
         return SheetReceipt(request_id=request.state.request_id, **result)
 
     @router.post("/issues/{issue}/picks", operation_id="addPick", summary="确认一注号码")
-    def add(issue: Code, body: PickInput, request: Request, x_csrf_token: CsrfHeader) -> SheetReceipt:
+    def add(issue: Code, body: AddPickInput, request: Request, x_csrf_token: CsrfHeader) -> SheetReceipt:
         return write(request, x_csrf_token, issue, "add", body)
 
     @router.put("/issues/{issue}/picks/{pick_id}", operation_id="editPick", summary="截止前修改一注号码")

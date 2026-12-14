@@ -125,13 +125,14 @@ type FavoriteProps = {
   blocked: boolean
   warning: boolean
   trial?: boolean
+  synced?: boolean
   show: (form: FavoriteForm) => void
   review: (item: Favorite) => void
   remove: (id: string) => void
   children?: ReactNode
 }
 
-export function Favorites({ favorites, current, show, review, remove, blocked, warning, trial, children }: FavoriteProps) {
+export function Favorites({ favorites, current, show, review, remove, blocked, warning, trial, synced, children }: FavoriteProps) {
   return <>
     <div className="book-head">
       <p>共 {favorites.length} 组 · 使用后填入{trial ? '临时试选' : '草稿'}</p>
@@ -157,7 +158,9 @@ export function Favorites({ favorites, current, show, review, remove, blocked, w
       </div>
     })}
     {!favorites.length && <p className="library-empty">还没有常用号码。可以直接新增，也可以收藏选满的一组号码。</p>}
-    <p className="library-note">常用号码可跨期使用，仅保存在当前浏览器。清除网站数据后无法找回。</p>
+    <p className="library-note">{import.meta.env.MODE === 'account' && synced
+      ? '常用号码随账号同步。使用时复制到草稿，不会改动原收藏。'
+      : '常用号码可跨期使用，仅保存在当前浏览器。清除网站数据后无法找回。'}</p>
   </>
 }
 
@@ -229,6 +232,12 @@ export function BookDialog({ view: requested, close, ...props }: Props & { view:
         : form.entry.origin === 'manual' ? 'manual' : 'mixed'
       return controls.edit({ ...ticket, origin, id: form.entry.id })
     }
+    if (form.page === 'editFavorite' && controls.remote) {
+      const current = book.favorites.find(f => f.id === form.entry.id)
+      if (!current || current.name !== form.entry.name || format(current) !== format(form.entry)) {
+        return Promise.resolve('其他设备已修改这组常用号码。请先复制输入内容，返回列表核对后再编辑。')
+      }
+    }
     return controls.favorite(name, ticket, form.page === 'editFavorite' ? form.entry.id : undefined)
   }
   if (view.page === 'export') return <Dialog className="export-dialog" title={titles.export} close={close}>
@@ -238,6 +247,7 @@ export function BookDialog({ view: requested, close, ...props }: Props & { view:
     {!guest && view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
+        {controls.remote?.syncNotice}
         {(view.page === 'tickets' || view.page === 'edit') && controls.remote?.notice}
         {controls.readonly && (view.page === 'tickets' || view.page === 'edit') &&
           <div className="book-warning" role="alert">第 {book.code} 期已截止或待核实，号码单只读，仍可导出。</div>}
@@ -256,7 +266,7 @@ export function BookDialog({ view: requested, close, ...props }: Props & { view:
         </>}
         {view.page === 'favorites' && <>
           <button className="book-back" onClick={back}>返回号码单</button>
-          <Favorites favorites={book.favorites} current={toTicket(controls.history.present.pick)} show={show}
+          <Favorites favorites={book.favorites} current={toTicket(controls.history.present.pick)} show={show} synced={!!controls.remote}
             review={props.review} blocked={controls.blocked} warning={warning}
             remove={id => controls.remove(id, 'favorites')}>
             <UndoRemoval controls={controls} favorites />

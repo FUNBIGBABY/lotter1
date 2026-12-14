@@ -5,8 +5,9 @@ from __future__ import annotations
 import hmac
 import json
 from contextlib import contextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from .db_pool import account_transaction, make_pool
 
@@ -18,6 +19,47 @@ class SheetError(Exception):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+def primary_draft(user_id: UUID, code: str) -> UUID:
+    # A stable slot serializes simultaneous first saves. Future imports can use
+    # other IDs for the same issue without replacing this draft.
+    return uuid5(user_id, "draft:" + code)
+
+
+def begin_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes) -> tuple[int, datetime | None]:
+    """Return the next locked revision, or the revision and timestamp of a retry."""
+    account = conn.execute("SELECT sync_version FROM shicai.app_user WHERE id=%s FOR UPDATE",
+                           (user_id,)).fetchone()
+    if not account:
+        raise SheetError("SHEET_UNAVAILABLE")
+    receipt = conn.execute("""
+        SELECT payload_mac, revision, accepted_at FROM shicai.write_receipt
+        WHERE user_id=%s AND request_id=%s
+    """, (user_id, request_id)).fetchone()
+    if receipt:
+        if not hmac.compare_digest(receipt[0], mac):
+            raise SheetError("REQUEST_REUSED")
+        return receipt[1], receipt[2]
+    if account[0] >= 2**53 - 1:
+        raise SheetError("SHEET_UNAVAILABLE")
+    return account[0] + 1, None
+
+
+def finish_write(conn: Connection, user_id: UUID, request_id: UUID, mac: bytes,
+                 revision: int, accepted_at: datetime, events: list[tuple[str, str, bool]]) -> None:
+    # All entities affected by one operation share a revision and a receipt.
+    conn.execute("UPDATE shicai.app_user SET sync_version=%s WHERE id=%s", (revision, user_id))
+    with conn.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO shicai.change_log(user_id, revision, entity, entity_key, removed)
+            VALUES (%s, %s, %s, %s, %s)
+        """, [(user_id, revision, entity, key, removed) for entity, key, removed in events])
+    conn.execute("""
+        INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity,
+                                         entity_key, revision, accepted_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+    """, (user_id, request_id, mac, events[0][0], events[0][1], revision, accepted_at))
 
 
 def _validate(action, request_id, base_version, pick_id, reds, blue, origin):
@@ -112,6 +154,10 @@ class SheetStore:
     def close(self) -> None:
         self._pool.close()
 
+    def payload_mac(self, scope: bytes, fields: list) -> bytes:
+        payload = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+        return hmac.digest(self._secret, scope + b"\0" + payload, "sha256")
+
     @contextmanager
     def _transaction(self, user_id):
         import psycopg
@@ -155,29 +201,34 @@ class SheetStore:
 
     def write(self, user_id: UUID, code: str, *, action: str, request_id: UUID, base_version: int,
               pick_id: UUID | None = None, reds: list[int] | None = None, blue: int | None = None,
-              origin: str | None = None) -> dict:
+              origin: str | None = None, draft_version: int | None = None) -> dict:
         _validate(action, request_id, base_version, pick_id, reds, blue, origin)
-        payload = json.dumps([str(user_id), code, action, base_version, str(pick_id), reds, blue, origin],
-                             separators=(",", ":")).encode()
-        mac = hmac.digest(self._secret, b"sheet\0" + payload, "sha256")
+        fields = [str(user_id), code, action, base_version, str(pick_id), reds, blue, origin]
+        # Preserve existing receipt digests for confirmations without a draft.
+        if draft_version is not None:
+            if action != "add" or type(draft_version) is not int or not 0 < draft_version < 2**53:
+                raise SheetError("INVALID_PICK")
+            fields.append(draft_version)
+        mac = self.payload_mac(b"sheet", fields)
         with self._transaction(user_id) as conn:
-            account = conn.execute("SELECT sync_version FROM shicai.app_user WHERE id=%s FOR UPDATE",
-                                   (user_id,)).fetchone()
-            if not account:
-                raise SheetError("SHEET_UNAVAILABLE")
-            receipt = conn.execute("""
-                SELECT payload_mac, revision, accepted_at FROM shicai.write_receipt
-                WHERE user_id=%s AND request_id=%s
-            """, (user_id, request_id)).fetchone()
+            revision, receipt = begin_write(conn, user_id, request_id, mac)
             if receipt:
-                if not hmac.compare_digest(receipt[0], mac):
-                    raise SheetError("REQUEST_REUSED")
-                return dict(sheet=_read(conn, user_id, code), accepted_at=receipt[2], revision=receipt[1],
+                return dict(sheet=_read(conn, user_id, code), accepted_at=receipt, revision=revision,
                             replayed=True)
 
-            if account[0] >= 2**53 - 1:
-                raise SheetError("SHEET_UNAVAILABLE")
             position = _prepare(conn, user_id, code, base_version, pick_id, reds, blue)
+            events = [("sheet", code, False)]
+            if draft_version is not None:
+                # Delete before sampling the cutoff so any wait on the draft
+                # row also counts. A failed confirmation rolls this back.
+                consumed = conn.execute("""
+                    DELETE FROM shicai.draft WHERE user_id=%s AND id=%s AND code=%s AND version=%s
+                        AND reds=%s::integer[] AND blue=%s AND origin=%s
+                    RETURNING id
+                """, (user_id, primary_draft(user_id, code), code, draft_version, reds, blue, origin)).fetchone()
+                if not consumed:
+                    raise SheetError("DRAFT_CONFLICT")
+                events.append(("draft", code, True))
             accepted = _accept(conn, user_id, code)
             if action == "add":
                 conn.execute("""
@@ -192,16 +243,5 @@ class SheetStore:
             else:
                 conn.execute("DELETE FROM shicai.pick WHERE user_id=%s AND code=%s AND id=%s",
                              (user_id, code, pick_id))
-            revision = conn.execute("""
-                UPDATE shicai.app_user SET sync_version=sync_version+1 WHERE id=%s RETURNING sync_version
-            """, (user_id,)).fetchone()[0]
-            conn.execute("""
-                INSERT INTO shicai.change_log(user_id, revision, entity, entity_key, removed)
-                VALUES (%s, %s, 'sheet', %s, false)
-            """, (user_id, revision, code))
-            conn.execute("""
-                INSERT INTO shicai.write_receipt(user_id, request_id, payload_mac, entity,
-                                                 entity_key, revision, accepted_at)
-                VALUES (%s, %s, %s, 'sheet', %s, %s, %s)
-            """, (user_id, request_id, mac, code, revision, accepted))
+            finish_write(conn, user_id, request_id, mac, revision, accepted, events)
             return dict(sheet=_read(conn, user_id, code), accepted_at=accepted, revision=revision, replayed=False)

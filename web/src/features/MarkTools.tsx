@@ -67,8 +67,12 @@ export function MarkTools({ analysis }: { analysis: AnalysisControls }) {
   }, [dispatch, tool, start])
 
   const warning = status === 'unavailable' || status === 'conflict'
+  const label = import.meta.env.MODE === 'account' && analysis.account ? {
+    ...statusLabel, ready: '标记自动同步到账号', saving: '同步中…', saved: '已同步到账号',
+    unavailable: '标记待同步，请保持页面打开', conflict: '标记有冲突，请选择要保留的版本',
+  }[status] : statusLabel[status]
   if (!tool) return warning && (marks.length > 0 || editor.undo.length > 0)
-    ? <div className="mark-warning" role="alert">{statusLabel[status]}</div> : null
+    ? <div className="mark-warning" role="alert">{label}</div> : null
 
   const toggle = hidden ? '显示标记' : '隐藏标记'
   return (
@@ -97,7 +101,7 @@ export function MarkTools({ analysis }: { analysis: AnalysisControls }) {
       </div>
       <div className={'mark-save' + (warning ? ' warning' : '')} aria-live="polite">
         {!warning && !hidden && marks.length > visible.length && <span>{marks.length - visible.length} 个在范围外 · </span>}
-        {analysis.replay ? '标记仅用于本期回放' : statusLabel[status]}
+        {analysis.replay ? '标记仅用于本期回放' : label}
       </div>
       <button type="button" aria-label="完成标记" className="finish-marks"
         onClick={() => dispatch({ type: 'tool', tool: null })}><Check size={16} />完成</button>

@@ -133,18 +133,18 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
                    (SELECT count(*) FROM shicai.favorite), (SELECT count(*) FROM shicai.analysis),
                    (SELECT count(*) FROM shicai.pick)
         """).fetchone()
-        expected = (2, 0, 1, 0, 0, 0, 5) if sheets else (2, 0, 0, 0, 0, 0, 0)
+        expected = (2, 0, 1, 2, 1, 2, 5) if sheets else (2, 0, 0, 0, 0, 0, 0)
         if counts != expected:
             raise RuntimeError("Unexpected session or private data remaining after the trial")
     if sheets:
-        print(f"{browser} OK: A21, 2 accounts, 0 active sessions, 1 sheet, 5 picks")
+        print(f"{browser} OK: A14/A21/A23, 2 accounts, 0 sessions, 1 sheet, 5 picks, 2 drafts, 1 favorite, 2 analyses")
     else:
         print(f"{browser} OK: A16, 2 accounts, 0 active sessions, 0 uploads")
 
 
 def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = None):
     browser = check or check_sheets
-    public = WEB / "dist-sheets"
+    public = WEB / "dist-sync"
     if not (public / "index.html").is_file() or public.is_symlink():
         raise RuntimeError("Build the trial first with npm --prefix web run build:account")
     with socket.socket() as sock, temporary_postgres(pg_bin) as cluster:
@@ -202,8 +202,8 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", required=True, type=Path)
-    parser.add_argument("--port", type=int, default=5187)
+    parser.add_argument("--port", type=int, default=5188)
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check", choices=("chrome", "webkit"), help="Run the A16 browser checks and exit")
-    checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Run the A21 browser checks and exit")
+    checks.add_argument("--check-sheets", choices=("chrome", "webkit"), help="Check account sheets and sync")
     run(**vars(parser.parse_args()))

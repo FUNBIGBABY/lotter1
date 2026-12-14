@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
+import { savePersonal, checkReconnect, checkArchive, synced } from './check-sync.mjs'
 
 const [engine, origin, inbox] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -39,13 +40,13 @@ async function device(width) {
     if (url.origin !== origin && url.protocol.startsWith('http')) errors.push('unexpected origin')
     if (!url.pathname.startsWith('/api/v1/me/')) return
     if (!req.headers()['x-csrf-token']) errors.push('missing session binding')
-    if (req.method() !== 'GET') writes.push({ method: req.method(), data: req.postDataJSON() })
+    if (req.method() !== 'GET' && url.pathname.includes('/picks')) writes.push({ method: req.method(), data: req.postDataJSON() })
   })
   await p.goto(origin)
   await expect(row(p)).toHaveAttribute('data-code', '2026142')
   return p
 }
-async function login(p, address, isNew) {
+async function login(p, address, isNew, hasLocalDraft = false) {
   await button(p, '登录').click()
   await p.getByLabel('邮箱', { exact: true }).fill(address + '@example.invalid')
   await button(p, '获取验证码').click()
@@ -54,7 +55,7 @@ async function login(p, address, isNew) {
   await code.fill((await readFile(inbox, 'utf8')).trim().split(/\r?\n/)[1])
   await button(p, '验证并继续').click()
   if (isNew) await button(p, '确认创建账号').click()
-  await ready(p)
+  if (!hasLocalDraft) await ready(p)
 }
 async function logout(p) {
   await button(p, '我的账号').click()
@@ -79,12 +80,15 @@ try {
   await expect(tickets(desk)).toHaveCount(1)
   const original = await tickets(desk).locator('.ball').allTextContents()
   await row(desk).locator('[data-ball="red-3"]').click()
-  await login(desk, 'alice', true)
-  await expect(tickets(desk)).toHaveCount(0)
+  await login(desk, 'alice', true, true)
+  await expect(button(desk, '本机号码单')).toHaveAttribute('aria-pressed', 'true')
   await expect(draft(desk)).toHaveText(['03'])
-  await button(desk, '本机号码单').click()
   await expect(tickets(desk).locator('.ball')).toHaveText(original)
   await button(desk, '账号号码单').click()
+  await ready(desk)
+  await expect(tickets(desk)).toHaveCount(0)
+  await expect(draft(desk)).toHaveCount(0)
+  await row(desk).locator('[data-ball="red-3"]').click()
   expect(writes).toHaveLength(0)
 
   // Drop the response only after the server has accepted the add.
@@ -103,7 +107,7 @@ try {
   await expect(tickets(desk).locator('.ball')).toHaveText(first)
   await expect(draft(desk)).toHaveCount(0)
   expect(writes[1]).toEqual(writes[0])
-  expect(Object.keys(writes[0].data).sort()).toEqual(['base_version', 'blue', 'origin', 'reds', 'request_id'])
+  expect(Object.keys(writes[0].data).sort()).toEqual(['base_version', 'blue', 'draft_version', 'origin', 'reds', 'request_id'])
   for (let i = 2; i <= 5; i++) {
     await ready(desk)
     await button(desk, '随机一注').click()
@@ -114,6 +118,7 @@ try {
   await expect(tickets(desk)).toHaveCount(4)
   await button(desk, '撤销删除').click()
   await expect(tickets(desk)).toHaveCount(5)
+  await savePersonal(desk)
 
   await fixture('resend')
   const phone = await device(390)
@@ -142,17 +147,23 @@ try {
   await expect(phone.getByTestId('ticket-entry').nth(1).locator('.ball')).toHaveText(edited)
   await button(phone, '关闭').click()
   await expect(tickets(phone).locator('.ball')).toHaveText(expected)
+  await checkReconnect(desk, phone, shot)
 
   // The second device keeps a complete unconfirmed candidate on the old issue.
   await button(phone, '随机一注').click()
   const candidate = await draft(phone).allTextContents()
   expect(candidate).toHaveLength(7)
+  await synced(phone)
   await phone.getByTestId('account-history').click()
   await expect(phone.getByTestId('account-history-empty')).toBeVisible()
   await button(phone, '关闭').click()
+  await button(desk, '本机号码单').click()
+  await button(desk, '清空选号').click()
   await row(desk).locator('[data-ball="red-7"]').click()
   await expect(draft(desk)).toHaveText(['07'])
   await expect(desk.getByTestId('book-status')).toContainText('已保存')
+  await button(desk, '账号号码单').click()
+  await ready(desk)
   const late = desk.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/picks/'))
   await fixture('queue-cutoff')
   await button(desk, '移除第1注').click()
@@ -161,9 +172,10 @@ try {
   expect((await refused.json()).error.code).toBe('ISSUE_CLOSED')
   await refresh(phone, '2026143')
   await expect(tickets(phone)).toHaveCount(0)
-  await phone.getByTestId('past-open').click()
-  await expect(phone.getByTestId('past-draft').locator('.numbers .ball')).toHaveText(candidate)
+  await phone.getByTestId('older-drafts').click()
+  await expect(phone.getByTestId('account-draft')).toContainText(candidate.slice(0, 6).join(' '))
   await button(phone, '关闭').click()
+  await checkArchive(phone, first, shot)
   await row(phone).locator('[data-ball="red-9"]').click()
   await phone.getByTestId('account-history').click()
   await expect(phone.getByTestId('account-history-issue')).toHaveCount(1)
@@ -181,10 +193,16 @@ try {
   await shot(phone, 'narrow-history')
   await button(phone, '关闭').click()
   await expect(draft(phone)).toHaveText(['09'])
+  await synced(phone)
   await phone.locator('.sheet-destinations').evaluate(el => el.scrollIntoView({ block: 'start' }))
   await shot(phone, 'narrow')
   await logout(phone)
   await login(phone, 'anna', true) // Same masked email, different account.
+  await expect(draft(phone)).toHaveCount(0)
+  await expect(phone.getByTestId('older-drafts')).toHaveCount(0)
+  await button(phone, '常用号码').click()
+  await expect(phone.getByTestId('favorite-entry')).toHaveCount(0)
+  await button(phone, '关闭').click()
   await phone.getByTestId('account-history').click()
   await expect(phone.getByTestId('account-history-empty')).toBeVisible()
   await button(phone, '关闭').click()
@@ -194,7 +212,45 @@ try {
   await expect(desk.getByTestId('past-ticket').locator('.ball')).toHaveText(original)
   await expect(desk.getByTestId('past-draft').locator('.ball')).toHaveText(['07'])
   await button(desk, '关闭').click()
+  // A temporarily unavailable schedule must not hide synced favorites or
+  // archived analyses, nor expose a previous account's picks after logout.
+  let paused = true
+  await desk.route(/\/api\/v1\/(state|draws)(\?|$)/, async route => {
+    if (!paused) return route.continue()
+    const response = await route.fetch()
+    const body = await response.json()
+    if ('current_issue' in body) body.current_issue = null
+    if ('current_code' in body) body.current_code = null
+    await route.fulfill({ response, json: body })
+  })
+  await desk.reload()
+  await expect(desk.getByTestId('account-history')).toBeVisible()
+  await expect(desk.getByText(/下期安排待核实/)).toBeVisible()
+  await button(desk, '分析记录').click()
+  await expect(desk.getByTestId('analysis-record')).toHaveCount(2)
+  await button(desk, '关闭').click()
+  // The replica already has the new issue's draft when the picker mounts.
+  paused = false
+  await desk.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(row(desk)).toHaveAttribute('data-code', '2026143')
+  await expect(draft(desk)).toHaveText(['09'])
+  paused = true
+  await desk.reload()
+  await expect(desk.getByTestId('account-history')).toBeVisible()
+  await expect(desk.getByTestId('trial-row')).toBeVisible()
+  await button(desk, '常用号码').click()
+  await expect(desk.getByTestId('favorite-entry').locator('.ball')).toHaveText(first)
+  await button(desk, '使用收藏第1组').click()
+  const temporary = desk.getByTestId('trial-row').locator('[aria-pressed=true] .digit')
+  await expect(temporary).toHaveText(first)
+  await button(desk, '标记工具').click()
+  await desk.locator('[data-code="2026141"] [data-ball=red-5]').click()
+  await expect(desk.getByTestId('mark-circle')).toHaveCount(1)
+  await button(desk, '完成标记').click()
   await logout(desk)
+  await expect(desk.getByTestId('trial-row')).toBeVisible()
+  await expect(temporary).toHaveCount(0)
+  await expect(desk.getByTestId('mark-circle')).toHaveCount(0)
   expect(errors).toEqual([])
   process.stdout.write('done\n')
 } finally {

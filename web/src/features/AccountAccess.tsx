@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { SyncReplica } from '../data/syncReplica'
 import { createPortal } from 'react-dom'
 import { CircleUserRound, HardDrive, LogOut, Mail, ShieldCheck, X } from 'lucide-react'
 import {
@@ -7,7 +8,8 @@ import {
 import './account.css'
 import './accountHistory.css'
 
-type Props = { anchor: HTMLElement | null; onRecheck: () => void; onSession: (user: AuthSession | null) => void }
+export type AccountIdentity = AuthSession & { sync: SyncReplica; justSignedIn: boolean }
+type Props = { anchor: HTMLElement | null; onRecheck: () => void; onSession: (user: AccountIdentity | null) => void }
 type Step = { kind: 'email' } | { kind: 'code'; id: string; expires: number } |
   { kind: 'create'; token: string }
 type Action = 'send' | 'verify' | 'create' | 'logout' | 'switch'
@@ -34,7 +36,18 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
   const channel = useRef<BroadcastChannel | null>(null)
   const pendingRefresh = useRef(false)
   const account = session?.email
-  useLayoutEffect(() => { onSession(session?.email ? session : null) }, [onSession, session])
+  const token = account && session?.csrf
+  const sync = useMemo(() => token ? new SyncReplica(token) : null, [token])
+  const signedIn = useRef('')
+  useLayoutEffect(() => sync?.start(), [sync])
+  useLayoutEffect(() => {
+    onSession(sync && session ? { ...session, sync, justSignedIn: signedIn.current === session.csrf } : null)
+  }, [onSession, sync, session])
+  const previous = useRef<SyncReplica | null>(null)
+  useLayoutEffect(() => {
+    if (previous.current && sync !== previous.current) previous.current.forget()
+    previous.current = sync
+  }, [sync])
   const retryIn = cooldown.email === email.trim() ? remaining(cooldown.until, now) : 0
   const expiresIn = step.kind === 'code' ? remaining(step.expires, now) : 0
 
@@ -142,6 +155,8 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
 
   async function perform(action: Action) {
     if (!session || writing.current || offline) return
+    if ((action === 'logout' || action === 'switch') && sync?.getSnapshot().pending &&
+      !window.confirm('仍有未同步的修改，退出会清除这个标签页的待同步记录。确认退出吗？')) return
     const address = email.trim()
     if (action === 'send' && retryIn) return
     if (action === 'send' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return setError('请检查邮箱地址。')
@@ -183,6 +198,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
       } else return
       if (signal.aborted) return
       latest = next
+      signedIn.current = next.email ? next.csrf : ''
       setSession(next)
       channel.current?.postMessage('refresh')
       finish(action === 'switch' ? '' : next.email ? '已登录，本机记录未上传' : '已退出登录', action === 'switch')
@@ -250,7 +266,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
           <button type="button" className="secondary" data-initial onClick={() => void refresh()}>重试</button>
         </> : !session ? <p role="status">正在核实登录状态…</p> : account ? <>
           <div className="account-address"><Mail size={18} />{account}</div>
-          <p><HardDrive size={16} />账号号码单可跨设备查看。原有本机记录未上传，草稿、收藏和标记仍留在本机。</p>
+          <p><HardDrive size={16} />在账号模式下，选号、草稿、收藏和标记可跨设备同步。原有本机记录未上传。</p>
           <p><ShieldCheck size={16} />AI 长期记忆未开启。</p>
           <p className="account-switch-note">切换账号会先退出当前账号。</p>
           {error && <p role="alert">{error}</p>}
@@ -289,7 +305,7 @@ export default function AccountAccess({ anchor, onRecheck, onSession }: Props) {
           </> : <>
             <div className="account-address"><ShieldCheck size={18} />{email}</div>
             <p>邮箱已验证。确认后将使用此邮箱创建账号并登录。取消后仍可继续选号。</p>
-            <p>登录后默认加入账号号码单。原有本机记录不会上传，AI 长期记忆保持关闭。</p>
+            <p>账号模式会同步草稿、收藏和标记。原有本机记录不会上传，AI 长期记忆保持关闭。</p>
           </>}
           {step.kind !== 'create' && <p className="account-trial" id="account-trial">
             本机演练不发送真实邮件。请在模拟收件箱查看验证码，文件位置见启动终端。

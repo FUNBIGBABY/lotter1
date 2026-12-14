@@ -1,0 +1,248 @@
+"""Account sync HTTP checks. No real delivery, server or database."""
+
+import secrets
+from datetime import date, datetime, timezone
+from unittest.mock import Mock
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+
+from app.auth import AuthService
+from app.auth_store import Identity
+from app.main import create_app
+from app.sheet_store import SheetError, SheetStore
+from app.source import sample_feed
+
+pytestmark = pytest.mark.anyio
+ORIGIN = "https://trial.example"
+BASE = ORIGIN + "/api/v1/"
+USER = Identity(uuid4(), "alex@example.org")
+ISSUE = "02026142"
+FAVORITE_ID = str(uuid4())
+DRAFT_PATH = "me/drafts/" + ISSUE
+FAVORITE_PATH = "me/favorites/" + FAVORITE_ID
+ANALYSIS_PATH = "me/analyses/" + ISSUE
+PICKS = "me/issues/" + ISSUE + "/picks"
+BASE_WRITE = {"request_id": str(uuid4()), "base_version": 3}
+PICK = {"reds": [1, 2, 14, 16, 17, 33], "blue": 16}
+FAVORITE = {"name": "周末", **PICK}
+DRAFT = {
+    "origin": "mixed", "pick": {"reds": [1, 2], "blue": None},
+    "locked": {"reds": [2], "blue": None}, "excluded": {"reds": [3], "blues": [16]},
+}
+POINT = {"code": "02026141", "color": "blue", "n": 16}
+LINE = {"kind": "line", "id": str(uuid4()), "a": POINT, "b": {"code": ISSUE, "color": "red", "n": 33}}
+CIRCLE = {"kind": "circle", "id": str(uuid4()), "a": POINT}
+ANALYSIS = {"startCode": "02026132", "endCode": "02026141", "connected": False, "marks": [CIRCLE, LINE]}
+SAVED = {**ANALYSIS, "updatedAt": 1797200000000}
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def auth():
+    return AuthService(store=Mock(), deliver=Mock(), secret=secrets.token_bytes(32), origin=ORIGIN)
+
+
+@pytest.fixture
+def store(monkeypatch):
+    from app import sync_store
+
+    backend = Mock(spec=SheetStore)
+    backend.read_sync, backend.write_sync = Mock(), Mock()
+    monkeypatch.setattr(sync_store, "changes", backend.read_sync)
+    monkeypatch.setattr(sync_store, "mutate", backend.write_sync)
+    return backend
+
+
+@pytest.fixture
+async def http(auth, store):
+    app = create_app(sample_feed(), auth=auth, sheets=store)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=BASE
+    ) as client:
+        token = secrets.token_urlsafe(32)
+        auth.store.session.side_effect = {token: USER}.get
+        client.cookies.set(auth.session_name, token)
+        csrf = (await client.get("session")).json()["csrf"]
+        client.headers.update({"X-CSRF-Token": csrf, "Origin": ORIGIN})
+        yield client
+
+
+def payload(response, status=200):
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "no-store"
+    assert str(USER.user_id) not in response.text and USER.email not in response.text
+    result = response.json()
+    trace = result.pop("request_id")
+    assert UUID(trace).version == 4 and trace == response.headers["x-request-id"]
+    assert trace != BASE_WRITE["request_id"]
+    return result
+
+
+def rejected(response, status=422, code="INVALID_QUERY"):
+    result = payload(response, status)
+    assert set(result) == {"error"} and result["error"]["code"] == code
+    assert result["error"]["retryable"] is (status in (500, 503))
+
+
+def change(entity, key, value, version=4):
+    return dict(entity=entity, key=key, version=version, value=value, removed=value is None and entity != "sheet")
+
+
+async def test_guest_build_omits_sync_routes(auth):
+    for option in (None, auth):
+        app = create_app(sample_feed(), auth=option)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+            rejected(await client.get("me/changes"), 404, "NOT_FOUND")
+            for path in (DRAFT_PATH, ANALYSIS_PATH, FAVORITE_PATH):
+                rejected(await client.put(path, json={**BASE_WRITE, "value": None}), 404, "NOT_FOUND")
+
+
+async def test_pull_distinguishes_full_refresh_from_zero_cursor_and_keeps_whole_revisions(http, store):
+    del http.headers["Origin"]
+    rows = [change("analysis", ISSUE, SAVED), change("favorite", FAVORITE_ID, FAVORITE, 5),
+            change("draft", ISSUE, None, 6), change("sheet", ISSUE, None, 1)]
+    store.read_sync.return_value = dict(cursor=6, reset=True, more=False, changes=rows)
+    assert payload(await http.get("me/changes")) == store.read_sync.return_value
+    store.read_sync.assert_called_once_with(store, USER.user_id, after=None, limit=50)
+    store.read_sync.return_value = dict(cursor=4, reset=False, more=True, changes=rows[:1])
+    assert payload(await http.get("me/changes?after=0&limit=1")) == store.read_sync.return_value
+    store.read_sync.assert_called_with(store, USER.user_id, after=0, limit=1)
+    store.read_sync.return_value = dict(cursor=6, reset=False, more=False, changes=rows[2:])
+    assert payload(await http.get("me/changes?after=5&limit=1")) == store.read_sync.return_value
+    store.read_sync.return_value = dict(cursor=6, reset=True, more=False, changes=rows)
+    assert payload(await http.get("me/changes?after=999&limit=100")) == store.read_sync.return_value
+
+
+@pytest.mark.parametrize(("path", "entity", "key", "value"), [
+    (DRAFT_PATH, "draft", ISSUE, DRAFT),
+    (FAVORITE_PATH, "favorite", FAVORITE_ID, FAVORITE),
+    (ANALYSIS_PATH, "analysis", ISSUE, ANALYSIS),
+])
+async def test_write_and_delete_share_session_and_replay_does_not_restore_content(http, store, path, entity, key, value):
+    result = change(entity, key, SAVED if value is ANALYSIS else value)
+    store.write_sync.return_value = dict(revision=4, replayed=False, change=result)
+    body = {**BASE_WRITE, "value": {**value, "name": "  周末 "} if value is FAVORITE else value}
+    assert payload(await http.put(path, json=body)) == store.write_sync.return_value
+    store.write_sync.assert_called_once_with(store, USER.user_id, entity, key,
+                                            request_id=UUID(body["request_id"]), base_version=3, value=value)
+    deleted = change(entity, key, None, 5)
+    store.write_sync.return_value = dict(revision=5, replayed=False, change=deleted)
+    remove = dict(request_id=str(uuid4()), base_version=4, value=None)
+    assert payload(await http.put(path, json=remove)) == store.write_sync.return_value
+    store.write_sync.assert_called_with(store, USER.user_id, entity, key,
+                                       request_id=UUID(remove["request_id"]), base_version=4, value=None)
+    store.write_sync.return_value = dict(revision=4, replayed=True, change=deleted)
+    assert payload(await http.put(path, json=body)) == store.write_sync.return_value
+    assert store.write_sync.call_args_list[0] == store.write_sync.call_args_list[-1]
+
+
+async def test_draft_version_is_only_supported_on_confirmation(http, store):
+    body = {**BASE_WRITE, **PICK, "origin": "manual", "draft_version": 8}
+    sheet = dict(code=ISSUE, draw_date=date(2026, 12, 10), version=4, closed=False,
+                 picks=[dict(id=uuid4(), origin="manual", **PICK)])
+    store.write.return_value = dict(sheet=sheet, revision=9, replayed=False, accepted_at=datetime.now(timezone.utc))
+    assert payload(await http.post(PICKS, json=body))["revision"] == 9
+    store.write.assert_called_once_with(USER.user_id, ISSUE, action="add", request_id=UUID(body["request_id"]),
+                                        base_version=3, pick_id=None, draft_version=8, origin="manual", **PICK)
+    rejected(await http.put(PICKS + "/" + str(uuid4()), json=body))
+    for version in [False, 0, -1, "8", 2**53]:
+        rejected(await http.post(PICKS, json={**body, "draft_version": version}))
+    assert store.write.call_count == 1
+    store.write.side_effect = SheetError("DRAFT_CONFLICT")
+    rejected(await http.post(PICKS, json=body), 409, "DRAFT_CONFLICT")
+
+
+@pytest.mark.parametrize("case", ["anonymous", "missing", "duplicate", "other_account", "expired", "other_host"])
+async def test_private_reads_and_writes_require_same_browser_session(http, auth, store, case):
+    if case == "anonymous":
+        http.cookies.clear()
+        http.headers["X-CSRF-Token"] = (await http.get("session")).json()["csrf"]
+    elif case == "missing":
+        del http.headers["X-CSRF-Token"]
+    elif case == "duplicate":
+        http.headers = list(http.headers.items()) + [("X-CSRF-Token", http.headers["X-CSRF-Token"])]
+    elif case == "other_account":
+        token = secrets.token_urlsafe(32)
+        auth.store.session.side_effect = {token: Identity(uuid4(), "ann@example.org")}.get
+        http.cookies.set(auth.session_name, token)
+    elif case == "expired":
+        auth.store.session.side_effect = lambda _: None
+    else:
+        http.headers["Host"] = "other.example"
+    rejected(await http.get("me/changes"), 403, "SESSION_CHANGED")
+    for path in (DRAFT_PATH, FAVORITE_PATH, ANALYSIS_PATH):
+        rejected(await http.put(path, json={**BASE_WRITE, "value": None}), 403, "SESSION_CHANGED")
+    assert not store.mock_calls
+
+
+async def test_sync_request_shape_and_origin(http, store):
+    for query in ("after=1&after=2", "after=-1", "after=0.0", "after=01", "after=9007199254740992",
+                  "limit=101", "limit=0", "limit=1&limit=1", "limit=1.0", "user_id=other"):
+        rejected(await http.get("me/changes?" + query))
+    body = {**BASE_WRITE, "value": None}
+    for path in (DRAFT_PATH + "?user_id=other", "me/drafts/abc", "me/analyses/11a", "me/favorites/42"):
+        rejected(await http.put(path, json=body))
+    for bad in ({"user_id": str(uuid4())}, {"base_version": False}, {"base_version": -1},
+                {"request_id": "invalid"}, {"value": {}}):
+        rejected(await http.put(DRAFT_PATH, json={**body, **bad}))
+    rejected(await http.put(FAVORITE_PATH, json=BASE_WRITE))
+    http.headers["Origin"] = ORIGIN + ".elsewhere"
+    rejected(await http.put(ANALYSIS_PATH, json=body), 403, "SESSION_CHANGED")
+    assert not store.mock_calls
+
+
+@pytest.mark.parametrize("bad", [
+    {"pick": {"reds": [2, 1], "blue": 1}}, {"locked": {"reds": [4], "blue": None}},
+    {"locked": {"reds": [], "blue": 1}}, {"excluded": {"reds": [2], "blues": []}},
+    {"excluded": {"reds": [], "blues": [1, 1]}}, {"pick": {"reds": [2], "blue": 16}},
+    {"pick": {"reds": [True, 2], "blue": None}}, {"origin": "ai"},
+    {"pick": {"reds": [], "blue": None}, "locked": {"reds": [], "blue": None},
+     "excluded": {"reds": [], "blues": []}},
+])
+async def test_draft_rules_are_checked_before_storage(http, store, bad):
+    rejected(await http.put(DRAFT_PATH, json={**BASE_WRITE, "value": {**DRAFT, **bad}}))
+    assert not store.mock_calls
+
+
+@pytest.mark.parametrize("bad", [
+    {"name": "  "}, {"name": "a" * 25}, {"name": "a\0b"}, {"name": 7}, {"blue": "16"},
+    {"name": "🍊" * 13}, {"name": "\ufeff"},
+    {"reds": [1, 1, 2, 3, 4, 5]}, {"reds": [1, 2, 3, 4, 5]}, {"id": str(uuid4())},
+])
+async def test_favorite_requires_a_valid_ticket_and_label(http, store, bad):
+    rejected(await http.put(FAVORITE_PATH, json={**BASE_WRITE, "value": {**FAVORITE, **bad}}))
+    assert not store.mock_calls
+
+
+@pytest.mark.parametrize("bad", [
+    {"updatedAt": 0}, {"marks": []}, {"connected": "false"}, {"startCode": "now"},
+    {"marks": [{**LINE, "b": POINT}]}, {"marks": [{**CIRCLE, "b": POINT}]},
+    {"marks": [{**CIRCLE, "id": "local"}]}, {"marks": [{**CIRCLE, "a": {**POINT, "n": 17}}]},
+    {"marks": [CIRCLE, {**LINE, "id": CIRCLE["id"]}]},
+    {"marks": [LINE, {**LINE, "id": str(uuid4()), "a": LINE["b"], "b": POINT}]},
+])
+async def test_mark_shape_and_coordinates_are_checked_before_storage(http, store, bad):
+    rejected(await http.put(ANALYSIS_PATH, json={**BASE_WRITE, "value": {**ANALYSIS, **bad}}))
+    assert not store.mock_calls
+
+
+async def test_sync_failures_never_include_storage_details(http, store, caplog):
+    # An invalid response must never expose deleted content or a payload from
+    # a different record type. No diagnostics are sent to the client.
+    for invalid in ({**change("draft", ISSUE, DRAFT), "removed": True},
+                    change("analysis", ISSUE, FAVORITE), change("sheet", ISSUE, SAVED)):
+        store.read_sync.return_value = dict(cursor=5, reset=True, more=False, changes=[invalid])
+        rejected(await http.get("me/changes"), 500, "INTERNAL_ERROR")
+    store.write_sync.side_effect = SheetError("INVALID_SYNC")
+    rejected(await http.put(ANALYSIS_PATH, json={**BASE_WRITE, "value": ANALYSIS}), 422, "INVALID_SYNC")
+    store.write_sync.side_effect = SheetError("VERSION_CONFLICT")
+    rejected(await http.put(FAVORITE_PATH, json={**BASE_WRITE, "value": FAVORITE}), 409, "VERSION_CONFLICT")
+    store.read_sync.side_effect = RuntimeError(USER.email)
+    rejected(await http.get("me/changes"), 500, "INTERNAL_ERROR")
+    assert USER.email not in caplog.text

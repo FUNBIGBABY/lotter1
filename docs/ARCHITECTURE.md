@@ -71,7 +71,7 @@ flowchart LR
 
 ## 4. 应用接口与模块
 
-下表路径统一加 `/api/v1`。G01 已实现期次和走势两个只读接口，H01 增加了[回放历史与揭晓](../api/README.md#replay)，U03、U04 在[独立试用版](../api/ACCOUNT.md)增加了邮箱登录、会话、账号号码单和历史查询，详见 [OpenAPI 契约](../api/openapi.json)。同步、历史清理和助手为后续设计。浏览器经同源访问。身份来自服务器验证后的会话。响应带请求标识，错误包含稳定错误码、可展示原因及能否重试。
+下表路径统一加 `/api/v1`。G01 已实现期次和走势两个只读接口，H01 增加了[回放历史与揭晓](../api/README.md#replay)，U03–U05 在[独立试用版](../api/ACCOUNT.md)增加了邮箱登录、会话、账号号码单、历史查询与增量同步，详见 [OpenAPI 契约](../api/openapi.json)。游客导入、历史清理和助手为后续设计。浏览器经同源访问。身份来自服务器验证后的会话。响应带请求标识，错误包含稳定错误码、可展示原因及能否重试。
 
 | 模块 | 典型接口 | 关键约束 |
 | --- | --- | --- |
@@ -80,7 +80,8 @@ flowchart LR
 | 回放 | `GET /replay/{target}/history`、`POST /replay/{target}/reveal?generation=…` | 历史最多 100 期且严格早于目标。主动揭晓只给出目标期的号码，附相邻可回放期的标识。下一期不预取。批次变化需重新读取、再次揭晓 |
 | 身份 | `POST /auth/code`、`POST /auth/verify`、`POST /auth/register`、`GET /session`、`DELETE /session` | 验证码单次有效、限制重发和尝试。首次建号须确认。登录不触发导入或记忆 |
 | 选号 | `GET /me/issues/{issue}`、`POST /me/issues/{issue}/picks`、`PUT /me/issues/{issue}/picks/{pick_id}` 和同路径 `DELETE` | 读写均绑定当前会话。逐注写入提供请求 ID 和基础版本。区分 `ISSUE_CLOSED`、`SCHEDULE_UNKNOWN`、`VERSION_CONFLICT` |
-| 同步 | `PUT /me/drafts/{id}`、`/me/favorites`、`/me/analyses/{issue}`、`POST /me/imports`、`GET /me/changes?after=…` | 保留冲突双方、导入逐项回执。过期游标要求完整刷新 |
+| 同步 | `PUT /me/drafts/{issue}`、`PUT /me/favorites/{favorite_id}`、`PUT /me/analyses/{issue}`、`GET /me/changes?after=…` | 按完整版本分页。游标失效后完整刷新，保留待同步修改供用户处理。确认新注时一并校验并清空对应版本的草稿 |
+| 游客导入（规划） | `POST /me/imports` | 用户预览并选择后再上传，逐项回执并去重 |
 | 历史 | `GET /me/history?before=…&limit=20`，详情复用单期读取 | 只列已截止且有正式选注的期次，按开奖顺序倒序翻页 |
 | 历史清理 | `DELETE /me/history/{issue}?include_marks=false` | 独立的个人历史清理命令。只作用于登录者和指定分析目标期 |
 | 助手 | `POST /assistant/suggest`、`/me/conversations`、`/me/preferences` | 后端校验额度、授权、期号和组合。聊天无权直接确认选注 |

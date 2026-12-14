@@ -6,13 +6,15 @@ import { AccountError, accountRequest } from './accountRequest'
 type Api = components['schemas']
 export type AccountSheet = Omit<Api['AccountSheet'], 'picks'> & { picks: Entry[] }
 export type SheetChange = { request_id: string; base_version: number } & (
-  | { action: 'add' | 'edit'; entry: Entry }
+  | { action: 'add'; entry: Entry; draft_version?: number }
+  | { action: 'edit'; entry: Entry }
   | { action: 'remove'; id: string }
 )
 
 const errors = {
   SESSION_CHANGED: '登录已变化，请重新核实账号。',
   VERSION_CONFLICT: '其他设备已更新号码单。本次修改未保存，请先载入最新号码单再操作。',
+  DRAFT_CONFLICT: '其他设备已更新草稿。请核实最新号码后重新确认。',
   REQUEST_REUSED: '这次操作与之前的请求不一致，请重新载入号码单。',
   ISSUE_CLOSED: '本期已截止，不能再修改。请到账号历史查看。',
   SCHEDULE_UNKNOWN: '本期安排尚未核实，请稍后重试。',
@@ -61,8 +63,9 @@ export async function getHistory(csrf: string, before?: string, signal?: AbortSi
 export async function writeSheet(code: string, csrf: string, change: SheetChange, signal?: AbortSignal) {
   const { action, request_id, base_version } = change
   const base: Api['SheetMutation'] = { request_id, base_version }
-  const input: Api['SheetMutation'] | Api['PickInput'] = action === 'remove' ? base : {
+  const input: Api['SheetMutation'] | Api['AddPickInput'] = action === 'remove' ? base : {
     ...base, reds: [...change.entry.reds], blue: change.entry.blue, origin: change.entry.origin,
+    ...(action === 'add' && change.draft_version ? { draft_version: change.draft_version } : {}),
   }
   const id = action === 'remove' ? change.id : action === 'edit' ? change.entry.id : null
   const url = path(code) + '/picks' + (id ? '/' + encodeURIComponent(id) : '')
@@ -71,5 +74,5 @@ export async function writeSheet(code: string, csrf: string, change: SheetChange
   const sheet = sheetOf(result.sheet, code)
   if (sheet.version <= base_version || !Number.isSafeInteger(result.revision) || result.revision < 1 ||
     typeof result.replayed !== 'boolean' || !Number.isFinite(Date.parse(result.accepted_at))) throw failure()
-  return { sheet, replayed: result.replayed }
+  return { sheet, replayed: result.replayed, revision: result.revision }
 }

@@ -27,6 +27,19 @@ export function samePoint(a: Point, b: Point) {
   return a.code === b.code && a.color === b.color && a.n === b.n
 }
 
+// The server may return the same drawings in a different order. Acknowledging
+// them must not cancel an active line or clear the editor's undo stack.
+export function sameMarks(current: readonly Mark[], incoming: readonly Mark[]) {
+  if (current === incoming) return true
+  if (current.length !== incoming.length) return false
+  const byId = new Map(current.map(mark => [mark.id, mark]))
+  return incoming.every(mark => {
+    const saved = byId.get(mark.id)
+    return saved && samePoint(saved.a, mark.a) && (mark.kind === 'circle'
+      ? saved.kind === 'circle' : saved.kind === 'line' && samePoint(saved.b, mark.b))
+  })
+}
+
 export const trialTarget = 'trial'
 
 export function pointLabel(p: Point, target: string) {
@@ -92,6 +105,7 @@ export function newEditor(marks: Snapshot = []): Editor {
 
 type Action =
   | { type: 'load'; marks: Snapshot }
+  | { type: 'sync'; marks: Snapshot }
   | { type: 'tool'; tool: Tool | null }
   | { type: 'cancel' | 'undo' | 'redo' | 'visibility' }
   | { type: 'erase'; id: string }
@@ -104,6 +118,10 @@ function edit(state: Editor, marks: Snapshot): Editor {
 export function markReducer(state: Editor, action: Action): Editor {
   switch (action.type) {
     case 'load': return newEditor(action.marks)
+    case 'sync':
+      // Keep the active tool (and a line's first click) when another device
+      // writes. Undo must never restore a superseded server snapshot.
+      return { ...state, marks: action.marks, hidden: state.hidden && !!action.marks.length, undo: [], redo: [] }
     case 'tool': return { ...state, tool: action.tool, start: null, hidden: action.tool ? false : state.hidden }
     case 'visibility': return { ...state, hidden: !state.hidden, start: null }
     case 'cancel': return { ...state, start: null }

@@ -41,7 +41,7 @@ it('retains the original request id on an explicit retry and uses the newer shee
     .mockResolvedValueOnce(reply({ ...receipt, replayed: true, sheet: removed }))
   await expect(writeSheet(code, csrf, change)).rejects.toMatchObject({ code: 'SHEET_UNAVAILABLE' })
   expect(fetchMock).toHaveBeenCalledTimes(1)
-  expect(await writeSheet(code, csrf, change)).toEqual({ replayed: true, sheet: removed })
+  expect(await writeSheet(code, csrf, change)).toEqual({ replayed: true, sheet: removed, revision: receipt.revision })
   for (const [, init] of fetchMock.mock.calls) {
     expect(JSON.parse(String(init?.body))).toEqual({ request_id, base_version: 0,
       reds: pick.reds, blue: pick.blue, origin: 'manual' })

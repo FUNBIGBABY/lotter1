@@ -30,7 +30,7 @@ export function BookStatus({ controls, inDialog = false }: { controls: BookContr
   if (!warning) {
     if (import.meta.env.MODE === 'account' && controls.remote && (status === 'saved' || status === 'ready')) {
       return <span data-testid="book-status" className="book-status"><Check size={14} />{controls.remote.saving
-        ? '正在保存' : controls.remote.unavailable ? '等待核实' : book.draft ? '草稿已保存至本机'
+        ? '正在保存' : controls.remote.unavailable ? '等待核实' : book.draft ? '草稿已保存至账号'
           : book.picks.length ? '已保存至账号' : '已连接'}</span>
     }
     const Icon = status === 'saved' ? Check : status === 'saving' ? LoaderCircle : HardDrive

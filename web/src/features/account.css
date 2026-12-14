@@ -44,6 +44,13 @@
 .sheet-destinations > span { margin-right: auto; }
 .sheet-destinations + .selection { margin-top: 8px; }
 .sheet-loading { padding-top: 12px; font-size: 13px; color: #776355; }
+.sync-conflict p { max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
+.sync-conflict > div { flex-wrap: wrap; }
+.old-account-drafts { margin-top: 5px; color: #99431e; font-size: 13px; }
+.old-account-drafts button { gap: 5px; min-height: 34px; font-weight: 600; }
+.old-account-drafts section { padding-block: 14px; border-top: 1px solid var(--grid); }
+.old-account-drafts section div { display: flex; flex-wrap: wrap; gap: 16px; color: #b44523; }
+.old-account-drafts p { margin-block: 8px; line-height: 1.7; color: #786555; }
 @media (max-width: 640px) {
   .sheet-destinations { gap: 3px 6px; }
   .sheet-destinations > span { order: 3; flex-basis: 100%; margin: 3px 0 0 4px; }
