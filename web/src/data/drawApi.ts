@@ -8,7 +8,11 @@ type Query = operations['getDraws']['parameters']['query']
 
 class Changed extends Error {}
 export class DrawFailure extends Error {}
-export class IssueWriteError extends Error {}
+export class IssueWriteError extends Error {
+  constructor(message: string, readonly recheck = true) {
+    super(message)
+  }
+}
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw new DrawFailure('期次或号码未通过校验，请稍后重试。')
@@ -41,6 +45,11 @@ function draw(row: Issue): Draw {
 }
 
 async function request<T>(url: string, signal: AbortSignal): Promise<T> {
+  if (import.meta.env.DEV && globalThis.document?.documentElement.hasAttribute('data-rollover-trial')) {
+    const { trialRequest } = await import('./rolloverTrial')
+    signal.throwIfAborted()
+    return trialRequest(url) as T
+  }
   const res = await fetch(url, { signal, cache: 'no-store', credentials: 'omit' })
   if (!res.ok) {
     const failure: Api['Failure'] | null = await res.json().catch(() => null)
@@ -73,26 +82,30 @@ export async function checkSheetWindow(data: DrawDataset): Promise<() => void> {
     const active = currentIssue(state)
     if (!active || state.source !== data.source || active.next.code !== data.next.code ||
       active.next.date !== data.next.date || state.generation < data.generation) {
-      throw new IssueWriteError('期次安排已变化，本期号码单未修改。请刷新核对当前期。')
+      throw new IssueWriteError('期次安排已变化，本期号码单未修改。正在核对当前期。')
     }
     // The development sample clock is frozen until the next simulated phase.
     return () => {
       if (state.source === 'snapshot' && performance.now() - started >= active.remaining) {
-        throw new IssueWriteError('已到本期截止时间，号码单未修改。请刷新核对当前期。')
+        throw new IssueWriteError('已到本期截止时间，号码单未修改。正在核对当前期。')
       }
     }
   } catch (error) {
     if (error instanceof IssueWriteError) throw error
-    throw new IssueWriteError('暂时无法核实当前期，号码单未修改。请检查连接后重试。')
+    throw new IssueWriteError('暂时无法核实当前期，号码单未修改。请检查连接后重试。', false)
   } finally {
     clearTimeout(timer)
   }
 }
 
-async function loadWindow(signal: AbortSignal): Promise<ReadonlyDataset> {
+async function loadWindow(signal: AbortSignal, previous?: ReadonlyDataset): Promise<ReadonlyDataset> {
+  const started = performance.now()
   const state = await request<Api['State']>('/api/v1/state', signal)
   const { source, generation, server_now: serverNow, history_count: count } = state
-  const next = currentIssue(state)?.next ?? null
+  const active = currentIssue(state)
+  const next = active?.next ?? null
+  const cutoffAt = state.current_issue?.cutoff_at ?? undefined
+  const deadline = active && source === 'snapshot' ? started + active.remaining : undefined
   check(Number.isInteger(count) && count >= 0 && count <= 100)
   const latest = state.latest_draw === null ? null : draw(state.latest_draw)
   if (latest) check(hasResult(latest))
@@ -101,6 +114,15 @@ async function loadWindow(signal: AbortSignal): Promise<ReadonlyDataset> {
     const item = draw(issue)
     check(!hasResult(item) && !pending.has(item.code) && item.code !== next?.code && item.code !== latest?.code)
     pending.set(item.code, item)
+  }
+  // A published generation is immutable, but its visible range moves at cutoff.
+  // Most heartbeats need only the state response. Keep the history array stable
+  // so an unchanged clock check cannot re-initialize a user's analysis.
+  if (previous?.source === source && previous.generation === generation &&
+    previous.next?.code === next?.code && previous.next?.date === next?.date &&
+    previous.history.length === count && previous.history[0]?.code === state.history_from &&
+    previous.history.at(-1)?.code === state.history_to) {
+    return { ...previous, serverNow, deadline, cutoffAt }
   }
   const history: Draw[] = []
   if (count > 0) {
@@ -133,14 +155,14 @@ async function loadWindow(signal: AbortSignal): Promise<ReadonlyDataset> {
   } else {
     check(state.history_from === null && state.history_to === null && latest === null && !pending.size)
   }
-  return { history, latest, next, generation, serverNow, source }
+  return { history, latest, next, generation, serverNow, source, deadline, cutoffAt }
 }
 
 // A new generation or a cutoff between the two reads invalidates the entire pair.
-export async function loadDraws(signal: AbortSignal): Promise<ReadonlyDataset> {
+export async function loadDraws(signal: AbortSignal, previous?: ReadonlyDataset): Promise<ReadonlyDataset> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await loadWindow(signal)
+      return await loadWindow(signal, previous)
     } catch (error) {
       if (error instanceof Changed && !attempt) continue
       if (error instanceof Changed) throw new DrawFailure('期次正在更新，请稍后重试。')

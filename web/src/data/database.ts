@@ -6,9 +6,18 @@ const databaseVersion = 2
 function databaseName() {
   const root = globalThis.document?.documentElement
   if (root?.hasAttribute('data-mobile-trial')) return 'shicai-mobile-trial'
+  if (import.meta.env.DEV && root?.hasAttribute('data-rollover-trial')) return 'shicai-rollover-trial'
   if (root?.dataset.drawSource === 'sample') return 'shicai-api-sample'
   if (root?.dataset.drawSource === 'snapshot') return 'shicai-api-snapshot'
   return 'shicai-demo'
+}
+
+// Looking for older sheets should not create a visitor database on a first visit.
+// Older browsers without a database list must use the normal open path.
+export async function hasDatabase(): Promise<boolean> {
+  if (typeof globalThis.indexedDB?.databases !== 'function') return true
+  const databases = await indexedDB.databases()
+  return databases.some(db => db.name === databaseName())
 }
 
 function openDatabase(): Promise<IDBDatabase> {

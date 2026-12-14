@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ChartSpline, CircleHelp, Grid3X3, History, Maximize, Minimize, NotebookPen,
   RefreshCw, ShieldCheck, Tickets, ZoomIn, ZoomOut,
@@ -21,16 +21,18 @@ import { MarkButton, MarkTools } from './features/MarkTools'
 import { useAnalysis } from './features/useAnalysis'
 import { TrendGrid } from './features/TrendGrid'
 import { AnalysisArchive } from './features/AnalysisArchive'
+import type { IssueSession } from './features/LiveDraws'
+import { PastSheets } from './features/PastSheets'
 
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
 })
 
-function DrawStatus({ data, refresh }: { data: ReadonlyDataset; refresh?: () => void }) {
+function DrawStatus({ data, session, refresh }: AppProps & { refresh: () => void }) {
   const waiting = data.history.filter(d => d.resultState === 'pending')
   const review = data.history.filter(d => d.resultState === 'review')
   return <div className="draw-status">
-    {data.next ? <strong>当前试选 第 {data.next.code} 期</strong> :
+    {data.next ? <strong>{session?.locked ? '原期记录' : '当前试选'} 第 {data.next.code} 期</strong> :
       <strong>下期安排待核实，暂停确认。试选和标记不会自动保存。</strong>}
     {waiting.length > 0 && <span>第 {waiting.map(d => d.code).join('、')} 期已截止，等待官方结果</span>}
     {review.length > 0 && <span>第 {review.map(d => d.code).join('、')} 期核验中</span>}
@@ -38,26 +40,32 @@ function DrawStatus({ data, refresh }: { data: ReadonlyDataset; refresh?: () => 
       {data.latest && <time dateTime={data.latest.date}>开奖日 {data.latest.date} · </time>}
       版本 {data.generation}
     </span>
-    {data.next && data.serverNow && <time dateTime={data.serverNow}>读取时的北京时间 {beijingTime.format(new Date(data.serverNow))}</time>}
-    {refresh && <button onClick={refresh}><RefreshCw size={14} />重新读取</button>}
+    {data.next && data.cutoffAt && <time dateTime={data.cutoffAt} className="cutoff-time">
+      {data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
+    </time>}
+    {session?.trial ? <button disabled={session.checking || session.locked} onClick={session.trial.advance}>
+      <RefreshCw size={14} />{session.trial.label}
+    </button> : (data.next || !session?.proceed) && <button onClick={refresh}
+      aria-busy={session?.checking} title={data.serverNow ? '上次核实时间 ' + beijingTime.format(new Date(data.serverNow)) : undefined}>
+      <RefreshCw size={14} />{data.next ? '核实期次' : '重新读取'}</button>}
   </div>
 }
 
-type AppProps = { data: ReadonlyDataset; retry?: () => void }
+type AppProps = { data: ReadonlyDataset; retry?: () => void; session?: IssueSession }
 
-export function App({ data, retry }: AppProps) {
+export function App({ data, retry, session }: AppProps) {
   return data.next
-    ? <IssueWorkspace data={{ ...data, next: data.next }} />
-    : <Workspace data={data} retry={retry} />
+    ? <IssueWorkspace data={{ ...data, next: data.next }} session={session} />
+    : <Workspace data={data} retry={retry} session={session} />
 }
 
 // Mount the persistent book only for a known issue. A trial must never open another issue's drafts.
-function IssueWorkspace({ data }: { data: DrawDataset }) {
-  const controls = useBook(data)
-  return <Workspace data={data} controls={controls} />
+function IssueWorkspace({ data, session }: { data: DrawDataset; session?: IssueSession }) {
+  const controls = useBook(data, session)
+  return <Workspace data={data} controls={controls} session={session} />
 }
 
-function Workspace({ data, controls, retry }: AppProps & { controls?: BookControls }) {
+function Workspace({ data, controls, retry, session }: AppProps & { controls?: BookControls }) {
   const { history, next, latest } = data
   const analysis = useAnalysis(history, next?.code ?? null)
   const { range, connected, changeRange, changeView, editor } = analysis
@@ -66,21 +74,30 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
   const [focus, setFocus] = useState(false)
   const [panel, setPanel] = useState<Panel | BookView | 'archive' | 'trialFavorites' | null>(null)
   const [trial, setTrial] = useState(() => createHistory())
+  const [pastOpen, setPastOpen] = useState(false)
   const saved = controls?.book.picks ?? []
   const [message, setMessage] = useState('')
   const timer = useRef<number | undefined>(undefined)
   const changeDraft = controls?.change ?? setTrial
   const picker = usePicker(controls?.history ?? trial, changeDraft,
-    controls?.blocked ?? false, !!panel || !!editor.tool, notify)
+    !!controls?.blocked || !!controls?.locked, !!panel || !!editor.tool || pastOpen, notify)
+
+  const saving = controls?.status === 'saving' || controls?.blocked || analysis.status === 'saving'
+  const unsaved = controls?.dirty || (!controls && (picker.started || picker.hasRules)) ||
+    (editor.marks.length > 0 && ['temporary', 'conflict', 'unavailable'].includes(analysis.status))
+  const report = session?.report
+  useLayoutEffect(() => {
+    report?.(saving ? 'saving' : unsaved ? 'unsaved' : null)
+  }, [report, saving, unsaved])
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => {
     const leave = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !panel && !editor.tool) setFocus(false)
+      if (e.key === 'Escape' && !panel && !pastOpen && !editor.tool) setFocus(false)
     }
     window.addEventListener('keydown', leave)
     return () => window.removeEventListener('keydown', leave)
-  }, [panel, editor.tool])
+  }, [panel, pastOpen, editor.tool])
 
   function notify(text: string) {
     window.clearTimeout(timer.current)
@@ -98,6 +115,7 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
 
   function review(item: Entry | Favorite) {
     setPanel(null)
+    if (controls?.locked) return notify('原期已锁定，请在新一期使用收藏')
     if (picker.started || picker.hasRules) {
       return notify(controls ? '已有试选或规则，请先清空或加入号码单' : '已有试选或规则，请先清空后再使用')
     }
@@ -108,6 +126,7 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
   }
 
   function refresh() {
+    if (next) return session?.refresh()
     if ((picker.started || picker.hasRules || editor.marks.length || editor.start) &&
       !window.confirm('重新读取会清除本页的临时试选和标记。继续吗？')) return
     retry?.()
@@ -132,7 +151,7 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
           </nav>
           <div className="utility ml-auto flex items-center">
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
-            <span className="demo"><i />{data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
+            <span className="demo"><i />{session?.trial ? '跨期演练' : data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
           </div>
         </div>
       </header>
@@ -148,7 +167,14 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
             </> : <span>暂无已核实的开奖结果</span>}
           </div>
         </div>
-        {data.source !== 'offline' && <DrawStatus data={data} refresh={retry && refresh} />}
+        {data.source !== 'offline' && <>
+          <DrawStatus data={data} session={session} refresh={refresh} />
+          {session?.message && <div className="issue-notice" data-testid="issue-notice" role="alert">
+            <span>{session.message}</span>
+            {session.proceed && <button onClick={session.proceed}>继续切期</button>}
+          </div>}
+          <PastSheets data={data} controls={controls} onOpenChange={setPastOpen} />
+        </>}
 
         <section className="surface chart" aria-label="走势图" data-tool={editor.tool} data-mark-hidden={editor.hidden}>
           <div className="tools flex items-center">
@@ -177,6 +203,7 @@ function Workspace({ data, controls, retry }: AppProps & { controls?: BookContro
         </section>
 
         <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null}
+          readonly={controls?.readonly} issueLocked={controls?.locked}
           addTicket={addTicket} openFavorites={() => setPanel('trialFavorites')} />
         {bookProps && <BookShelf {...bookProps} />}
       </main>

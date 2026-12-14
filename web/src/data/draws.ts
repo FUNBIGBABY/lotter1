@@ -7,6 +7,9 @@ export type DrawDataset = {
   source: 'offline' | 'sample' | 'snapshot'
   generation: number
   serverNow: string | null
+  cutoffAt?: string
+  // Monotonic deadline measured from the start of the status request. Frozen samples have no timer.
+  deadline?: number
 }
 
 export type ReadonlyDataset = Omit<DrawDataset, 'next'> & { next: Draw | null }

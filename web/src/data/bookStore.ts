@@ -1,5 +1,6 @@
-import { emptyBook, validateBook, validateLibrary, type Book, type Entry, type Favorite, type Library } from '../domain/book'
-import { transact } from './database'
+import { emptyBook, newId, validateBook, validateLibrary, type Book, type Entry, type Favorite, type Library } from '../domain/book'
+import { createHistory } from '../domain/picker'
+import { hasDatabase, transact } from './database'
 
 export class BookConflictError extends Error {
   constructor() {
@@ -10,15 +11,23 @@ export class BookConflictError extends Error {
 
 type Stamp = { schemaVersion: number; version: number; updatedAt: number }
 type Visitor = Stamp & { key: 'visitor'; sourceId: string; count: number }
-type Header = Stamp & { code: string; count: number; picksVersion: number; draftId: string | null }
+type Header = Stamp & {
+  code: string
+  count: number
+  picksVersion: number
+  draftId: string | null
+  acknowledgedDraftId?: string
+}
 type StoredDraft = Stamp & { code: string; data: NonNullable<Book['draft']> }
 type Row<T> = Stamp & { position: number; data: T }
 type StoredEntry = Row<Entry> & { code: string }
-type StoredBook = {
-  visitor: Visitor
+type StoredSheet = {
   header?: Header
   drafts: StoredDraft[]
   picks: StoredEntry[]
+}
+type StoredBook = StoredSheet & {
+  visitor: Visitor
   favorites: Row<Favorite>[]
 }
 
@@ -49,25 +58,33 @@ function ordered<T>(rows: Row<T>[], version: number, count: number): T[] {
   })
 }
 
-function libraryFor(visitor: Visitor, rows: Row<Favorite>[]): Library {
+function visitorSource(visitor: Visitor): string {
   if (!visitor || visitor.key !== 'visitor' || !validStamp(visitor)
     || typeof visitor.sourceId !== 'string' || !visitor.sourceId.trim()) throw new Error('本机来源记录无效')
-  const library = { sourceId: visitor.sourceId, favoritesVersion: visitor.version,
+  return visitor.sourceId
+}
+
+function libraryFor(visitor: Visitor, rows: Row<Favorite>[]): Library {
+  const library = { sourceId: visitorSource(visitor), favoritesVersion: visitor.version,
     favorites: ordered(rows, visitor.version, visitor.count) }
   validateLibrary(library)
   return library
 }
 
-export function decodeBook(code: string, { visitor, header, drafts, picks, favorites }: StoredBook): Book {
+function decodeSheet(code: string, library: Library, { header, drafts, picks }: StoredSheet): Book {
   if (picks.some(row => row.code !== code)) throw new Error('选注与期次不匹配')
   const book = {
     code, version: header?.version ?? 0,
     draft: draftFor(code, header, drafts),
     picks: ordered(picks, header?.picksVersion ?? 0, header?.count ?? 0),
-    ...libraryFor(visitor, favorites),
+    ...library,
   }
   validateBook(book)
   return book
+}
+
+export function decodeBook(code: string, data: StoredBook): Book {
+  return decodeSheet(code, libraryFor(data.visitor, data.favorites), data)
 }
 
 export function readBook(code: string): Promise<Book> {
@@ -91,6 +108,135 @@ function nextStamp(version: number, expected: number): Stamp {
   if (version !== expected) throw new BookConflictError()
   if (!Number.isSafeInteger(version + 1)) throw new Error('记录版本超出范围')
   return { schemaVersion: 1, version: version + 1, updatedAt: Date.now() }
+}
+
+export type PastBook = Book & { acknowledged: boolean }
+
+// A history window can contain 100 codes. Use three bounded scans, even when
+// only a few issues have records. Keep the caller's order, including gaps.
+export async function readPastBooks(codes: readonly string[]): Promise<PastBook[]> {
+  if (!codes.length || !await hasDatabase()) return []
+  const requested = new Set(codes)
+  const sorted = [...requested].sort()
+  const range = IDBKeyRange.bound(sorted[0], sorted[sorted.length - 1])
+  return transact(['meta', 'sheets', 'drafts', 'picks'], 'readonly', tx => {
+    const visitor = tx.objectStore('meta').get('visitor')
+    const headers = tx.objectStore('sheets').getAll(range)
+    const drafts = tx.objectStore('drafts').index('code').getAll(range)
+    const picks = tx.objectStore('picks').index('code').getAll(range)
+    return {
+      last: picks,
+      apply() {
+        const library = { sourceId: visitorSource(visitor.result), favoritesVersion: 0, favorites: [] }
+        const sheets = new Map<string, StoredSheet>()
+        function sheetFor(code: string): StoredSheet {
+          const saved = sheets.get(code)
+          if (saved) return saved
+          const sheet = { drafts: [], picks: [] }
+          sheets.set(code, sheet)
+          return sheet
+        }
+        for (const header of headers.result) if (requested.has(header.code)) sheetFor(header.code).header = header
+        for (const row of drafts.result) if (requested.has(row.code)) sheetFor(row.code).drafts.push(row)
+        for (const row of picks.result) if (requested.has(row.code)) sheetFor(row.code).picks.push(row)
+        const books: PastBook[] = []
+        for (const code of requested) {
+          const sheet = sheets.get(code)
+          if (!sheet) continue
+          const book = decodeSheet(code, library, sheet)
+          const acknowledged = !!book.draft && sheet.header?.acknowledgedDraftId === book.draft.id
+          if (book.draft || book.picks.length) books.push({ ...book, acknowledged })
+        }
+        return books
+      },
+    }
+  })
+}
+
+// Check the expected version of each draft in the same transaction that
+// will act on it. Copy from storage so an edited in-memory object cannot leak in.
+function inspectDraft(tx: IDBTransaction, book: Book) {
+  const header = tx.objectStore('sheets').get(book.code)
+  const rows = tx.objectStore('drafts').index('code').getAll(book.code)
+  return {
+    last: rows,
+    check(source: string) {
+      const saved: Header | undefined = header.result
+      if (book.sourceId !== source || (saved?.version ?? 0) !== book.version ||
+        (saved?.draftId ?? null) !== (book.draft?.id ?? null)) throw new BookConflictError()
+      const draft = draftFor(book.code, saved, rows.result)
+      validateBook({ ...emptyBook(book.code), draft })
+      return { saved, draft }
+    },
+  }
+}
+
+function updatePastDraft<T>(book: Book,
+  apply: (tx: IDBTransaction, header: Header, draft: NonNullable<Book['draft']>) => T): Promise<T> {
+  return transact(['meta', 'sheets', 'drafts'], 'readwrite', tx => {
+    const visitor = tx.objectStore('meta').get('visitor')
+    const current = inspectDraft(tx, book)
+    return {
+      last: current.last,
+      apply() {
+        const { saved, draft } = current.check(visitorSource(visitor.result))
+        if (!saved || !draft) throw new BookConflictError()
+        return apply(tx, saved, draft)
+      },
+    }
+  })
+}
+
+export function acknowledgePastDraft(book: Book): Promise<void> {
+  return updatePastDraft(book, (tx, header, draft) => {
+    tx.objectStore('sheets').put({ ...header, acknowledgedDraftId: draft.id })
+  })
+}
+
+export function discardPastDraft(book: Book): Promise<number> {
+  return updatePastDraft(book, (tx, header, draft) => {
+    const stamp = nextStamp(header.version, book.version)
+    tx.objectStore('drafts').delete(draft.id)
+    tx.objectStore('sheets').put({
+      ...stamp, code: book.code, draftId: null, count: header.count, picksVersion: header.picksVersion,
+    })
+    return stamp.version
+  })
+}
+
+export async function copyPastDraft(previous: Book, target: Book, guard: () => void): Promise<Book> {
+  if (previous.code === target.code) throw new Error('不能复制到同一期')
+  return transact(['meta', 'sheets', 'drafts'], 'readwrite', tx => {
+    const visitor = tx.objectStore('meta').get('visitor')
+    const from = inspectDraft(tx, previous)
+    const to = inspectDraft(tx, target)
+    return {
+      last: to.last,
+      apply() {
+        const source = visitorSource(visitor.result)
+        const old = from.check(source)
+        const current = to.check(source)
+        if (!old.saved || !old.draft) throw new BookConflictError()
+        const { pick, origin } = old.draft
+        if (!pick.reds.length && !pick.blue) throw new Error('原草稿没有可复制的号码')
+        const stamp = nextStamp(current.saved?.version ?? 0, target.version)
+        const draft = { id: newId(), ...createHistory(pick, origin).present }
+        const result = { ...target, version: stamp.version, draft }
+        validateBook(result)
+        guard()
+        const drafts = tx.objectStore('drafts')
+        const sheets = tx.objectStore('sheets')
+        if (current.draft) drafts.delete(current.draft.id)
+        drafts.add({ ...stamp, code: target.code, data: draft })
+        sheets.put({
+          ...stamp, code: target.code, draftId: draft.id,
+          count: current.saved?.count ?? 0, picksVersion: current.saved?.picksVersion ?? 0,
+        })
+        sheets.put({ ...old.saved, acknowledgedDraftId: old.draft.id })
+        return result
+      },
+    }
+  })
 }
 
 // A trial has no issue key. Explicitly opening the library only reads these two stores.

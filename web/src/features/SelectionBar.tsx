@@ -9,16 +9,18 @@ type Props = {
   paused: boolean
   addTicket: () => void
   openFavorites: () => void
+  readonly?: boolean
+  issueLocked?: boolean
 }
 
-export function SelectionBar({ picker, code, paused, addTicket, openFavorites }: Props) {
+export function SelectionBar({ picker, code, paused, addTicket, openFavorites, readonly, issueLocked }: Props) {
   const { draft, mode, act, choose, started, filled, hasRules } = picker
   const { reds, blue } = draft.pick
   const totals = '已选 ' + reds.length + ' 个红球，' + Number(!!blue) + ' 个蓝球'
 
   return <section className="surface selection" aria-label="当前选号" inert={paused}>
     <div className="selection-label">
-      <h2>{code ? '本期选号' : '临时试选'}</h2>
+      <h2>{issueLocked ? '原期草稿' : code ? '本期选号' : '临时试选'}</h2>
       <span>{code ? '第 ' + code + ' 期' : '可手动收藏'}</span>
     </div>
     <div className="selected-slots" aria-label={totals}>
@@ -35,7 +37,7 @@ export function SelectionBar({ picker, code, paused, addTicket, openFavorites }:
           {n ? <button type="button" className={'ball ' + color}
             data-locked={locked} data-remove={action === '取消' && !locked}
             aria-label={label} title={label}
-            onClick={() => choose(color, n)}>
+            disabled={issueLocked} onClick={() => choose(color, n)}>
             <span>{digits(n)}</span><X size={16} />{locked && <LockBadge />}</button>
             : <span className={'ghost ' + color}><Plus size={15} /></span>}
         </span>
@@ -44,11 +46,11 @@ export function SelectionBar({ picker, code, paused, addTicket, openFavorites }:
     <span className="sr-only" aria-live="polite">{totals}</span>
     <div className="actions flex items-center">
       <button className="clear" aria-label="清空选号" title="清空当前试选和规则，可撤销"
-        disabled={!started && !hasRules} onClick={() => act({ type: 'clear' })}><Trash2 size={16} />清空</button>
-      <button className="secondary" onClick={() => act({ type: 'random' })}>
+        disabled={issueLocked || (!started && !hasRules)} onClick={() => act({ type: 'clear' })}><Trash2 size={16} />清空</button>
+      <button className="secondary" disabled={issueLocked} onClick={() => act({ type: 'random' })}>
         <Dices size={18} />{filled ? '换一注' : started ? '随机补齐' : '随机一注'}
       </button>
-      {code ? <button className="primary" onClick={addTicket}>
+      {code ? <button className="primary" disabled={readonly} onClick={addTicket}>
         {filled ? <Check size={18} /> : <Plus size={18} />}加入号码单
       </button> : <button className="secondary" onClick={openFavorites}><Star size={16} />常用号码</button>}
     </div>

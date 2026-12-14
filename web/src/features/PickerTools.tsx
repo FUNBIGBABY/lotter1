@@ -16,14 +16,14 @@ export function PickerTools({ picker }: { picker: Picker }) {
   const { mode, changeMode, act, canUndo, canRedo } = picker
   return <div role="group" className="pick-tools" aria-label="选号工具">
     {modes.map(({ key, label, Icon }) =>
-      <button type="button" key={key} aria-label={label} aria-pressed={mode === key}
+      <button type="button" key={key} aria-label={label} aria-pressed={mode === key} disabled={picker.blocked}
         onClick={() => changeMode(key)}>
         <Icon size={15} />{label}
       </button>)}
     <span className="divider" />
-    <button type="button" aria-label="撤销选号" title="撤销选号 (Ctrl+Z)" disabled={!canUndo}
+    <button type="button" aria-label="撤销选号" title="撤销选号 (Ctrl+Z)" disabled={picker.blocked || !canUndo}
       onClick={() => act({ type: 'undo' })}><Undo2 size={17} /></button>
-    <button type="button" aria-label="恢复选号" title="恢复选号 (Ctrl+Shift+Z)" disabled={!canRedo}
+    <button type="button" aria-label="恢复选号" title="恢复选号 (Ctrl+Shift+Z)" disabled={picker.blocked || !canRedo}
       onClick={() => act({ type: 'redo' })}><Redo2 size={17} /></button>
   </div>
 }
@@ -49,7 +49,7 @@ export function PickRules({ picker }: { picker: Picker }) {
             {balls.map(c => {
               const name = (c.color === 'red' ? '红球 ' : '蓝球 ') + c.label
               return <button key={c.id} type="button" aria-label={action + name} className={c.color}
-                title={action + name} onClick={() => choose(c.color, c.n, key)}>
+                title={action + name} disabled={picker.blocked} onClick={() => choose(c.color, c.n, key)}>
                 {c.color === 'red' ? '红' : '蓝'} {c.label}<X size={11} />
               </button>
             })}
@@ -57,7 +57,7 @@ export function PickRules({ picker }: { picker: Picker }) {
         })}
       </div>
       <button type="button" className="reset-rules" title="解除全部锁定和排除，保留已选号码"
-        onClick={() => act({ type: 'resetRules' })}>重置规则</button>
+        disabled={picker.blocked} onClick={() => act({ type: 'resetRules' })}>重置规则</button>
     </div>}
   </div>
 }

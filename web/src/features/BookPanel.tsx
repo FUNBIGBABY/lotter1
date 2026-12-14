@@ -37,7 +37,7 @@ function UndoRemoval({ controls, favorites = false }: { controls: BookControls; 
   if (controls.removal?.scope !== (favorites ? 'favorites' : 'sheet')) return null
   return <div className="undo-removal">
     {favorites ? '已删除一组常用号码' : '已移除一注号码'}
-    <button disabled={controls.blocked || controls.warning} onClick={controls.undoRemoval}>
+    <button disabled={controls.blocked || controls.warning || (!favorites && controls.readonly)} onClick={controls.undoRemoval}>
       <Undo2 size={15} />撤销删除
     </button>
   </div>
@@ -58,16 +58,16 @@ function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: 
         </div>
         <Numbers pick={entry} />
         <div className="row-tools">
-          <button title="放到图上试选" aria-label={'试选' + label} disabled={blocked} onClick={() => review(entry)}>
+          <button title="放到图上试选" aria-label={'试选' + label} disabled={blocked || controls.locked} onClick={() => review(entry)}>
             <ArrowUpRight /><span>试选</span>
           </button>
-          <button title="修改这注号码" aria-label={'编辑' + label} disabled={blocked || warning}
+          <button title="修改这注号码" aria-label={'编辑' + label} disabled={blocked || warning || controls.readonly}
             onClick={() => show({ page: 'edit', entry })}><PencilLine /><span>编辑</span></button>
           <button title={starred ? '已收藏，可另存一份' : '收藏为常用号码'} aria-label={'收藏' + label}
             disabled={blocked || warning} onClick={() => show({ page: 'favorite', entry, from: 'tickets' })}>
             <Star className={starred ? 'starred' : undefined} /><span>{starred ? '已收藏' : '收藏'}</span>
           </button>
-          <button title="从本期号码单移除" aria-label={'移除' + label} disabled={blocked || warning}
+          <button title="从本期号码单移除" aria-label={'移除' + label} disabled={blocked || warning || controls.readonly}
             onClick={() => remove(entry.id, 'sheet')}><Trash2 /><span>移除</span></button>
         </div>
       </div>
@@ -108,6 +108,7 @@ export function BookShelf(props: Props) {
       <BookLinks {...props} />
     </div>
     <div className="sheet-info"><strong>第 {book.code} 期</strong><span>{props.next.date} 开奖</span>
+      {controls.readonly && <strong>只读 · 仍可导出</strong>}
       <span>仅保存在本浏览器，清除网站数据后无法找回</span>
     </div>
     <TicketRows {...props} duplicate={duplicate} />
@@ -231,6 +232,8 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
     {view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
+        {controls.readonly && (view.page === 'tickets' || view.page === 'edit') &&
+          <div className="book-warning" role="alert">第 {book.code} 期已截止或待核实，号码单只读，仍可导出。</div>}
         {controls.issueError && (view.page === 'tickets' || view.page === 'edit') &&
           <div className="book-warning" role="alert">{controls.issueError}</div>}
         {view.page === 'tickets' && <>
@@ -253,7 +256,7 @@ export function BookDialog({ view, close, ...props }: Props & { view: BookView; 
           </Favorites>
         </>}
         {(view.page === 'favorite' || view.page === 'edit' || view.page === 'editFavorite') &&
-          <EditForm book={book} form={view} blocked={controls.blocked} warning={warning}
+          <EditForm book={book} form={view} blocked={controls.blocked} warning={warning || (view.page === 'edit' && controls.readonly)}
             save={(ticket, name) => save(view, ticket, name)}
             done={() => show({ page: view.page === 'edit' ? 'tickets' : 'favorites' })}
             back={() => show({ page: view.page === 'favorite' ? view.from : view.page === 'edit' ? 'tickets' : 'favorites' })} />}

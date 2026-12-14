@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { previewHistory, previewNext } from './data/preview'
 import { DrawFailure, loadDraws } from './data/drawApi'
-import { HistoryOnly } from './features/HistoryOnly'
+import { LiveDraws } from './features/LiveDraws'
 import './styles.css'
 import './features/marks.css'
 import './features/picker.css'
@@ -18,13 +18,14 @@ async function connect() {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 10000)
   try {
+    const trial = import.meta.env.DEV && new URLSearchParams(location.search).get('source') === 'rollover'
+      ? await import('./data/rolloverTrial') : undefined
+    if (trial) document.documentElement.dataset.rolloverTrial = ''
     const data = await loadDraws(controller.signal)
     document.documentElement.dataset.drawSource = data.source
     root.render(
       <StrictMode>
-        {data.history.length
-          ? <App key={data.next?.code ?? 'trial'} data={data} retry={connect} />
-          : <HistoryOnly data={data} retry={connect} />}
+        <LiveDraws initial={data} retry={connect} trial={trial} />
       </StrictMode>,
     )
   } catch (error) {
@@ -39,7 +40,7 @@ async function connect() {
   }
 }
 
-if (import.meta.env.DEV && new URLSearchParams(location.search).get('source') === 'api') {
+if (import.meta.env.DEV && ['api', 'rollover'].includes(new URLSearchParams(location.search).get('source') ?? '')) {
   void connect()
 } else {
   root.render(<StrictMode><App data={{

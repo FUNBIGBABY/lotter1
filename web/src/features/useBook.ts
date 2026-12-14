@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookConflictError, readBook, writeBook } from '../data/bookStore'
+import { BookConflictError, copyPastDraft as transferDraft, readBook, writeBook } from '../data/bookStore'
 import { checkSheetWindow, IssueWriteError } from '../data/drawApi'
 import type { DrawDataset } from '../data/draws'
 import { emptyBook, hasDraft, newId, saveEntry, type Book } from '../domain/book'
 import { createHistory, type History } from '../domain/picker'
+import type { IssueSession } from './LiveDraws'
 
 type Scope = 'sheet' | 'favorites'
 type Status = 'loading' | 'ready' | 'saving' | 'saved' | 'failed' | 'conflict'
@@ -15,7 +16,7 @@ function restoreHistory(book: Book): History {
   return history
 }
 
-export function useBook(dataset: DrawDataset) {
+export function useBook(dataset: DrawDataset, session?: IssueSession) {
   const code = dataset.next.code
   const [book, setBook] = useState(() => emptyBook(code))
   const [history, setHistory] = useState(() => createHistory())
@@ -29,6 +30,17 @@ export function useBook(dataset: DrawDataset) {
   const [dirty, setDirty] = useState(false)
   const blocked = busy || status === 'loading'
   const warning = status === 'conflict' || status === 'failed'
+  const readonly = !!session?.readonly
+  const locked = !!session?.locked
+
+  async function verifyIssue() {
+    session?.guard(code)
+    const check = await checkSheetWindow(dataset)
+    return () => {
+      session?.guard(code)
+      check()
+    }
+  }
 
   function load(data: Book) {
     committed.current = data
@@ -61,7 +73,7 @@ export function useBook(dataset: DrawDataset) {
       const data = { ...next, version, favoritesVersion }
       try {
         const guard = scope === 'sheet' && dataset.source !== 'offline'
-          ? await checkSheetWindow(dataset) : undefined
+          ? await verifyIssue() : undefined
         const saved = await writeBook(data, scope, guard)
         if (scope === 'sheet') setIssueError('')
         if (scope === 'favorites') data.favoritesVersion = saved
@@ -79,6 +91,7 @@ export function useBook(dataset: DrawDataset) {
           setBook(committed.current)
           setDirty(false)
           setIssueError(error.message)
+          if (error.recheck) session?.refresh()
           queue.current = Promise.resolve(true)
           setStatus(version || favoritesVersion ? 'saved' : 'ready')
         } else if (error instanceof BookConflictError) {
@@ -96,7 +109,7 @@ export function useBook(dataset: DrawDataset) {
   }
 
   function change(next: History) {
-    if (blocked) return
+    if (blocked || locked) return
     const draft = hasDraft(next.present) ? { ...next.present, id: book.draft?.id ?? newId() } : null
     const updated = { ...book, draft }
     setHistory(next)
@@ -108,6 +121,7 @@ export function useBook(dataset: DrawDataset) {
   // Only the scratch row is optimistic. Never erase it or publish a sheet edit
   // while a previous draft save or the confirming transaction can still abort.
   async function commit(next: Book | string, scope: Scope, deleted?: Removal) {
+    if (scope === 'sheet' && readonly) return '本期已截止或待核实，号码单只读'
     if (typeof next === 'string') return next
     if (warning) return '本页有未保存的更改，请先处理保存提示'
     if (blocked) return '正在保存，请稍候'
@@ -122,6 +136,34 @@ export function useBook(dataset: DrawDataset) {
     const error = await commit(saveEntry(book, history.present), 'sheet')
     if (!error) setHistory(createHistory())
     return error
+  }
+
+  async function copyPastDraft(previous: Book) {
+    if (readonly || blocked || warning || status === 'saving') return '请等待当前期和草稿保存状态核实后再复制。'
+    if (!dataset.history.some(draw => draw.code === previous.code)) return '原期记录不在当前历史范围。'
+    setBusy(true)
+    try {
+      const copied = await transferDraft(previous, book, await verifyIssue())
+      load(copied)
+      setIssueError('')
+      return ''
+    } catch (error) {
+      if (error instanceof IssueWriteError) {
+        if (error.recheck) session?.refresh()
+        return error.message
+      }
+      if (error instanceof BookConflictError) {
+        const latest = await readBook(code).catch(() => null)
+        if (!latest || latest.version !== book.version || latest.sourceId !== book.sourceId) {
+          setOther(latest)
+          setStatus(latest ? 'conflict' : 'failed')
+        }
+        return '草稿已在其他页面更新，未覆盖原记录。请重新读取后再试。'
+      }
+      return '复制失败，请检查本机存储。原记录已保留。'
+    } finally {
+      setBusy(false)
+    }
   }
 
   function remove(id: string, scope: Scope) {
@@ -193,7 +235,7 @@ export function useBook(dataset: DrawDataset) {
   }
 
   return { book, history, status, blocked, warning, change, commit, confirm, remove, undoRemoval,
-    removal, other, retry, resolve, dirty, issueError }
+    removal, other, retry, resolve, dirty, issueError, copyPastDraft, readonly, locked }
 }
 
 export type BookControls = ReturnType<typeof useBook>

@@ -8,7 +8,17 @@ type SaveStatus = 'temporary' | 'loading' | 'ready' | 'saving' | 'saved' | 'unav
 
 export function useAnalysis(draws: readonly Draw[], issue: string | null) {
   const target = issue ?? trialTarget
-  const [range, setRange] = useState(() => recent(draws.length, 10))
+  // A clock update may replace the history window without changing the target.
+  // Keep the selected endpoints by issue, and never rehydrate over an active editor.
+  const [bounds, setBounds] = useState<{ startCode: string; endCode: string } | null>(null)
+  const range = useMemo(() => {
+    if (bounds) {
+      const start = draws.findIndex(d => d.code === bounds.startCode)
+      const end = draws.findIndex(d => d.code === bounds.endCode)
+      if (start >= 0 && end >= start) return { start, end }
+    }
+    return recent(draws.length, 10)
+  }, [bounds, draws])
   const [connected, setConnected] = useState(true)
   const history = useMemo(() => draws.slice(range.start, range.end + 1), [draws, range])
   const [editor, dispatch] = useReducer(markReducer, undefined, () => newEditor())
@@ -29,9 +39,7 @@ export function useAnalysis(draws: readonly Draw[], issue: string | null) {
       if (ignore) return
       restore(data?.marks ?? [])
       if (data?.marks.length && !viewChanged.current) {
-        const start = draws.findIndex(d => d.code === data.startCode)
-        const end = draws.findIndex(d => d.code === data.endCode)
-        if (start >= 0 && end >= start) setRange({ start, end })
+        setBounds({ startCode: data.startCode, endCode: data.endCode })
         setConnected(data.connected)
       }
       queue.current = Promise.resolve(data?.version ?? 0)
@@ -43,7 +51,7 @@ export function useAnalysis(draws: readonly Draw[], issue: string | null) {
       setStatus('unavailable')
     })
     return () => { ignore = true }
-  }, [issue, draws])
+  }, [issue])
 
   // Capture the view at edit time. Browsing a different range alone must not replace the analysis.
   useEffect(() => {
@@ -78,7 +86,9 @@ export function useAnalysis(draws: readonly Draw[], issue: string | null) {
   function changeRange(value: Range) {
     viewChanged.current = true
     dispatch({ type: 'cancel' })
-    setRange(value)
+    if (draws[value.start] && draws[value.end]) {
+      setBounds({ startCode: draws[value.start].code, endCode: draws[value.end].code })
+    }
   }
   function changeView(value: boolean) {
     viewChanged.current = true

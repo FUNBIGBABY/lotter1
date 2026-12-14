@@ -64,6 +64,11 @@ test('锁定与排除冲突时保留原设置，重置规则保留选号', async
   await button(page, '重置规则').click()
   await expect(page.getByTestId('pick-row').locator('[data-locked="true"],[data-excluded="true"]')).toHaveCount(0)
   expect(await selected(page)).toEqual(['red-8'])
+  await button(page, '锁定').click()
+  await button(page, '锁定已选红球 08').click()
+  await button(page, '解锁已选红球 08').click()
+  await expect(ball(page, 'red-8')).toHaveAttribute('data-locked', 'false')
+  expect(await selected(page)).toEqual(['red-8'])
 })
 
 test('A06 保存后重置本注约束，倒序重选提示重复，更换蓝球可另存', async ({ page }) => {
