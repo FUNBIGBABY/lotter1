@@ -20,6 +20,8 @@
 
 **[I11 策略选号](./ASSISTANT.md#strategies)**　候选与比较均在页面内生成，不调用模型。账号按需复用偏好读取与临时授权核实。仅在明确确认长期修改时调用原有偏好写入接口。
 
+**[I12 综合验收](./ASSISTANT.md#acceptance)**　运行 `python -m tests.check_assistant_acceptance` 检查固定问答、计量、故障与恢复，默认使用临时账本和离线响应。查看[验收报告](../docs/ASSISTANT_ACCEPTANCE.md)了解五次真实试用的范围、开销和未覆盖项。
+
 **U03–U09 登录、选号、同步与导入**　[账号试用与验收](./ACCOUNT.md)使用单独的账号构建、模拟收件箱和隔离数据库。完整 OpenAPI 另外描述 `/auth/code`、`/auth/verify`、`/auth/register`、`/session` 及 `/me` 下的号码单、[历史查询与删除](./ACCOUNT.md#deletion)、变化游标、草稿、收藏、分析和[游客记录导入](./ACCOUNT.md#import)接口，包含[逐项结果与原请求重试](./ACCOUNT.md#retry)。账号路由仅在显式注入对应服务时开放。以下常规开发和游客服务不提供登录。
 
 **[U09 分阶段试用](./ACCOUNT.md#rollout)**　试用程序默认 `off`，在本机启动终端输入 `login`、`import` 或 `write`。`GET /api/v1/session` 返回当前阶段。暂停时隐藏身份和个人记录，保留退出能力。只有指定模拟邮箱可登录。运行 `--check-rollout` 和 `--check-boundaries` 可在临时数据库中核对恢复、回放和截止行为。

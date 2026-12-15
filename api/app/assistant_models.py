@@ -8,7 +8,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from .assistant_runtime import Declined
-from .assistant_text import validate_answer, validate_question
+from .assistant_text import validate_answer, validate_edit_description, validate_question
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .sync_models import Exclusions, Reds, Selection, check_selection
@@ -257,6 +257,13 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
             or set(context.excluded_reds).intersection(candidate.reds)
             or candidate.blue in context.excluded_blues):
         raise invalid
+    if context.editing:
+        if not context.previous or not context.previous.candidate or context.action != "ask":
+            raise invalid
+        try:
+            validate_edit_description(result.answer, context.previous.candidate, candidate)
+        except ValueError:
+            raise invalid from None
     return candidate
 
 

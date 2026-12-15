@@ -85,11 +85,11 @@ def offline_response(request: httpx.Request) -> httpx.Response:
 
 
 @contextmanager
-def offline():
+def offline(respond=offline_response):
     with TemporaryDirectory() as folder, (
         patch.object(deepseek_budget, "DB_PATH", Path(folder).resolve() / "offline.sqlite3")
     ), patch("app.deepseek_trial._key", return_value="offline-transport"), patch(
-        "httpx.AsyncHTTPTransport", side_effect=lambda **_: httpx.MockTransport(offline_response)
+        "httpx.AsyncHTTPTransport", side_effect=lambda **_: httpx.MockTransport(respond)
     ):
         yield
 

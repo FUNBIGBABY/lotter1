@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import re
+from time import perf_counter
 from uuid import uuid4
 
 import httpx
@@ -17,19 +18,24 @@ CASES = {
 }
 
 
-async def ask(http, request):
+async def ask(http, request, step, observe):
+    started = perf_counter()
     reply = await http.post("suggest", json=request, headers={"Idempotency-Key": str(uuid4())})
+    elapsed = round((perf_counter() - started) * 1000, 2)
     if reply.status_code != 200:
         raise SystemExit(f"请求未通过校验，HTTP {reply.status_code}。请核对回执。")
     result = reply.json()
     if (result["action"] != "ask" or result["simulated"] or not result["explanation"]
             or result["statistics"]["sample_size"] != 10 or result["statistics"]["red_counts"][1] != 5):
         raise SystemExit("模型回答与固定测试用例不符。")
-    print(result["candidate"], result["explanation"])
+    if observe is None:
+        print(result["candidate"], result["explanation"])
+    else:
+        observe(step, result, elapsed)
     return result
 
 
-async def exercise(case: str) -> None:
+async def exercise(case: str, *, observe=None) -> None:
     app = trial_app(options(["--enable", "--deepseek"]))
     origin = "http://127.0.0.1:8011"
     ledger = DeepSeekBudget()
@@ -48,7 +54,7 @@ async def exercise(case: str) -> None:
         ) as http:
             http.headers["Origin"] = origin
             (await http.get("quota")).raise_for_status()
-            result = await ask(http, request)
+            result = await ask(http, request, case, observe)
             candidate = result["candidate"]
             if (picking != bool(candidate)
                     or (case == "count" and not re.search(r"(?<!\d)(?:5|五)\s*次", result["explanation"]))
@@ -56,16 +62,19 @@ async def exercise(case: str) -> None:
                 raise SystemExit("模型回答与固定测试用例不符。")
             if case == "follow":
                 linked = request | dict(reference=result["reference"], reference_consent=True)
-                why = await ask(http, linked | dict(message="上一注为什么这样搭配？红球08开出几次？只解释，不要再选号。"))
+                why = await ask(http, linked | dict(message="上一注为什么这样搭配？红球08开出几次？只解释，不要再选号。"),
+                                "explain", observe)
                 if why["candidate"] is not None or not re.search(r"红球\s*0?8[^。]{0,16}(?<!\d)[1一]\s*次", why["explanation"]):
                     raise SystemExit("请核对追问回复中的红球 08 次数和候选。")
                 target = 7 if candidate["blue"] == 6 else 6
                 edit = dict(color="blue", remove=candidate["blue"], replace_with=target)
-                changed = await ask(http, linked | dict(edit=edit, message=f"把上一注的蓝球换成{target:02}，红球不变。"))
+                changed = await ask(http, linked | dict(edit=edit, message=f"把上一注的蓝球换成{target:02}，红球不变。"),
+                                    "replace", observe)
                 if changed["candidate"] != candidate | dict(blue=target):
                     raise SystemExit("替换结果不符。")
     finally:
-        print("Shared budget", ledger.snapshot())
+        if observe is None:
+            print("Shared budget", ledger.snapshot())
 
 
 if __name__ == "__main__":

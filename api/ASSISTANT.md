@@ -1,6 +1,6 @@
 # 拾彩本机助手试用
 
-2026-12-15 · I01–I03、I07-A/B、I08–I11 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-15 · I01–I03、I07-A/B、I08–I12 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
 默认使用[本机模拟器](#operations)，不会读取模型密钥或产生真实费用。单独启用的 [DeepSeek 试用](#deepseek)有外部请求和费用，须逐次确认。两者都只使用固定开奖样本，不能预测开奖。普通游客、回放和默认账号版不挂载助手。
 
@@ -264,6 +264,22 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 浏览器识别到策略意图会显示「本机策略 · 不计次数」。无效注数、条件或混合记忆写入会在本机提示。额度用尽仍能比较。策略不调用模型，不作为后续模型引用，也不归档。核实偏好使用既有接口，既不上传号码单也不发送策略问题。需要模型解释或单注生成时仍按原有流程逐次确认。
 
 离线验收复用 `tests.check_assistant --chat`、`tests.serve_account --check-preferences` 和 `--check-temporary-memory`。覆盖桌面及手机、核实次数、冲突取消与重试、单次条件转长期的单独确认、跨设备版本变化、撤权清理和草稿保护。
+
+<a id="acceptance"></a>
+
+## I12 · 综合验收
+
+[第 40 轮报告](../docs/ASSISTANT_ACCEPTANCE.md)记录固定用例、计费口径、回归范围和性能样本。使用 API 开发环境在 `api/` 运行以下命令。
+
+```powershell
+.venv/Scripts/python.exe -m tests.check_assistant_acceptance
+.venv/Scripts/python.exe -m pytest -q tests/test_assistant_answer_quality.py tests/test_assistant_acceptance.py
+```
+
+- [验收脚本](./tests/check_assistant_acceptance.py)在进程内调用试用 API，默认只连接 HTTP 替身。先做五步固定问答，再用独立临时账本演练鉴权失败、余额不足、回答错误、超时、重复提交、停用及恢复。输出 JSON 只包含步骤名、耗时、原因分类和计量汇总。
+- 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
+- 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
+- 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
 
 ## 建议契约
 

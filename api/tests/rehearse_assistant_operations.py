@@ -55,6 +55,9 @@ async def verify_deletion(cluster, http, runtime):
     turns = body(await http.get(path))["turns"]
     assert len(turns) == 1 and turns[0]["result"] == result
     assert not turns[0]["suggestion"].get("provider_consent")
+    # The signature is issued on read, separately from the stored conversation.
+    reference = turns[0]["result"].pop("reference", None)
+    assert bool(reference) == provider
 
     # Merely generating a candidate must never save it as a confirmed pick.
     assert body(await http.get(SHEET))["picks"] == []
@@ -86,7 +89,17 @@ async def verify_deletion(cluster, http, runtime):
     assert changes["analysis", NEXT] == second
     assert changes["favorite", favorite_id] == favorite
     assert body(await http.get(CHATS))["items"] == [chat]
-    assert body(await http.get(path))["turns"] == turns
+    disabled = body(await http.get(path))["turns"]
+    assert disabled[0]["result"].pop("reference", None) is None
+    assert disabled == turns
+    if provider:
+        runtime.set_enabled(True)
+        restored = body(await http.get(path))["turns"]
+        renewed = restored[0]["result"].pop("reference")
+        assert renewed["token"] != reference["token"]
+        assert renewed == {**reference, "token": renewed["token"]}
+        assert restored == turns
+        runtime.set_enabled(False)
 
 
 async def exercise(cluster, runtime=None):
