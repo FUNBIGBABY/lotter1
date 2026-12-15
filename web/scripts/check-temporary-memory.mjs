@@ -1,5 +1,6 @@
 // A30 and A31. All grants, suggestions and account changes use the real trial service.
 import { expect } from '@playwright/test'
+import { checkTemporaryStrategies } from './check-strategies.mjs'
 
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const dialog = (p, name) => p.getByRole('dialog', { name, exact: true })
@@ -108,7 +109,7 @@ async function readOnly(p, turns, grant, shot) {
   expect(ticket.slice(0, 6)).toEqual(expect.arrayContaining(['08', '16']))
   await shot(p, 'phone-read-only')
   await button(cards(p).last(), '放到图上').click()
-  await expect(p.getByTestId('candidate-row')).toHaveCount(1)
+  await expect(p.getByTestId('candidate-row')).toHaveCount(2)
   await open(p)
   await expect(toggle(p)).toHaveAttribute('aria-checked', 'true')
 }
@@ -136,6 +137,7 @@ async function revokeInFlight(p, grant) {
   }
   await delivered
   await expect(cards(p)).toHaveCount(1)
+  await expect(chat(p).locator('.strategy-card')).toHaveCount(0)
   await expect(p.getByTestId('candidate-row')).toHaveCount(0)
 }
 
@@ -186,8 +188,13 @@ export async function checkTemporaryMemory({ device, login, logout, fixture, sho
   const before = calls.length
   await start(phone)
   await withoutMemory(phone, turns, 1)
+  await input(phone).fill('按我的偏好给我三注，比较一下')
+  await button(chat(phone), '发送指令').click()
+  await expect(chat(phone).locator('.chat-notice')).toContainText('本次使用已有偏好')
+  await expect(chat(phone).locator('.strategy-card')).toHaveCount(0)
   expect(calls).toHaveLength(before)
   const grant = await enable(phone)
+  await checkTemporaryStrategies(phone, shot)
   await readOnly(phone, turns, grant, shot)
 
   // Independent grants for two active logins. Revoking one must not revoke the other.

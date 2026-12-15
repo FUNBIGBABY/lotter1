@@ -3,7 +3,7 @@ import { digits, type Color } from './chart'
 export type Preference = { color: Color; num: number; choice: 'like' | 'keep' | 'exclude' }
 export type Intent =
   | { kind: 'query' } | { kind: 'apply' } | { kind: 'clear' }
-  | { kind: 'save'; items: Preference[] }
+  | { kind: 'save'; items: Preference[]; alreadyApplied?: true }
   | { kind: 'ambiguous'; items: Preference[] }
   | { kind: 'remove'; items: Preference[] }
   | { kind: 'once'; text: string }

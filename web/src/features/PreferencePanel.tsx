@@ -73,6 +73,7 @@ function Editor({ memory, request, show, once, disabled }: Props) {
   }
 
   const suggested = proposal && 'items' in proposal && proposal.kind !== 'remove' ? proposal.items : null
+  const applied = proposal?.kind === 'save' && proposal.alreadyApplied
   return <dialog ref={dialog} className="preference-panel" aria-label="偏好记忆"
     onCancel={event => { event.preventDefault(); if (!busy) show(null) }}>
     <header>
@@ -96,9 +97,11 @@ function Editor({ memory, request, show, once, disabled }: Props) {
       {!!message && !error && !busy && <p role="status" className="pref-feedback">{message}</p>}
       {suggested && <div className="pref-proposal">
         <strong>{describePreferences(suggested)}</strong>
-        <p>{enabled ? '仅本次使用不会改变长期偏好。' : '记忆尚未开启，可以仅用于本次选号。开启不会自动保存这组号码。'}</p>
+        <p>{applied ? '这些条件已用于本次策略。开启记忆并确认保存后，才会更新同色号码的长期偏好。'
+          : enabled ? '仅本次使用不会改变长期偏好。' : '记忆尚未开启，可以仅用于本次选号。开启不会自动保存这组号码。'}</p>
         <div>
-          <button className="secondary" disabled={busy || disabled} onClick={() => once(onceText(suggested))}>仅本次</button>
+          {applied ? <button className="secondary" disabled={busy} onClick={() => show(null)}>不保存</button>
+            : <button className="secondary" disabled={busy || disabled} onClick={() => once(onceText(suggested))}>仅本次</button>}
           {enabled && <button className="primary" disabled={blocked} onClick={() => modify(suggested)}>
             {proposal?.kind === 'ambiguous' ? '以后记住' : '确认保存'}
           </button>}

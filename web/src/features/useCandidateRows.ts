@@ -100,7 +100,8 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
   }, [])
 
   return {
-    active, main: main.present, history: selected?.history ?? main, switchTemporary, clearReadOnlyRows,
+    active, activeReadOnly: !!selected?.usedTemporaryMemory,
+    main: main.present, history: selected?.history ?? main, switchTemporary, clearReadOnlyRows,
     candidates: rows.map(row => ({ id: row.id, draft: row.history.present })),
     label: active ? 'AI 选号 ' + (index + 1) : main.present.origin === 'ai' ? '本期选号 · AI' : '本期选号',
     change: (history: History) => update(active, history), choose, focus, remove, place,

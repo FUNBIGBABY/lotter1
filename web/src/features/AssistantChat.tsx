@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, Sparkles, X } from 'lucide-react'
+import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import type { components } from '../data/api.generated'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
@@ -10,6 +10,8 @@ import type { Ticket } from '../domain/tickets'
 import type { TrendQuery } from '../domain/trendQuery'
 import { Numbers } from './Numbers'
 import { LocalTrendCard } from './TrendExplorer'
+import { StrategyCard } from './StrategyCard'
+import type { StrategyTurn, useStrategies } from './useStrategies'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
@@ -25,7 +27,7 @@ export type Turn = {
   reference?: Reference
 }
 
-export type ChatEntry = Turn | { label: string; local: TrendQuery }
+export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery }
 
 type Props = {
   mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
@@ -44,6 +46,8 @@ type Props = {
   turns: readonly ChatEntry[]
   allHistory: readonly Draw[]
   localPreview: boolean
+  strategies: ReturnType<typeof useStrategies>
+  strategyPreview: boolean
   onStats: () => void
   onCheck: (ticket: Ticket) => void
   pending: string
@@ -140,7 +144,11 @@ export function AssistantChat(props: Props) {
   }, [])
   useLayoutEffect(() => {
     const viewport = list.current!
-    viewport.scrollTop = viewport.scrollHeight
+    const last = turns.at(-1)
+    if (!pending && last && 'strategy' in last) {
+      const card = viewport.lastElementChild!
+      viewport.scrollTop += card.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
+    } else viewport.scrollTop = viewport.scrollHeight
   }, [turns, pending])
 
   const summary = describe(draft.pick) || '暂未选号'
@@ -163,7 +171,10 @@ export function AssistantChat(props: Props) {
         <strong>第 {issue} 期</strong><span>当前 {history.length} 期</span>
         {!!history.length && <span>{history[0].code} – {history.at(-1)!.code}</span>}
         <div><span>{rowLabel} · {summary}</span>
-          <button type="button" disabled={props.paused || !!pending} onClick={props.onStats}>
+          <button type="button" disabled={props.strategies.disabled} onClick={props.strategies.configure}>
+            <SlidersHorizontal size={15} />策略选号
+          </button>
+          <button type="button" disabled={props.paused || !!pending || props.strategies.busy} onClick={props.onStats}>
             <ChartNoAxesColumn size={15} />走势统计
           </button>
         </div>
@@ -179,10 +190,12 @@ export function AssistantChat(props: Props) {
           <p>试试「保留红球 08、16，排除蓝球 05」。{props.navigation
             ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' : '账号保存选号指令和回复，本机比较不存档。'
             : '对话只在本页保留。'}</p>
-          <p>也可以问「近 30 期红球 08 遗漏了几期」。本机统计免费，不存档。</p>
+          <p>试试「这次不要 08，比较三种选号策略」或「近 30 期红球 08 遗漏了几期」。本机策略和统计免费，不存档。</p>
           {props.mode === 'DeepSeek 试用' && <p>使用 DeepSeek 会产生 API 费用，每次发送前都会请你确认。比较只在本机完成。</p>}
         </div>}
-        {turns.map((turn, index) => 'local' in turn
+        {turns.map((turn, index) => 'strategy' in turn
+          ? <StrategyCard key={index} turn={turn} actions={props.strategies} check={props.onCheck} />
+          : 'local' in turn
           ? <LocalTrendCard key={index} label={turn.label} query={turn.local} history={history} all={props.allHistory} />
           : <Reply key={index} turn={turn} props={replyProps} />)}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>
@@ -192,7 +205,8 @@ export function AssistantChat(props: Props) {
       <form className="chat-compose" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
-          <span>{props.localPreview ? '本机统计 · 不计次数' : '成功请求计 1 次，比较免费'}</span>
+          <span>{props.strategyPreview ? '本机策略 · 不计次数' :
+            props.localPreview ? '本机统计 · 不计次数' : '成功请求计 1 次，比较免费'}</span>
         </div>
         {(props.notice || props.blocked || props.paused) && <div className="chat-notice" role="status">
           {props.notice || props.blocked || '请先完成操作或核实当前期次。'}
@@ -222,6 +236,7 @@ export function AssistantChat(props: Props) {
         </div>
         <small>开奖具有随机性，历史统计不代表未来概率。</small>
       </form>
+      {props.strategies.panel}
     </div>
   </dialog>
 }

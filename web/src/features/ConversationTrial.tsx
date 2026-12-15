@@ -193,6 +193,13 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
     earlier: thread.before && <button className="chat-earlier" onClick={earlier}>{more || '查看更早消息'}</button>,
     navigation: sending => <Navigation csrf={csrf} thread={thread} sending={sending} switchTo={switchTo} />,
     memoryVersion: saved?.version, memoryBusy: thread.temporary ? access.busy : memory.busy,
+    memoryUnavailable: !thread.temporary && !!memory.error,
+    verifyPreferences: saved && (async () => {
+      // Check the exact version the user had when asking. A temporary read
+      // must inspect the existing grant and can never create or renew one.
+      const checked = await (thread.temporary ? access.verify() : memory.refresh())
+      if (checked?.enabled && checked.version === saved.version) return checked.items
+    }),
     viewTemporary: thread.temporary && access.current ? access.view : undefined,
     preferences: panel => thread.temporary ? <TemporaryPreferences {...panel} access={access} />
       : <PreferencePanel {...panel} memory={memory} />,

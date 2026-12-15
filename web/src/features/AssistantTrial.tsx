@@ -7,7 +7,9 @@ import { questionHistory } from '../domain/assistantQuestion'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
-import { onceText, preferenceIntent, type Intent } from '../domain/preferences'
+import { onceText, preferenceIntent, type Intent, type Preference } from '../domain/preferences'
+import { strategyIntent } from '../domain/strategyIntent'
+import { useStrategies } from './useStrategies'
 import type { PanelProps } from './PreferencePanel'
 import { toTicket, type Ticket } from '../domain/tickets'
 import { trendQuery, type TrendQuery } from '../domain/trendQuery'
@@ -23,6 +25,7 @@ export type TrialProps = TrialContext & {
   csrf?: string
   switchTemporary: (enabled: boolean) => void
   clearReadOnlyRows: () => void
+  activeReadOnly: boolean
   paused: boolean
   history: readonly Draw[]
   allHistory: readonly Draw[]
@@ -34,7 +37,7 @@ export type TrialProps = TrialContext & {
   onPlace: (ticket: Ticket, rules: Draft, usedTemporaryMemory: boolean) => string
 }
 
-type Session = {
+export type Session = {
   temporary: boolean
   startOpen: boolean
   notice: string
@@ -46,6 +49,8 @@ type Session = {
   viewTemporary?: () => void
   memoryVersion?: number
   memoryBusy: boolean
+  memoryUnavailable: boolean
+  verifyPreferences?: () => Promise<Preference[] | undefined>
   read: typeof readQuota
   suggest: Suggest
 }
@@ -91,7 +96,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       // A revoked grant must not survive in quick results, editable rows or the
       // next request's draft. Unrelated temporary turns remain available.
       sender.current?.abort('preference-revoked')
-      setTurns(previous => previous.filter(turn => 'local' in turn ? !turn.local.ticket : !turn.memory))
+      setTurns(previous => previous.filter(turn => 'strategy' in turn ? !turn.readOnly :
+        'local' in turn ? !turn.local.ticket : !turn.memory))
       props.clearReadOnlyRows()
     }
   }, [session?.temporary, authorized, props.clearReadOnlyRows])
@@ -156,7 +162,19 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const blocked = quotaBlock(quota)
   const deepseek = quota?.provider === 'deepseek'
   const filled = complete(draft.pick)
-  const disabled = reading || sending || guarded || paused || !!blocked || !!session?.memoryBusy
+  const strategies = useStrategies(props, {
+    revision, sending, notify: setNotice,
+    accept(result, typed) {
+      if (typed) {
+        setText(current => current === result.label ? '' : current)
+        setSelected(undefined)
+      }
+      setTurns(items => [...items, result])
+    },
+    placed: () => setOpen(false),
+    remember: items => setManagement({ kind: 'save', items, alreadyApplied: true }),
+  })
+  const disabled = reading || sending || guarded || paused || !!blocked || !!session?.memoryBusy || strategies.busy
   // Approval is scoped to this operation and this quota read. A refresh, a
   // revoked preference grant or changed draft invalidates the pending dialog.
   useLayoutEffect(() => {
@@ -165,7 +183,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       setNotice('试用状态或选号条件已变化，本次未发送。请重新核实。')
     }
   })
-  const messages = turns.filter((entry): entry is Turn => !('local' in entry))
+  const messages = turns.filter((entry): entry is Turn => 'instruction' in entry)
   const last = messages.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
   function place(turn: Turn) {
     if (paused || !turn.ticket) return
@@ -174,7 +192,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (!error) setOpen(false)
   }
 
-  const intent = preferenceIntent(text, deepseek)
+  const strategy = text.trim() ? strategyIntent(text) : undefined
+  const intent = strategy === undefined ? preferenceIntent(text, deepseek) : null
   const thread = [...session?.archived ?? [], ...messages]
   const available = thread.flatMap(({ reference }) =>
     reference?.issue === issue && reference.generation === generation ? [reference] : [])
@@ -183,19 +202,20 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       ? turn.ticket : ticket, null)
   // The full public window is only used in the browser. Provider calls below
   // still use the chart range and never include stored tickets or query cards.
-  const lookup = text.trim() ? trendQuery(text, {
+  const lookup = strategy === undefined && text.trim() ? trendQuery(text, {
     history, all: props.allHistory, current: toTicket(draft.pick), previous: selected === undefined ? previous : null,
     selected: selected?.candidate, saved,
   }) : undefined
-  const localCommand = !sending && ((!paused && lookup !== undefined) ||
+  const localCommand = !sending && !strategies.busy && ((!strategies.disabled && strategy !== undefined) ||
+    (!paused && lookup !== undefined) ||
     (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   // null is an explicit decision to omit context from the current question.
-  const follow = deepseek && !intent && !lookup && selected !== null
+  const follow = deepseek && !intent && !lookup && strategy === undefined && selected !== null
     ? followQuestion(text.trim(), draft, available, selected) : undefined
-  const quote = deepseek && (typeof follow === 'object' ? follow.reference : selected || undefined)
+  const quote = deepseek && strategy === undefined && (typeof follow === 'object' ? follow.reference : selected || undefined)
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
-    if (sending || paused || sender.current) return
+    if (sending || paused || sender.current || strategies.busy) return
     if (typeof query === 'string') return setNotice(query)
     setNotice('')
     if (typed) {
@@ -213,6 +233,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
+    if (!command && strategy !== undefined) return strategies.submit(strategy, line)
     if (!command && lookup !== undefined) return localResult(line.trim(), lookup, true)
     if (!command && intent) {
       if (intent.kind === 'error') return setNotice(intent.message)
@@ -386,7 +407,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           void send(rule)
         },
       })}
-      generation={generation} archived={session?.archived} navigation={session?.navigation(sending)}
+      generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
+      strategies={strategies} strategyPreview={strategy !== undefined}
       allHistory={props.allHistory} localPreview={typeof lookup === 'object'}
       onStats={() => localResult('查看当前范围的走势统计', { kind: 'overview', rows: history })}
       onCheck={ticket => localResult('这注号码在历史上出现过吗？', {
@@ -401,7 +423,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         setText(value)
         setNotice('')
       }}
-      onSubmit={submit} onPlace={place} onClose={() => { setOpen(false); setManagement(null) }}
+      onSubmit={submit} onPlace={place} onClose={() => { strategies.dismiss(); setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
         void send(turn.instruction.action === 'ask' ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })

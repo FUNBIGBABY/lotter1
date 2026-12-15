@@ -1,0 +1,94 @@
+.chat-context div > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-context button + button { margin-left: 0; }
+.strategy-dialog {
+  width: min(440px, 95vw); max-width: none; background: #fffdfa; color: #4c3427;
+  --strategy-pad: 20px; --strategy-head: 58px;
+}
+.strategy-dialog .dialog-header { padding: 0 var(--strategy-pad); height: var(--strategy-head); }
+.strategy-dialog .icon-button { width: 36px; height: 36px; }
+.strategy-settings {
+  max-height: calc(92dvh - var(--strategy-head) - 80px - env(safe-area-inset-bottom));
+  padding: 16px var(--strategy-pad); overflow-y: auto; overscroll-behavior: contain;
+}
+.strategy-settings > strong { font-size: 15px; }
+.strategy-settings > span { float: right; font-size: 12px; color: #995232; padding-top: 2px; }
+.strategy-choices { display: grid; gap: 8px; margin: 12px 0; }
+.strategy-choices button {
+  padding: 11px 12px; gap: 12px; text-align: left; border: 1px solid #e3d9cf; border-radius: 12px;
+  background: white; color: #795440; white-space: normal;
+}
+.strategy-choices button[aria-pressed=true] { background: #fff4ea; border-color: #e6a481; color: #a7431c; }
+.strategy-choices span { flex: 1; font-size: 12px; color: #715744; }
+.strategy-choices b { display: block; color: #5d311c; font-size: 15px; margin-bottom: 2px; }
+.strategy-choices i { border: 1px solid #d7c5b9; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 6px; }
+.strategy-choices button[aria-pressed=true] i { border-color: #b7491d; background: #b7491d; color: white; }
+.strategy-options, .strategy-options label, .strategy-controls, .strategy-card .chat-meta,
+.strategy-pick > div, .strategy-pick strong, .strategy-actions, .strategy-pair {
+  display: flex; align-items: center; gap: 6px;
+}
+.strategy-options { gap: 6px 16px; flex-wrap: wrap; }
+.strategy-options label { min-height: 34px; font-size: 13px; cursor: pointer; }
+.strategy-options input { width: 17px; height: 17px; accent-color: #af441d; }
+.strategy-settings p { font-size: 12px; margin: 3px 0 0; }
+.strategy-settings p[role=alert] { color: #aa3519; margin-top: 10px; font-size: 14px; }
+.strategy-once { display: block; margin: 12px 0 6px; font-weight: 600; }
+.strategy-once input {
+  display: block; width: 100%; padding: 10px; border: 1px solid #e4c9b8; border-radius: 9px;
+  margin-top: 7px; background: white; font-weight: 400; font-size: 14px;
+}
+.strategy-once input:focus { outline: 2px solid #e48555; outline-offset: 1px; }
+.strategy-controls {
+  padding: 12px var(--strategy-pad) max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid #eee1d8; gap: 10px; background: white;
+}
+.strategy-controls button { min-height: 42px; flex: 1; }
+.strategy-controls .primary { flex: 2; }
+.strategy-card {
+  padding: 14px; background: white; border: 1px solid #edddce; border-radius: 5px 16px 16px;
+  overflow-wrap: anywhere; min-width: 0;
+}
+.strategy-card .chat-meta button {
+  color: #a33e18; margin: -8px 0 -5px auto; min-height: 36px; gap: 1px;
+}
+.strategy-card h3 { margin: 4px 0 2px; font-size: 16px; font-weight: 650; }
+.strategy-range, .strategy-card p { color: #785b4a; font-size: 12px; }
+.strategy-pick { border-top: 1px solid #f0e1d5; margin-top: 10px; padding-top: 6px; }
+.strategy-pick strong { margin-right: auto; font-size: 14px; color: #803d20; }
+.strategy-pick button, .strategy-actions button {
+  font-size: 12px; min-height: 36px; padding-inline: 9px; color: #8e401b; border-radius: 9px;
+}
+.strategy-pick button:last-child, .strategy-actions button { background: #fff1e4; font-weight: 600; }
+.strategy-card .numbers, .strategy-details .numbers {
+  margin-top: 5px; gap: 6px; --ball-size: clamp(24px, 7.9vw, 31px); --ball-font: 13px;
+}
+.strategy-pick:last-of-type { border-bottom: 1px solid #f0e1d5; padding-bottom: 9px; }
+.strategy-details {
+  max-height: calc(92dvh - var(--strategy-head)); font-size: 13px; overflow-y: auto;
+  overscroll-behavior: contain; padding: 14px var(--strategy-pad) max(18px, env(safe-area-inset-bottom));
+}
+.strategy-summary-row {
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 10px; padding: 8px 0;
+  border-top: 1px solid #f1e3d6;
+}
+.strategy-summary-row strong { color: #93411d; white-space: nowrap; }
+.strategy-summary-row p { grid-column: 2; margin: 3px 0 0; font-size: 12px; }
+.strategy-details .numbers { --ball-size: clamp(23px, 7.2vw, 31px); gap: 5px; margin: 0; }
+.strategy-details .strategy-range { margin-bottom: 10px; }
+.strategy-pair { justify-content: space-between; color: #654835; padding: 6px 10px; background: #fff1e4; }
+.strategy-actions { margin-top: 10px; }
+.strategy-actions button { flex: 1; }
+@media (max-width: 600px) {
+  .strategy-dialog { width: 100vw; margin: auto auto 0; border-radius: 18px 18px 0 0; --strategy-pad: 15px; }
+  .strategy-once input { font-size: 16px; }
+  .strategy-pick button, .strategy-actions button { min-height: 40px; }
+}
+@media (max-width: 365px) {
+  .chat-context button { padding-inline: 6px; }
+  .chat-context div { gap: 4px; }
+  .strategy-card { padding: 11px; }
+  .strategy-card .numbers, .strategy-details .numbers { gap: 4px; }
+  .strategy-summary-row { column-gap: 5px; font-size: 12px; }
+  .strategy-summary-row p { font-size: 11px; }
+  .strategy-choices button { padding-inline: 9px; gap: 7px; }
+  .strategy-options { column-gap: 9px; }
+}

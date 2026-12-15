@@ -1,5 +1,6 @@
 // A09, A17 and A24. All interactions use the real account form and two cookie jars.
 import { expect } from '@playwright/test'
+import { checkOrdinaryStrategies, checkStaleStrategy, proposeStrategyMemory } from './check-strategies.mjs'
 
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const dialog = (p, name) => p.getByRole('dialog', { name, exact: true })
@@ -56,8 +57,8 @@ async function reopen(p, count) {
   await expect(cards(p)).toHaveCount(count)
 }
 
-async function saveRed(p, number, previous, next) {
-  await say(p, '帮我记住 ' + number)
+async function saveRed(p, number, previous, next, propose = () => say(p, '帮我记住 ' + number)) {
+  await propose()
   await saved(p, previous)
   await expect(panel(p)).toContainText('保留红球 ' + number)
   await button(panel(p), '确认保存').click()
@@ -184,7 +185,11 @@ export async function checkPreferences({ device, login, logout, ready, fixture, 
   await expect(cards(phone)).toContainText('本次沿用「保留红球 16」')
   expect(turns[2]).toMatchObject({ mode: 'ordinary', memory_version: 2, conversation_id: null })
 
-  await saveRed(phone, '08', ['16保留红球'], ['08保留红球', '16保留红球'])
+  await saveRed(phone, '08', ['16保留红球'], ['08保留红球', '16保留红球'], () => proposeStrategyMemory(phone))
+  await open(desk)
+  await checkStaleStrategy(desk)
+  await close(desk)
+  await checkOrdinaryStrategies(phone, shot)
   await say(phone, '这次不要 08')
   await expect(cards(phone)).toHaveCount(2)
   const choice = cards(phone).last()
@@ -211,6 +216,7 @@ export async function checkPreferences({ device, login, logout, ready, fixture, 
   await ready(desk)
   await open(desk)
   await reopen(desk, 2)
+  await expect(chat(desk).locator('.strategy-card')).toHaveCount(0)
   await expect(cards(desk).last()).toContainText('本次未采用「保留红球 08」')
   await shot(desk, 'desktop-history')
   await button(chat(desk), '偏好记忆').click()

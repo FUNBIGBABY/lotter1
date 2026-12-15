@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
 import { questionPair, guestFollowUps } from './check-conversations.mjs'
 import { checkLocalTrends, checkPendingDraw } from './check-trend-queries.mjs'
+import { checkGuestStrategies } from './check-strategies.mjs'
 
 const [engine, origin, mode] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -105,6 +106,7 @@ async function exercise(mobile) {
   await expect(chosen(row(page))).toHaveText(manual)
   await open(page)
   await expect(chat(page)).toContainText('当前 20 期')
+  if (mode !== '--provider') await checkGuestStrategies(page, shot, manual)
   if (mode === '--provider' || mode === '--follow-ups') {
     const follows = mode === '--follow-ups'
     if (follows) await guestFollowUps(page, label => shot('follow-' + label))
@@ -121,7 +123,7 @@ async function exercise(mobile) {
   await button(chat(page), '分析当前走势').click()
   await expect(chat(page)).toContainText('20 期已核实开奖')
   expect(requests[0]).toMatchObject({ action: 'analyze', draft: null, from_issue: '2026122', to_issue: '2026141' })
-  await chat(page).locator('summary').click()
+  await chat(page).locator('.chat-stats summary').click()
   await expect(chat(page).locator('.chat-stats b')).toHaveCount(49)
   await button(chat(page), '保留已选并补齐').click()
   await expect(cards(page)).toHaveCount(1)

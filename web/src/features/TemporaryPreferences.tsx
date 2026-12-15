@@ -55,7 +55,7 @@ export function useTemporaryMemory(csrf?: string) {
     }
   }, [csrf, stop])
 
-  async function read(inspect: boolean) {
+  async function read(inspect: boolean, show = inspect) {
     const previous = live.current
     if (!csrf || pending.current || inspect !== !!previous) return
     const request = new AbortController()
@@ -81,7 +81,8 @@ export function useTemporaryMemory(csrf?: string) {
         expiry.current = window.setTimeout(expire, remaining)
         setCurrent(next)
       }
-      setDetails(inspect)
+      setDetails(show)
+      return next
     } catch (error) {
       if (!request.signal.aborted) stop(failure(error))
     } finally {
@@ -99,6 +100,7 @@ export function useTemporaryMemory(csrf?: string) {
       else void read(false)
     },
     view: () => void read(true),
+    verify: () => read(true, false),
     hideDetails: () => setDetails(false),
     reject: (reason: unknown) => stop(failure(reason)),
   }
