@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../src/data/api.generated'
+import { expectNumberPng, observeImage } from './numberPng'
 
 type Api = components['schemas']
 type Issue = Api['Issue']
@@ -49,25 +50,11 @@ async function snapshot(page: Page) {
   }
 }
 
-// Observe the actual text passed to the PNG canvas. Leave drawing and encoding intact.
-function observeImage(page: Page) {
-  return page.evaluateHandle(() => {
-    const labels: string[] = []
-    const fill = CanvasRenderingContext2D.prototype.fillText
-    CanvasRenderingContext2D.prototype.fillText = function (...args) {
-      labels.push(args[0])
-      fill.apply(this, args)
-    }
-    return labels
-  })
-}
-
-async function png(page: Page, trigger: Locator, code: string) {
+async function png(page: Page, trigger: Locator, rows: number) {
   const [file] = await Promise.all([page.waitForEvent('download'), trigger.click()])
-  expect(file.suggestedFilename()).toBe('拾彩-双色球-' + code + '.png')
+  expect(file.suggestedFilename()).toBe('号码.png')
   const bytes = await readFile(await file.path())
-  expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
-  expect(bytes.readUInt32BE(16)).toBe(1080)
+  expectNumberPng(bytes, rows)
   return bytes
 }
 
@@ -88,25 +75,19 @@ test('A07 快照空单不出图，原期五注在开奖更正后仍独立导出�
     }
     await row(page).locator('[data-ball=red-' + draft + ']').click()
     await expect(page.getByTestId('book-status')).toContainText('已保存')
-    return saved.evaluateAll(entries => entries.map((entry, i) => [
-      String(i + 1).padStart(2, '0'), ...Array.from(entry.querySelectorAll('.ball'), ball => ball.textContent),
-    ]))
+    const balls = await saved.locator('.ball').allTextContents()
+    expect(balls).toHaveLength(blues.length * 7)
+    return balls
   }
 
-  async function verify(root: Page | Locator, issue: Issue, expected: Awaited<ReturnType<typeof add>>) {
-    await png(page, button(root, '保存图片'), issue.code)
-    const drawn = await labels.evaluate(values => values.splice(0))
-    const text = drawn.join(' ')
-    for (const item of [issue.code, issue.draw_date, '共 ' + expected.length + ' 注', '个人选号记录，非彩票凭证']) {
-      expect(text).toContain(item)
-    }
-    expect(text).not.toMatch(/演示|命中|更正|开奖号码|核验/)
-    expect(drawn.filter(value => /^\d{2}$/.test(value))).toEqual(expected.flat())
-    return drawn
+  async function verify(root: Page | Locator, expected: string[]) {
+    const bytes = await png(page, button(root, '保存图片'), expected.length / 7)
+    expect(await labels.evaluate(values => values.splice(0))).toEqual(expected)
+    return bytes
   }
 
   const old = await add([8, 2, 13, 1, 9], 33)
-  const original = await verify(page, closing, old)
+  const original = await verify(page, old)
   await publish(1)
   const current = await add([16], 32)
   await page.getByTestId('past-open').click()
@@ -116,9 +97,9 @@ test('A07 快照空单不出图，原期五注在开奖更正后仍独立导出�
   await publish(2)
   await expect(hits).toHaveText('09')
   await expect(sheet.getByTestId('past-draft').locator('.ball')).toHaveText('33')
-  expect(await verify(sheet, closing, old)).toEqual(original)
+  expect((await verify(sheet, old)).equals(original)).toBe(true)
   await button(page, '关闭').click()
-  await verify(page, next, current)
+  await verify(page, current)
   await expect(row(page).locator('[aria-pressed=true] .digit')).toHaveText('32')
 })
 
@@ -126,7 +107,7 @@ test.describe('手机取消分享', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
   for (const source of ['快照', '演练']) {
-    test(source + '号码单取消分享后可下载同一份 PNG，只有演练保留演示标记', async ({ page }) => {
+    test(source + '号码单只分享号码，取消分享后可下载同一份 PNG', async ({ page }) => {
       if (source === '快照') await snapshot(page)
       else await page.goto('/?source=rollover')
       await button(page, '随机一注').tap()
@@ -138,6 +119,7 @@ test.describe('手机取消分享', () => {
         Object.assign(navigator, {
           canShare: (data: ShareData) => data.files?.[0]?.type === 'image/png',
           share: async (data: ShareData) => {
+            if (Object.keys(data).join() !== 'files') throw new Error('分享夹带其他字段')
             files.push(...data.files!)
             throw new DOMException('cancel', 'AbortError')
           },
@@ -149,12 +131,12 @@ test.describe('手机取消分享', () => {
       await button(dialog, '系统分享').tap()
       await expect(dialog).toContainText('已取消分享')
       await expect(dialog).not.toContainText(/已保存[到至]相册|保存成功/)
-      const bytes = await png(page, button(dialog, '下载图片'), closing.code)
-      expect((await labels.jsonValue()).includes('演示')).toBe(source === '演练')
+      const bytes = await png(page, button(dialog, '下载图片'), 1)
+      expect(await labels.jsonValue()).toEqual(await page.getByTestId('saved-ticket').locator('.ball').allTextContents())
       const files = await shared.evaluate(files => Promise.all(files.map(async file => ({
         name: file.name, hash: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))),
       }))))
-      expect(files).toEqual([{ name: '拾彩-双色球-' + closing.code + '.png', hash: [...createHash('sha256').update(bytes).digest()] }])
+      expect(files).toEqual([{ name: '号码.png', hash: [...createHash('sha256').update(bytes).digest()] }])
       await expect(page.getByTestId('export-preview')).toBeVisible()
     })
   }

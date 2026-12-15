@@ -20,6 +20,8 @@ export async function packSheets(sheet: ExportSheet, signal: AbortSignal, progre
     const data = new Uint8Array(await png.arrayBuffer())
     signal.throwIfAborted()
     const entry = new ZipPassThrough(page.filename)
+    // Avoid embedding the time the user saved the sheet in each ZIP entry.
+    entry.mtime = new Date(1980, 0, 1)
     zip.add(entry)
     entry.push(data, true)
   }

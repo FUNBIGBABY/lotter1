@@ -11,16 +11,17 @@ const renderError = '回放图片生成失败，请重试。'
 function ReplayPreview({ page, close }: { page: Page; close: () => void }) {
   const [enlarged, setEnlarged] = useState(false)
   const zoomLabel = enlarged ? '适应宽度' : '放大图片'
+  const rows = page.answer && page.trial ? '上排开奖，下排试选' : page.answer ? '开奖号码' : '我的试选'
   return <Dialog title="回放图片" className="export-dialog" close={close}>
     <div className="export-controls">
-      <span>第 {page.code} 期 · {page.answer ? '已揭晓' : '试选'}</span>
+      <span>第 {page.code} 期 · {rows}</span>
       <button type="button" className="export-zoom" aria-label={zoomLabel} title={zoomLabel}
         onClick={() => setEnlarged(!enlarged)}>
         {enlarged ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
       </button>
     </div>
     <ImagePanel page={page} render={renderReplay} enlarged={enlarged}
-      label="回放图片" alt={replayDescription(page)} guide="高清 PNG · 仅供历史复盘" error={renderError} />
+      label="回放图片" alt={replayDescription(page)} guide="高清 PNG · 图片仅含号码" error={renderError} />
   </Dialog>
 }
 

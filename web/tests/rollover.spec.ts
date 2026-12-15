@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../src/data/api.generated'
+import { expectNumberPng, observeImage } from './numberPng'
 
 type Schema = components['schemas']
 type Issue = Schema['Issue']
@@ -83,6 +84,7 @@ test('A18 持续打开至切期，原期五注等待开奖且只读，保存新�
   await expect(sheet).toContainText(/已截止.*等待开奖/)
   await expect(sheet.getByTestId('past-draft').locator('.numbers .ball')).toHaveText(['31'])
   await expect(sheet.getByRole('button', { name: /编辑|移除|加入号码单|撤销删除/ })).toHaveCount(0)
+  const labels = await observeImage(page)
   await button(sheet, '预览图片').click()
   const preview = page.getByTestId('export-preview')
   await expect(preview).toHaveJSProperty('naturalWidth', 1080)
@@ -91,9 +93,9 @@ test('A18 持续打开至切期，原期五注等待开奖且只读，保存新�
   expect(alt).toContain('共 5 注')
   expect(alt?.split('。').slice(1).flatMap(row => row.match(/\d{2}/g) ?? [])).toEqual(tickets)
   const [file] = await Promise.all([page.waitForEvent('download'), button(page, '下载图片').click()])
-  expect(file.suggestedFilename()).toBe('拾彩-双色球-' + previous.code + '.png')
-  const png = await readFile(await file.path())
-  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+  expect(file.suggestedFilename()).toBe('号码.png')
+  expectNumberPng(await readFile(await file.path()), 5)
+  expect(await labels.jsonValue()).toEqual(tickets)
   await button(page, '关闭').click()
   await expect(saved(page).locator('.numbers .blue')).toHaveText('16')
 })

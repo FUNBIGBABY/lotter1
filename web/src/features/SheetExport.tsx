@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import type { Draw } from '../domain/draw'
 import { digits } from '../domain/chart'
-import { exportPage, exportSheet, pageSize, type ExportPage, type ExportSheet } from '../domain/exportSheet'
+import { archiveFilename, exportPage, exportSheet, pageSize, type ExportPage, type ExportSheet } from '../domain/exportSheet'
 import type { Sheet } from '../domain/tickets'
 import { renderSheet } from './sheetImage'
 import { packSheets } from './sheetArchive'
@@ -101,7 +101,7 @@ function shareable(blob: Blob, filename: string) {
 function description(page: ExportPage) {
   const rows = page.picks.map((pick, i) =>
     '第' + (page.offset + i + 1) + '注，红球 ' + pick.reds.map(digits).join(' ') + '，蓝球 ' + digits(pick.blue))
-  return ['拾彩双色球第 ' + page.code + ' 期，开奖日期 ' + page.date + '，共 ' + page.total + ' 注', ...rows].join('。')
+  return ['双色球第 ' + page.code + ' 期，开奖日期 ' + page.date + '，共 ' + page.total + ' 注', ...rows].join('。')
 }
 
 type ImageData = { blob: Blob; url: string; files: File[] | null }
@@ -248,7 +248,7 @@ function AllPages({ sheet, page }: { sheet: ExportSheet; page: ExportPage }) {
     try {
       const archive = await packSheets(sheet, controller.signal, setProgress)
       if (controller.signal.aborted) return
-      download(archive, '拾彩-双色球-' + sheet.code + '-共' + page.pages + '张.zip')
+      download(archive, archiveFilename)
       setNotice('已请求下载全部 ' + page.pages + ' 张图片')
     } catch {
       if (!controller.signal.aborted) setNotice('打包下载失败，可逐张保存')
@@ -296,7 +296,7 @@ export function SheetPreview({ sheet, back, backLabel = '返回号码单' }: {
       </button>
     </div>
     <ImagePanel key={number} page={page} render={renderSheet} enlarged={enlarged} recent={recent}
-      label="号码单图片" alt={description(page)} guide="高清 PNG · 仅包含已确认的号码"
+      label="号码单图片" alt={description(page)} guide="图片只含红蓝球号码，不显示期号或站名"
       error={renderError} multiple={page.pages > 1} />
     {page.pages > 1 && <AllPages sheet={sheet} page={page} />}
   </>

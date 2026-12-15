@@ -1,21 +1,20 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expectNumberPng, observeImage } from './numberPng'
 
 const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true })
 const preview = (page: Page) => page.getByTestId('export-preview')
-const filename = '拾彩-双色球-2026143.png'
+const filename = '号码.png'
 
-async function downloadPNG(page: Page, action: () => Promise<void>, name = filename) {
+async function downloadPNG(page: Page, action: () => Promise<void>, rows = 1, name = filename) {
   const [download] = await Promise.all([page.waitForEvent('download'), action()])
   expect(download.suggestedFilename()).toBe(name)
   const png = await readFile(await download.path())
-  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
-  expect(png.readUInt32BE(16)).toBe(1080)
-  expect(png.readUInt32BE(20)).toBeGreaterThan(0)
+  expectNumberPng(png, rows)
   return png.readUInt32BE(20)
 }
 
-test('空单提示先确认，五注直接下载 PNG，序号和球号保持原顺序且不包含半注草稿', async ({ page }) => {
+test('空单提示先确认，五注直接下载 PNG，图中仅按原顺序绘制 35 个球号', async ({ page }) => {
   await page.goto('/')
   const save = button(page, '保存图片')
   await save.click()
@@ -29,27 +28,11 @@ test('空单提示先确认，五注直接下载 PNG，序号和球号保持原�
     await expect(saved).toHaveCount(index + 1)
   }
   await row.locator('[data-ball=red-33]').click()
-  const expected = await saved.evaluateAll(rows => rows.flatMap((item, index) => [
-    String(index + 1).padStart(2, '0'), ...Array.from(item.querySelectorAll('.ball'), el => el.textContent),
-  ]))
-  // Observe the real canvas text without replacing the PNG encoder or depending on pixel coordinates.
-  const drawn = await page.evaluateHandle(() => {
-    const labels: string[] = []
-    const fill = CanvasRenderingContext2D.prototype.fillText
-    CanvasRenderingContext2D.prototype.fillText = function (...args) {
-      labels.push(args[0])
-      fill.apply(this, args)
-    }
-    return labels
-  })
-  await downloadPNG(page, () => save.click())
-  const labels = await drawn.jsonValue()
-  expect(labels.filter(label => /^\d{2}$/.test(label))).toEqual(expected)
-  const text = labels.join(' ')
-  for (const value of ['拾彩', '2026143', '2026-12-13', '演示', '个人选号记录，非彩票凭证']) {
-    expect(text).toContain(value)
-  }
-  expect(text).toMatch(/共\s*5\s*注/)
+  const expected = await saved.locator('.ball').allTextContents()
+  expect(expected).toHaveLength(35)
+  const drawn = await observeImage(page)
+  await downloadPNG(page, () => save.click(), 5)
+  expect(await drawn.jsonValue()).toEqual(expected)
   await expect(row.locator('[aria-pressed=true] .digit')).toHaveText(['33'])
 })
 
@@ -69,6 +52,7 @@ test('图标加载失败、缺少圆角绘制能力且直存被阻止时，可�
   })
   await button(page, '保存图片').click()
   await expect(preview(page)).toHaveJSProperty('naturalWidth', 1080)
+  await expect(preview(page)).not.toHaveAttribute('alt', /拾彩/)
   await downloadPNG(page, () => button(page, '下载图片').click())
 })
 
@@ -90,6 +74,29 @@ test('预览生成失败后可重新生成，保留原注', async ({ page }) => 
   await encoder.evaluate(original => { HTMLCanvasElement.prototype.toBlob = original })
   await retry.click()
   await expect(preview(page)).toHaveJSProperty('naturalWidth', 1080)
+  // A logo or illustration might bypass fillText. Inspect the actual decoded PNG.
+  const pixels = await preview(page).evaluate((image: HTMLImageElement) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
+    const centers = [105, 245, 385, 525, 665, 805, 975]
+    let stray = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] === 255 && data[i + 1] === 255 && data[i + 2] === 255 && data[i + 3] === 255) continue
+      const x = i / 4 % canvas.width + .5
+      const y = Math.floor(i / 4 / canvas.width) + .5
+      if (!centers.some(center => (x - center) ** 2 + (y - 100) ** 2 <= 59 ** 2)) stray++
+    }
+    const colors = centers.map(center => {
+      const i = (100 * canvas.width + center - 45) * 4
+      return data[i] > data[i + 2] ? 'red' : data[i] < data[i + 2] ? 'blue' : 'neutral'
+    })
+    return { stray, colors }
+  })
+  expect(pixels).toEqual({ stray: 0, colors: ['red', 'red', 'red', 'red', 'red', 'red', 'blue'] })
   await button(page, '关闭').click()
   await expect(saved.locator('.ball')).toHaveText(balls)
 })
@@ -147,14 +154,14 @@ test('16 注分成两张，跨页序号连续，窄屏和横屏都能下载当�
   await button(dialog, '下载全部 ZIP').click()
   await expect(dialog).toContainText('打包下载失败')
   await expect(preview(page)).toBeVisible()
-  const tall = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第01页-共02页.png')
+  const tall = await downloadPNG(page, () => save.click(), 15, '号码-01.png')
   await next.click()
   await expect(next).toBeDisabled()
   await expect(preview(page)).toHaveAttribute('alt', /第16注.*蓝球 16/)
   await page.setViewportSize({ width: 844, height: 390 })
   await expect(save).toBeInViewport()
   await expect.poll(() => viewport.evaluate(el => el.clientHeight)).toBeGreaterThan(300)
-  const short = await downloadPNG(page, () => save.click(), '拾彩-双色球-2026143-第02页-共02页.png')
+  const short = await downloadPNG(page, () => save.click(), 1, '号码-02.png')
   expect(short).toBeLessThan(tall)
   // The previous PNG is already available even if encoding becomes unavailable.
   const restore = await page.evaluateHandle(() => {
@@ -203,6 +210,7 @@ test.describe('手机保存图片', () => {
         canShare: (data: ShareData) => data.files?.[0]?.type === 'image/png',
         share: async (data: ShareData) => {
           const file = data.files?.[0]
+          if (Object.keys(data).join() !== 'files' || data.files?.length !== 1) throw new Error('只应分享单张图片')
           if (!(file instanceof File) || !file.size || file.type !== 'image/png') throw new Error('缺少 PNG 文件')
           files.push(file.name)
           if (files.length === 1) throw new DOMException('cancel', 'AbortError')

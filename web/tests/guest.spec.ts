@@ -3,6 +3,7 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../src/data/api.generated'
 import { guestSite } from './guestSite'
+import { expectNumberPng, observeImage } from './numberPng'
 
 type Api = components['schemas']
 type Issue = Api['Issue']
@@ -190,11 +191,11 @@ test('G09 五注跨期、延迟核对、撤回与更正后，同源切换只读�
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await expect(button(previous, '保存图片')).toBeVisible()
   await page.setViewportSize({ width: 1440, height: 960 })
+  const labels = await observeImage(page)
   const [file] = await Promise.all([page.waitForEvent('download'), button(previous, '保存图片').click()])
-  expect(file.suggestedFilename()).toBe('拾彩-双色球-' + closing.code + '.png')
-  const png = await readFile(await file.path())
-  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
-  expect(png.readUInt32BE(16)).toBe(1080)
+  expect(file.suggestedFilename()).toBe('号码.png')
+  expectNumberPng(await readFile(await file.path()), 5)
+  expect(await labels.jsonValue()).toEqual(five)
   expect(api.calls).toBe(calls)
 
   await site.restore()

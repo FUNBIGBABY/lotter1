@@ -3,6 +3,8 @@ import type { Draw } from './draw'
 import { toTicket, type Sheet } from './tickets'
 
 export const pageSize = 15
+export const imageFilename = '号码.png'
+export const archiveFilename = '号码.zip'
 export type ExportSheet = Sheet & { date: string; demo: boolean }
 export type ExportPage = ExportSheet & {
   total: number
@@ -38,10 +40,9 @@ export function exportPage({ code, date, picks, demo }: ExportSheet, page: numbe
   const pages = Math.ceil(total / pageSize)
   if (!Number.isInteger(page) || page < 1 || page > pages) throw new Error('图片页码超出范围')
   const offset = (page - 1) * pageSize
-  const suffix = pages > 1 ? '-第' + digits(page) + '页-共' + digits(pages) + '页' : ''
   return {
     code, date, total, offset, page, pages, demo,
     picks: picks.slice(offset, offset + pageSize),
-    filename: '拾彩-双色球-' + code + suffix + '.png',
+    filename: pages > 1 ? '号码-' + digits(page) + '.png' : imageFilename,
   }
 }

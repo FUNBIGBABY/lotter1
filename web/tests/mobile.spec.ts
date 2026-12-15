@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { verifyOfflineArchive } from './verifyOfflineArchive'
+import { expectNumberPng } from './numberPng'
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
@@ -134,13 +135,12 @@ test('P09 手机从看图、画线、存五注到下载图片和模拟核对，�
   await expect(image).toHaveJSProperty('naturalWidth', 1080)
   await expect(image).toHaveAttribute('alt', /共 5 注/)
   const [download] = await Promise.all([page.waitForEvent('download'), tap('下载图片')])
-  expect(download.suggestedFilename()).toBe('拾彩-双色球-2026143.png')
+  expect(download.suggestedFilename()).toBe('号码.png')
   await expect(dialog).toContainText(download.suggestedFilename())
   const path = info.outputPath(download.suggestedFilename())
   await download.saveAs(path)
   const png = await readFile(path)
-  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
-  expect(png.readUInt32BE(16)).toBe(1080)
+  expectNumberPng(png, 5)
   await expect(image).toHaveJSProperty('naturalHeight', png.readUInt32BE(20))
 
   await tap('返回号码单')

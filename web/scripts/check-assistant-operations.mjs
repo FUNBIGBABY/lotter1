@@ -113,7 +113,7 @@ async function exercise(mobile) {
     await expect(chosen(row)).toHaveCount(7)
     const balls = await chosen(row).allTextContents()
     expect(balls.at(-1)).toBe('0' + blue)
-    expected.push('0' + (i + 1), ...balls)
+    expected.push(...balls)
     await button(page, '加入号码单').click()
     await expect(saved).toHaveCount(i + 1)
     await expect(saved.last().locator('.ball')).toHaveText(balls)
@@ -129,24 +129,21 @@ async function exercise(mobile) {
   await trial.screenshot({ path: directory + tag + '-paused.png' })
   if (mobile) await page.evaluate(() => {
     Object.assign(navigator, {
-      canShare: data => data.files?.[0]?.type === 'image/png',
+      canShare: data => data.files?.length === 1 && data.files[0].type === 'image/png' &&
+        data.files[0].name === '号码.png' && Object.keys(data).length === 1,
       share: async () => { throw new DOMException('cancel', 'AbortError') },
     })
   })
-  const labels = await image(page, button(page, mobile ? '保存图片' : '预览图片'),
-    '拾彩-双色球-2026142.png', 1158, async () => {
-      const dialog = page.getByRole('dialog')
-      if (mobile) {
-        await button(dialog, '系统分享').tap()
-        await expect(dialog).toContainText('已取消分享')
-        await expect(dialog).not.toContainText(/已保存[到至]相册|保存成功/)
-        await expect(page.getByTestId('export-preview')).toBeVisible()
-      }
-      await page.screenshot({ path: directory + tag + '-export.png' })
-    })
-  expect(labels).toContain('共 5 注')
-  expect(labels.filter(text => /^\d\d$/.test(text))).toEqual(expected)
-  expect(labels.join(' ')).not.toMatch(/AI|候选|助手|草稿/)
+  await image(page, button(page, mobile ? '保存图片' : '预览图片'), expected, async () => {
+    const dialog = page.getByRole('dialog')
+    if (mobile) {
+      await button(dialog, '系统分享').tap()
+      await expect(dialog).toContainText('已取消分享')
+      await expect(dialog).not.toContainText(/已保存[到至]相册|保存成功/)
+      await expect(page.getByTestId('export-preview')).toBeVisible()
+    }
+    await page.screenshot({ path: directory + tag + '-export.png' })
+  })
   await button(page, '关闭').click()
   expect(sent).toHaveLength(1)
 
@@ -173,7 +170,7 @@ async function exercise(mobile) {
   await expect(candidate).toHaveCount(0)
   await expect(result).toHaveCount(0)
   await expect(page.getByTestId('mark-circle')).toHaveCount(1)
-  await expect(saved.locator('.ball')).toHaveText(expected.filter((_, i) => i % 8 !== 0))
+  await expect(saved.locator('.ball')).toHaveText(expected)
   await page.close()
 }
 

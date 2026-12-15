@@ -54,8 +54,10 @@ async function staleWrites(p, sheet) {
   expect((await response.json()).error.code).toBe('ISSUE_CLOSED')
 }
 
-// Check the labels painted into the PNG as well as the downloaded file and its dimensions.
-export async function image(p, trigger, filename, height, afterPreview) {
+// Compare every painted string, including any unexpected row labels or branding.
+export async function image(p, trigger, expected, afterPreview) {
+  expect(expected.length % 7).toBe(0)
+  const height = 48 + 152 * (expected.length / 7)
   const painted = await p.evaluateHandle(() => {
     const labels = []
     const draw = CanvasRenderingContext2D.prototype.fillText
@@ -65,19 +67,24 @@ export async function image(p, trigger, filename, height, afterPreview) {
     }
     return () => { CanvasRenderingContext2D.prototype.fillText = draw; return labels }
   })
-  await trigger.click()
-  await expect(p.getByTestId('export-preview')).toHaveJSProperty('naturalWidth', 1080)
-  const labels = await painted.evaluate(restore => restore())
-  await painted.dispose()
+  let labels
+  try {
+    await trigger.click()
+    const preview = p.getByTestId('export-preview')
+    await expect(preview).toHaveJSProperty('naturalWidth', 1080)
+    await expect(preview).toHaveJSProperty('naturalHeight', height)
+    await expect(preview).not.toHaveAttribute('alt', /拾彩|alice|@/)
+  } finally {
+    labels = await painted.evaluate(restore => restore())
+    await painted.dispose()
+  }
+  expect(labels).toEqual(expected)
   if (afterPreview) await afterPreview()
   const [file] = await Promise.all([p.waitForEvent('download'), button(p, '下载图片').click()])
-  expect(file.suggestedFilename()).toBe(filename)
+  expect(file.suggestedFilename()).toBe('号码.png')
   const bytes = await readFile(await file.path())
-  expect(bytes.subarray(1, 4).toString()).toBe('PNG')
+  expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
   expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([1080, height])
-  expect(labels).toContain('第 2026142 期')
-  expect(labels.join(' ')).not.toMatch(/@|alice|2026143/)
-  return labels
 }
 
 async function archive(p, sheet, shot) {
@@ -94,9 +101,7 @@ async function archive(p, sheet, shot) {
   const choices = [1, 2, 3, 4, 5]
   await expect(saved.getByTestId('account-history-ticket').locator('.ball')).toHaveText(choices.flatMap(balls))
   await shot(p, 'history')
-  const labels = await image(p, button(saved, '保存图片'), '拾彩-双色球-2026142.png', 1158)
-  expect(labels).toContain('共 5 注')
-  expect(labels.filter(label => /^\d\d$/.test(label))).toEqual(choices.flatMap(n => [digits(n), ...balls(n)]))
+  await image(p, button(saved, '保存图片'), choices.flatMap(balls))
   await button(p, '返回号码单').click()
   await button(p, '关闭').click()
 }
@@ -140,10 +145,7 @@ export async function replay(p, shot) {
   await expect(p.getByTestId('replay-save')).toContainText('回放已保存到本机')
   await shot(p, 'replay')
   const save = button(p, '保存回放图片')
-  const before = await image(p, save, '拾彩-历史回放-2026142-试选-演示.png', 641)
-  expect(before).toEqual(expect.arrayContaining(['历史回放', '我的试选']))
-  expect(before.filter(label => /^\d\d$/.test(label))).toEqual(balls(8))
-  expect(before.join(' ')).not.toMatch(/开奖号码|命中|助手|会话|偏好|AI/)
+  await image(p, save, balls(8))
   await button(p, '关闭').click()
   const result = p.getByTestId('replay-result')
   await expect(result).toHaveCount(0)
@@ -153,9 +155,7 @@ export async function replay(p, shot) {
   await expect(result.locator('.numbers').first().locator('.ball')).toHaveText(answer)
   await expect(result.locator('.check-entry .ball')).toHaveText(balls(8))
   await expect(p.getByTestId('replay-save')).toContainText('回放已保存到本机')
-  const after = await image(p, save, '拾彩-历史回放-2026142-已揭晓-演示.png', 871)
-  expect(after).toEqual(expect.arrayContaining(['历史回放', '我的试选', '开奖号码', '命中 1 红 1 蓝']))
-  expect(after.filter(label => /^\d\d$/.test(label))).toEqual([...answer, ...balls(8)])
+  await image(p, save, [...answer, ...balls(8)])
   await button(p, '关闭').click()
   await p.reload()
   await expect(p.getByText('上次已揭晓')).toBeVisible()
