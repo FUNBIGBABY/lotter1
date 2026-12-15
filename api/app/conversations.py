@@ -43,7 +43,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         history = identity(request, x_csrf_token, offset=offset)
         return ConversationList(request_id=request.state.request_id, **history.recent(offset))
 
-    @router.get("/quota", operation_id="getConversationQuota", response_model_exclude_none=True,
+    @router.get("/quota", operation_id="getConversationQuota", response_model_exclude_unset=True,
                 summary="查看本账号普通和临时对话共用的助手模式与额度")
     def quota(request: Request, x_csrf_token: CsrfHeader) -> AssistantQuota:
         history = identity(request, x_csrf_token)

@@ -1,0 +1,25 @@
+.personal-connect {
+  margin-block: clamp(30px, 10vh, 100px);
+  max-width: min(490px, calc(100% - 32px));
+  padding: 28px;
+}
+.personal-connect p { margin: 12px 0; color: #705441; line-height: 1.65; }
+.personal-connect .primary { min-height: 44px; gap: 6px; }
+.personal-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -6px 0 12px;
+  color: #79543b;
+  font-size: 13px;
+  line-height: 1.55;
+  background-color: #fff4e6;
+  border-radius: 9px;
+  padding: 8px 12px;
+}
+.personal-note svg { flex: none; color: #b45420; }
+.personal-note strong { color: #944115; }
+@media (max-width: 710px) {
+  .personal-note { font-size: 12px; margin: 0 0 8px; padding: 7px 10px; align-items: flex-start; }
+  .personal-note svg { margin-top: 1px; }
+}

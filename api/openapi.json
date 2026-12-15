@@ -199,9 +199,30 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "lifetime_remaining": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "个人版 DeepSeek 工作区累计剩余尝试次数，跨日不重置",
+            "title": "Lifetime Remaining"
+          },
           "limit": {
-            "title": "Limit",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "每日次数上限，个人版为 null",
+            "title": "Limit"
           },
           "pending": {
             "title": "Pending",
@@ -220,8 +241,16 @@
             "title": "Provider"
           },
           "remaining": {
-            "title": "Remaining",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当日剩余次数，个人版为 null",
+            "title": "Remaining"
           },
           "request_id": {
             "format": "uuid",

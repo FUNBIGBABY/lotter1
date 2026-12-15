@@ -1,3 +1,4 @@
+import { profileLabel } from '../trialModes'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Columns3, Flame, RefreshCw, Scale, SlidersHorizontal, X } from 'lucide-react'
 import { constraints } from '../domain/assistantCommands'
@@ -67,8 +68,8 @@ export function StrategyDialog(props: DialogProps) {
     <form onSubmit={event => { event.preventDefault(); submit() }}>
       <div className="strategy-settings">
         {conflict ? <>
-          <strong>手动锁定和账号偏好有冲突</strong>
-          <p>本次将优先保留锁定号码，跳过「{describePreferences(conflict)}」。账号偏好保持原样。</p>
+          <strong>手动锁定和{profileLabel}偏好有冲突</strong>
+          <p>本次将优先保留锁定号码，跳过「{describePreferences(conflict)}」。{profileLabel}偏好保持原样。</p>
           <p>{manual(draft, false)}</p>
         </> : <>
           <strong>每种选一注</strong><span>本机生成 · 不计次数</span>
@@ -83,14 +84,14 @@ export function StrategyDialog(props: DialogProps) {
           <div className="strategy-options">
             <label><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} />保留已选号码</label>
             {hasMemory && <label><input type="checkbox" checked={useMemory} onChange={e => setUseMemory(e.target.checked)} />
-              {temporary ? '沿用只读偏好' : '沿用账号偏好'}</label>}
+              {temporary ? '沿用只读偏好' : '沿用' + profileLabel + '偏好'}</label>}
           </div>
           <p>{manual(draft, keep) || '暂无必选或排除号码'}。锁定和排除始终生效。</p>
           <label className="strategy-once">本次条件
             <input aria-label="本次条件" value={text} onChange={e => { setText(e.target.value); setError('') }}
               autoComplete="off" maxLength={180} placeholder="保留红球 08，排除蓝球 05" />
           </label>
-          <p>本次条件优先于账号偏好，不会自动保存。历史统计不能提高中奖概率。</p>
+          <p>本次条件优先于{profileLabel}偏好，不会自动保存。历史统计不能提高中奖概率。</p>
         </>}
         {(error || props.problem) && <p role="alert">{error || props.problem}</p>}
       </div>
@@ -181,7 +182,7 @@ export function StrategyCard({ turn, actions, check }: CardProps) {
       {!!intent.once.length && <p>本次条件 · {describePreferences(intent.once)}</p>}
       {!!applied.length && <p>已沿用 · {describePreferences(applied)}</p>}
       {!!skipped.length && <p>未采用 · {describePreferences(skipped)}</p>}
-      {intent.memory === 'skip' && <p>本次未使用账号偏好。</p>}
+      {intent.memory === 'skip' && <p>本次未使用{profileLabel}偏好。</p>}
       {notes.map(note => <p key={note}>{note}</p>)}
       <div className="strategy-actions">
         <button disabled={disabled} onClick={() => actions.again(turn)}><RefreshCw size={14} />再来一组</button>

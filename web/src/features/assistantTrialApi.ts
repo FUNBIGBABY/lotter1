@@ -1,4 +1,5 @@
 import type { components } from '../data/api.generated'
+import { personal } from '../trialModes'
 import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { textProblem } from '../domain/assistantQuestion'
@@ -24,14 +25,30 @@ export type Suggest = (input: Api['SuggestionInput'], signal: AbortSignal) =>
 const base = '/api/v1/assistant/'
 const options = { cache: 'no-store', credentials: 'same-origin', redirect: 'error' } as const
 
-export function checkedQuota(quota: Quota) {
+function count(n: number | null | undefined): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+}
+
+export function checkedQuota(quota: Quota, local = personal) {
   const { limit, remaining, pending, enabled, budget_available, resets_at } = quota
-  if (![limit, remaining, pending].every(n => Number.isSafeInteger(n) && n >= 0) ||
-    remaining > Math.max(0, limit - pending) ||
+  if (!count(pending) ||
     (quota.provider != null && quota.provider !== 'deepseek') ||
     typeof enabled !== 'boolean' || typeof budget_available !== 'boolean') throw new Error()
+  if (local) {
+    if (limit !== null || remaining !== null) throw new Error()
+    const attempts = quota.lifetime_remaining
+    if (quota.provider === 'deepseek') {
+      if (!count(attempts) || attempts > 50 || (attempts === 0 && budget_available)) throw new Error()
+    } else if (attempts != null) throw new Error()
+  } else if (!count(limit) || !count(remaining) || remaining > Math.max(0, limit - pending)
+    || quota.lifetime_remaining != null) throw new Error()
   instant(resets_at)
   return quota
+}
+
+export function quotaLabel(quota: Quota) {
+  if (quota.limit !== null) return '今日剩余 ' + quota.remaining + ' 次'
+  return quota.provider === 'deepseek' ? '总余量 ' + quota.lifetime_remaining + ' 次' : '每日不限次'
 }
 
 export async function readQuota(signal: AbortSignal): Promise<Quota> {
@@ -47,7 +64,8 @@ export async function readQuota(signal: AbortSignal): Promise<Quota> {
 export function quotaBlock(quota: Quota | null) {
   if (!quota) return '未能核实次数，请刷新额度'
   if (!quota.enabled) return '助手试用已暂停'
-  if (!quota.remaining) return quota.pending ? '暂无可用次数' : '今日次数已用完'
+  if (quota.remaining === 0) return quota.pending ? '暂无可用次数' : '今日次数已用完'
+  if (quota.lifetime_remaining === 0) return 'DeepSeek 累计 50 次已用完'
   if (!quota.budget_available) return quota.provider === 'deepseek'
     ? 'DeepSeek 试用总额度不足，不随每日次数重置' : '今日试用预算不足'
   return ''

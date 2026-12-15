@@ -1,4 +1,4 @@
-import { accountEnabled } from '../trialModes'
+import { accountEnabled, personal } from '../trialModes'
 import { AlertCircle, HardDrive, Check, LoaderCircle } from 'lucide-react'
 import { digits } from '../domain/chart'
 import type { Book } from '../domain/book'
@@ -31,7 +31,7 @@ export function BookStatus({ controls, inDialog = false }: { controls: BookContr
   if (!warning) {
     if (accountEnabled && controls.remote && (status === 'saved' || status === 'ready')) {
       return <span data-testid="book-status" className="book-status"><Check size={14} />{controls.remote.saving
-        ? '正在保存' : controls.remote.unavailable ? '等待核实' : book.draft ? '草稿已保存至账号'
+        ? '正在保存' : controls.remote.unavailable ? '等待核实' : personal ? '仅本次服务保留' : book.draft ? '草稿已保存至账号'
           : book.picks.length ? '已保存至账号' : '已连接'}</span>
     }
     const Icon = status === 'saved' ? Check : status === 'saving' ? LoaderCircle : HardDrive

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Cloud, HardDrive, RefreshCw } from 'lucide-react'
+import { Cloud, HardDrive, RefreshCw, UserRound } from 'lucide-react'
 import type { DrawDataset } from '../data/draws'
 import { candidateChange, getSheet, SheetFailure, writeSheet, type AccountSheet, type SheetChange } from '../data/sheetApi'
 import { emptyBook, hasDraft, newId, saveEntry, saveFavorite, type Entry, type Favorite } from '../domain/book'
@@ -7,12 +7,13 @@ import { historyRemoved, slot, type SyncReplica } from '../data/syncReplica'
 import { OlderDrafts, SyncNotice } from './SyncNotice'
 import type { AnalysisSync } from './useAnalysis'
 import { createHistory, type History } from '../domain/picker'
-import { conversations } from '../trialModes'
+import { conversations, personal as personalMode } from '../trialModes'
 import { AccountHistory } from './AccountHistory'
 import type { IssueSession } from './LiveDraws'
 import { useBook, type BookControls } from './useBook'
 
 type Operation = { change: SheetChange }
+const title = personalMode ? '个人号码单' : '账号号码单'
 type State = {
   sheet?: AccountSheet
   pending?: Operation
@@ -132,19 +133,21 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
   const syncing = snapshot.status === 'saving'
   const { favorites, analysis, notice: syncNotice } = personal
   const older = personal.older.filter(item => data.history.some(draw => draw.code === item.code))
-  const message = snapshot.status === 'offline' ? '等待联网' : snapshot.loading ? '正在读取账号记录'
+  const message = snapshot.status === 'offline' ? '等待重新连接' : snapshot.loading ? '正在读取记录'
     : snapshot.status === 'conflict' ? '请处理同步冲突' : syncing ? '正在同步…' : '草稿、收藏和标记已同步'
   const destinations = <div className="sheet-destinations">
     <div role="group" aria-label="保存位置">
       <button aria-pressed={!device} disabled={!!saving || local.blocked || local.dirty} onClick={() => setDevice(false)}>
-        <Cloud size={15} />账号号码单
+        {personalMode ? <UserRound size={15} /> : <Cloud size={15} />}{title}
       </button>
       <button aria-pressed={device} disabled={!!saving || !!pending} onClick={() => setDevice(true)}>
         <HardDrive size={15} />本机号码单
       </button>
     </div>
-    <span data-testid="sync-status" role="status">{device ? '本机记录不会自动上传' : message}</span>
-    {!device && <button className="sheet-refresh" aria-label="刷新账号号码单" title="刷新账号号码单"
+    <span data-testid="sync-status" role="status">{device
+      ? personalMode ? '仅存当前浏览器。使用助手请切回个人号码单。' : '本机记录不会自动上传'
+      : message}</span>
+    {!device && <button className="sheet-refresh" aria-label={'刷新' + title} title={'刷新' + title}
       disabled={busy || loading || !!pending} onClick={() => { void sync.refresh(); void load(csrf) }}><RefreshCw size={15} /></button>}
     <AccountHistory key={csrf} csrf={csrf} sync={sync} history={data.history} demo={data.source !== 'snapshot'} />
   </div>
@@ -178,7 +181,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
     setState({ sheet, saving: true })
     try {
       const result = await writeSheet(code, csrf, change, request.signal)
-      if (request.signal.aborted) return '登录状态已变化'
+      if (request.signal.aborted) return '会话状态已变化'
       sync.pendingSheet = undefined
       // A replay may return a newer sheet. Never reconstruct it from the old request.
       const deleted = change.action === 'remove' && result.sheet.version === sheet.version + 1
@@ -189,7 +192,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
       if (result.sheet.closed) session?.refresh()
       return ''
     } catch (error) {
-      if (request.signal.aborted) return '登录状态已变化'
+      if (request.signal.aborted) return '会话状态已变化'
       if (!(error instanceof SheetFailure) || error.code === 'SHEET_UNAVAILABLE') {
         const message = '尚未收到保存结果。重试同一次操作不会重复加入。'
         setState({ sheet, pending: operation, problem: message })
@@ -210,7 +213,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
     <p>{problem}</p>
     {pending ? <button disabled={busy} onClick={() => void send(pending)}>重试原操作</button>
       : state.blocked && <button disabled={busy} onClick={() => void load(csrf)}>载入最新号码单</button>}
-  </div> : loading ? <div className="sheet-loading" role="status">正在读取账号号码单…</div> : null
+  </div> : loading ? <div className="sheet-loading" role="status">正在读取{title}…</div> : null
 
   return {
     ...local, book, history, change, readonly, locked: local.locked || deleted, blocked: busy || snapshot.loading,
@@ -219,19 +222,19 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
     destinations: <>{destinations}{syncNotice}
       <OlderDrafts drafts={older} blocked={busy || readonly || snapshot.loading}
         copy={old => {
-          if (!draft || window.confirm('替换当前账号草稿？原期草稿将继续保留。')) change(createHistory(old.pick, old.origin))
+          if (!draft || window.confirm('替换当前草稿？原期草稿将继续保留。')) change(createHistory(old.pick, old.origin))
         }} remove={id => sync.set('draft', id, null)} />
     </>,
     remote: {
       analysis, syncNotice,
-      title: '账号号码单', confirmLabel: '加入账号号码单', unavailable, notice, saving: !!saving,
-      info: '截止后可在账号历史查看，草稿不参与核对',
+      title, confirmLabel: '加入' + title, unavailable, notice, saving: !!saving,
+      info: personalMode ? '截止后可在个人历史查看，停止服务后清空' : '截止后可在账号历史查看，草稿不参与核对',
     },
     issueError: '',
     async confirm() {
       const next = saveEntry(book, history.present)
       if (typeof next === 'string') return next
-      if (!row?.version || snapshot.pending) return '请等待账号草稿同步'
+      if (!row?.version || snapshot.pending) return '请等待草稿同步'
       return send({ change: { ...start(), action: 'add', entry: next.picks.at(-1)!, draft_version: row.version } })
     },
     confirmCandidate: conversations ? async candidate => {

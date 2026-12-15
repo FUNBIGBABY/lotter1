@@ -51,6 +51,14 @@ it('accepts a masked existing account without registration', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
+it('does not request or accept personal sessions in account mode', async () => {
+  const response = reply(loggedIn)
+  response.headers.set('X-Shicai-Personal', '1')
+  fetchMock.mockResolvedValueOnce(response)
+  await expect(getSession()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' })
+  expect(fetchMock.mock.calls[0][1]?.headers).not.toHaveProperty('X-Shicai-Personal')
+})
+
 it('honors a rate limit without echoing provider diagnostics or retrying', async () => {
   fetchMock.mockResolvedValueOnce(reply({ error: { code: 'RATE_LIMITED', message: address, retry_after: 52 } }, 429))
   const failure = await sendCode(address, csrf).catch(error => error)

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Draw } from '../domain/draw'
-import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota } from './assistantTrialApi'
+import { checkedQuota, quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type Quota } from './assistantTrialApi'
 
 const quota: Quota = {
   request_id: crypto.randomUUID(), limit: 3, remaining: 2, pending: 1,
@@ -35,6 +35,31 @@ const reply = {
 const { signal } = new AbortController()
 const send = () => requestSuggestion(ctx, 5, 'complete', { quota }, 2, history, signal)
 afterEach(() => { vi.unstubAllGlobals() })
+
+const unlimited = { ...quota, remaining: null, limit: null }
+const paid = { ...unlimited, provider: 'deepseek' as const, lifetime_remaining: 9 }
+
+it('个人版没有每日上限，外部剩余次数单独核对，零次或停用仍拦截', () => {
+  expect(quotaLabel(checkedQuota(unlimited, true))).toBe('每日不限次')
+  expect(quotaBlock(checkedQuota(unlimited, true))).toBe('')
+  expect(quotaLabel(checkedQuota(paid, true))).toBe('总余量 9 次')
+  expect(quotaBlock(checkedQuota(paid, true))).toBe('')
+  expect(quotaBlock(checkedQuota({ ...paid, lifetime_remaining: 0, budget_available: false }, true))).toContain('50 次')
+  expect(quotaBlock(checkedQuota({ ...paid, budget_available: false }, true))).toContain('总额度')
+  expect(quotaBlock(checkedQuota({ ...unlimited, enabled: false }, true))).toContain('暂停')
+  expect(quotaLabel(checkedQuota(quota, false))).toBe('今日剩余 2 次')
+  expect(() => checkedQuota(paid, false)).toThrow()
+  expect(() => checkedQuota(unlimited, false)).toThrow()
+  expect(() => checkedQuota(quota, true)).toThrow()
+})
+
+it.each([
+  { lifetime_remaining: undefined }, { lifetime_remaining: null }, { lifetime_remaining: 51 },
+  { lifetime_remaining: 0 }, { lifetime_remaining: -1 }, { lifetime_remaining: 0.5 },
+  { provider: null }, { pending: -1 }, { remaining: 0 }, { limit: 20 },
+])('个人版拒绝错误的余量 %j', override => {
+  expect(() => checkedQuota({ ...paid, ...override }, true)).toThrow()
+})
 
 it('A15 同源查询先建立游客身份，不缓存次数，待核实次数已经从剩余次数中减去', async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json(quota))

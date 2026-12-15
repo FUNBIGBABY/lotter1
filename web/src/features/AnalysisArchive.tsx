@@ -1,4 +1,4 @@
-import { accountEnabled } from '../trialModes'
+import { accountEnabled, profileLabel } from '../trialModes'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, ChartSpline, ChevronRight, Grid3X3, NotebookPen } from 'lucide-react'
 import type { ReadonlyDataset } from '../data/draws'
@@ -80,7 +80,7 @@ export function AnalysisArchive({ data, close, unsaved, sync }: ArchiveProps) {
           查看示例<ArrowUpRight size={15} /></button>}
       </div> : <>
         <div className="archive-lead">
-          <p>{account ? '账号分析' : '本机已保存'} {list.length} 期 · 按目标期排列</p>
+          <p>{account ? profileLabel + '分析' : '本机已保存'} {list.length} 期 · 按目标期排列</p>
           {(list.length > 5 || query) && <input type="search" inputMode="numeric" placeholder="搜索期号"
             aria-label="搜索期号" value={query} onChange={e => setQuery(e.target.value)} />}
         </div>

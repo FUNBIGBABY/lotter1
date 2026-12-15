@@ -13,6 +13,9 @@ import { ResultStamp } from './ResultStamp'
 import { ExportButtons, SheetPreview } from './SheetExport'
 import { CheckedTicket } from './TicketCheck'
 import { DeleteHistory } from './DeleteHistory'
+import { personal, profileLabel } from '../trialModes'
+
+const historyTitle = profileLabel + '历史'
 
 type Props = { csrf: string; sync: SyncReplica; history: readonly Draw[]; demo?: boolean }
 type Page = Awaited<ReturnType<typeof getHistory>>
@@ -100,7 +103,7 @@ function HistoryDialog({ csrf, sync, history, demo = true, close }: Props & { cl
       if (selected) {
         const result = await getSheet(selected.code, csrf, signal)
         if (signal.aborted) return
-        if (result.closed && !result.picks.length) return reload('本期已无账号选注，列表已更新。')
+        if (result.closed && !result.picks.length) return reload('本期已无' + profileLabel + '选注，列表已更新。')
         if (!result.closed || result.code !== selected.code || result.draw_date !== selected.draw_date ||
           result.picks.length !== selected.count) return setFailed(true)
         setSheet(result)
@@ -131,12 +134,12 @@ function HistoryDialog({ csrf, sync, history, demo = true, close }: Props & { cl
   if (preview) return <Dialog title="图片预览" className="export-dialog" close={close}>
     <SheetPreview sheet={preview} back={() => setPreview(null)} />
   </Dialog>
-  const title = selected ? '第 ' + selected.code + ' 期 · 账号历史' : '账号历史'
+  const title = selected ? '第 ' + selected.code + ' 期 · ' + historyTitle : historyTitle
   return <Dialog title={title} className="past-dialog account-history" close={close}>
     <div className="dialog-list" hidden={!!selected} key={before}>
       {notice && <p className="history-note" role="status">{notice}</p>}
       {page && (page.items.length ? <>
-        <p className="history-note"><LockKeyhole size={14} />仅显示已截止的账号号码单</p>
+        <p className="history-note"><LockKeyhole size={14} />仅显示已截止的{profileLabel}号码单</p>
         {page.items.map(item => <button type="button" className="history-issue"
           data-testid="account-history-issue" key={item.code} data-code={item.code}
           onClick={e => { opener.current = e.currentTarget; setNotice(''); setSelected(item) }}>
@@ -148,7 +151,7 @@ function HistoryDialog({ csrf, sync, history, demo = true, close }: Props & { cl
       </> : <div className="history-feedback" data-testid="account-history-empty" role="status">
         <Tickets size={28} />
         <strong>暂无往期号码单</strong>
-        <p>本期截止后，已保存到账号的号码会显示在这里。</p>
+        <p>{personal ? '本期截止后，个人号码单会显示在这里。停止服务后清空。' : '本期截止后，已保存到账号的号码会显示在这里。'}</p>
       </div>)}
       {(before || page?.next_before) && <div className="history-pages">
         <button type="button" disabled={!before} onClick={() => turn()}><ChevronLeft size={15} />上一页</button>
@@ -171,11 +174,11 @@ function HistoryDialog({ csrf, sync, history, demo = true, close }: Props & { cl
       {sheet && <HistorySheet sheet={sheet} draw={drawFor(sheet, history)} demo={demo} preview={setPreview} />}
     </div>}
     {failed ? <div className="history-feedback" role="alert">
-      <p>无法读取账号记录，请检查网络和登录状态。</p>
+      <p>{personal ? '无法读取个人记录，请检查本机服务。' : '无法读取账号记录，请检查网络和登录状态。'}</p>
       <button type="button" className="secondary" onClick={() => { setFailed(false); setAttempt(n => n + 1) }}>
         <RefreshCw size={15} />重新读取
       </button>
-    </div> : !(selected ? sheet : page) && <div className="history-feedback" role="status">正在读取账号记录…</div>}
+    </div> : !(selected ? sheet : page) && <div className="history-feedback" role="status">正在读取{profileLabel}记录…</div>}
   </Dialog>
 }
 
@@ -183,7 +186,7 @@ export function AccountHistory(props: Props) {
   const [open, setOpen] = useState(false)
   return <>
     <button type="button" className="account-history-open" data-testid="account-history"
-      aria-haspopup="dialog" onClick={() => setOpen(true)}><History size={15} />账号历史</button>
+      aria-haspopup="dialog" onClick={() => setOpen(true)}><History size={15} />{historyTitle}</button>
     {open && createPortal(<HistoryDialog key={props.csrf} {...props} close={() => setOpen(false)} />, document.body)}
   </>
 }

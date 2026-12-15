@@ -1,4 +1,4 @@
-"""Daily guest limits and a separate, shared provider budget. No message storage."""
+"""Daily receipts with optional trial limits. The provider's lifetime budget is separate."""
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -14,14 +14,16 @@ from .service import ApiError
 
 @dataclass(frozen=True, slots=True)
 class Policy:
-    guest_limit: int = 3
-    budget_units: int = 100
+    guest_limit: int | None = 3
+    budget_units: int | None = 100
     reserve_units: int = 2
     charge_units: int = 1  # Fixture cost for any complete model response, even an invalid one.
 
     def __post_init__(self):
+        # Only explicit personal mode removes both daily caps. Zero still stops admission.
+        limits = () if self.guest_limit is None and self.budget_units is None else (self.guest_limit, self.budget_units)
         if any(type(n) is not int or not 0 <= n <= 2**53 - 1 for n in
-               (self.guest_limit, self.budget_units, self.reserve_units, self.charge_units)):
+               (*limits, self.reserve_units, self.charge_units)):
             raise ValueError("次数与预算须为非负安全整数")
         if not self.reserve_units or self.charge_units > self.reserve_units:
             raise ValueError("预占单位须为正数且足以覆盖单次模拟费用")
@@ -29,8 +31,8 @@ class Policy:
 
 @dataclass(frozen=True, slots=True)
 class Usage:
-    limit: int
-    remaining: int
+    limit: int | None
+    remaining: int | None
     pending: int
     resets_at: datetime
     budget_available: bool
@@ -204,8 +206,9 @@ class QuotaService:
         success, pending, units = tx.usage()
         limit = self.policy.guest_limit
         reset = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        return Usage(limit, max(0, limit - success - pending), pending, reset,
-                     units + self.policy.reserve_units <= self.policy.budget_units)
+        budget = self.policy.budget_units
+        return Usage(limit, None if limit is None else max(0, limit - success - pending), pending, reset,
+                     budget is None or units + self.policy.reserve_units <= budget)
 
     def usage(self, subject: bytes) -> Usage:
         with self._transaction(subject) as (tx, now):
@@ -228,11 +231,12 @@ class QuotaService:
             previous = tx.state(key)
             if previous is not None:
                 raise ApiError(409, *DUPLICATES[previous])
-            usage = self._usage(tx, now)
-            if not usage.remaining:
-                raise ApiError(429, "QUOTA_EXHAUSTED", "今日可用次数已用完，仍可手选与存图")
-            if not usage.budget_available:
-                raise ApiError(429, "BUDGET_EXHAUSTED", "今日试用预算不足，仍可手选与存图")
+            if self.policy.guest_limit is not None:
+                usage = self._usage(tx, now)
+                if usage.remaining == 0:
+                    raise ApiError(429, "QUOTA_EXHAUSTED", "今日可用次数已用完，仍可手选与存图")
+                if not usage.budget_available:
+                    raise ApiError(429, "BUDGET_EXHAUSTED", "今日试用预算不足，仍可手选与存图")
             tx.insert(key, self.policy.reserve_units, now, now + timedelta(days=7))
 
     def finish(self, subject: bytes, key: UUID, state: str, charged_units: int | None) -> bool:

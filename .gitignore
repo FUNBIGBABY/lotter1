@@ -7,6 +7,7 @@ dist-sheets/
 dist-sync/
 dist-assistant/
 dist-conversation/
+dist-personal/
 .vite/
 *.tsbuildinfo
 .env

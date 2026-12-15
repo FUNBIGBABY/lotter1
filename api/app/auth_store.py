@@ -151,6 +151,22 @@ class AuthStore:
         """, (self._mac(b"session", token), user_id, now, now + timedelta(seconds=SESSION_TTL)))
         return Grant(token, None, email)
 
+    def personal_login(self, owner: Identity) -> Grant:
+        """Only accept a fresh sandbox or this process's single local profile."""
+        with self._transaction() as conn:
+            # Simultaneous first reads can race on the same server-owned id.
+            # Never attach to a pre-existing account, even one with the same email.
+            conn.execute("""
+                INSERT INTO shicai.app_user(id, email_key)
+                SELECT %s, %s WHERE NOT EXISTS (SELECT FROM shicai.app_user)
+                ON CONFLICT DO NOTHING
+            """, (owner.user_id, owner.email))
+            if conn.execute("SELECT id, email_key FROM shicai.app_user LIMIT 2").fetchall() != [
+                    (owner.user_id, owner.email)]:
+                raise AuthError("AUTH_UNAVAILABLE")
+            _cleanup(conn)
+            return self._login(conn, owner.user_id, owner.email, _now(conn))
+
     def verify(self, challenge_id: UUID, code: str) -> Grant:
         with self._transaction() as conn:
             row = conn.execute("""

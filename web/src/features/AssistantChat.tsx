@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import type { components } from '../data/api.generated'
+import { personal } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
 import { complete, digits } from '../domain/chart'
@@ -52,6 +53,7 @@ type Props = {
   onCheck: (ticket: Ticket) => void
   pending: string
   remaining: string
+  direct?: ReactNode
   reload: ReactNode
   notice: string
   blocked: string
@@ -162,7 +164,7 @@ export function AssistantChat(props: Props) {
     <div className="chat-sheet">
       <header>
         <span className="chat-icon"><Sparkles size={20} /></span>
-        <h2>拾彩助手</h2><span className="chat-badge">{props.mode}</span>
+        <h2>拾彩助手</h2><span className="chat-badge">{personal && props.mode === 'DeepSeek 试用' ? 'DeepSeek' : props.mode}</span>
         <button className="icon-button" type="button" aria-label="关闭助手" onClick={onClose}><X size={19} /></button>
       </header>
       {props.navigation}
@@ -188,10 +190,13 @@ export function AssistantChat(props: Props) {
             ? <p>试试「根据近 10 期走势选一注，并说明理由」。点「追问」可引用一条答复，也能直接说「把上一注的蓝球换成 07」。</p>
             : <p>我可以补齐试选、统计当前走势，也能比较本期号码单。先看建议，点「放到图上」再编辑。</p>}
           <p>试试「保留红球 08、16，排除蓝球 05」。{props.navigation
-            ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' : '账号保存选号指令和回复，本机比较不存档。'
+            ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' :
+              personal ? '普通对话仅保留到本机服务关闭，本机比较不存档。' : '账号保存选号指令和回复，本机比较不存档。'
             : '对话只在本页保留。'}</p>
           <p>试试「这次不要 08，比较三种选号策略」或「近 30 期红球 08 遗漏了几期」。本机策略和统计免费，不存档。</p>
-          {props.mode === 'DeepSeek 试用' && <p>使用 DeepSeek 会产生 API 费用，每次发送前都会请你确认。比较只在本机完成。</p>}
+          {props.mode === 'DeepSeek 试用' && <p>{personal
+            ? 'DeepSeek 不限每日次数，工作区累计最多尝试 50 次。可在确认时选择本次对话内同类请求直接发送。'
+            : '使用 DeepSeek 会产生 API 费用，每次发送前都会请你确认。比较只在本机完成。'}</p>}
         </div>}
         {turns.map((turn, index) => 'strategy' in turn
           ? <StrategyCard key={index} turn={turn} actions={props.strategies} check={props.onCheck} />
@@ -206,8 +211,11 @@ export function AssistantChat(props: Props) {
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
           <span>{props.strategyPreview ? '本机策略 · 不计次数' :
-            props.localPreview ? '本机统计 · 不计次数' : '成功请求计 1 次，比较免费'}</span>
+            props.localPreview ? '本机统计 · 不计次数' : personal
+              ? props.mode === 'DeepSeek 试用' ? '累计上限 50 次 · 跨日不重置' : '本机模拟 · 不计费'
+              : '成功请求计 1 次，比较免费'}</span>
         </div>
+        {props.direct}
         {(props.notice || props.blocked || props.paused) && <div className="chat-notice" role="status">
           {props.notice || props.blocked || '请先完成操作或核实当前期次。'}
         </div>}

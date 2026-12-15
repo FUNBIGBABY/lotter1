@@ -1,3 +1,4 @@
+import { personal, profileLabel } from '../trialModes'
 import { emptyBook, newId, saveCandidate, validateBook, type Book, type Entry } from '../domain/book'
 import { validDate } from '../domain/exportSheet'
 import type { Draft } from '../domain/picker'
@@ -21,19 +22,19 @@ export function candidateChange(book: Book, candidate: Draft): SheetChange | str
 }
 
 const errors = {
-  SESSION_CHANGED: '登录已变化，请重新核实账号。',
+  SESSION_CHANGED: personal ? '本机会话已变化，请重新连接。' : '登录已变化，请重新核实账号。',
   VERSION_CONFLICT: '其他设备已更新号码单。本次修改未保存，请先载入最新号码单再操作。',
   DRAFT_CONFLICT: '其他设备已更新草稿。请核实最新号码后重新确认。',
   REQUEST_REUSED: '这次操作与之前的请求不一致，请重新载入号码单。',
-  ISSUE_CLOSED: '本期已截止，不能再修改。请到账号历史查看。',
+  ISSUE_CLOSED: '本期已截止，不能再修改。请到' + profileLabel + '历史查看。',
   ISSUE_OPEN: '本期尚未截止，无法删除历史记录。',
-  HISTORY_NOT_FOUND: '该期已经没有账号选注了。',
+  HISTORY_NOT_FOUND: '该期已经没有' + profileLabel + '选注了。',
   INVALID_HISTORY: '请重新核对需要删除的期次和记录版本。',
   SCHEDULE_UNKNOWN: '本期安排尚未核实，请稍后重试。',
-  DUPLICATE_PICK: '这组号码已在账号号码单中。',
+  DUPLICATE_PICK: '这组号码已在' + profileLabel + '号码单中。',
   PICK_NOT_FOUND: '这注号码已移除，请重新载入号码单。',
   INVALID_PICK: '请核对所选号码。',
-  SHEET_UNAVAILABLE: '暂时无法核实账号号码单，请稍后重试。',
+  SHEET_UNAVAILABLE: '暂时无法核实' + profileLabel + '号码单，请稍后重试。',
 }
 export class SheetFailure extends AccountError {
   constructor(readonly code: keyof typeof errors) { super(errors[code]) }

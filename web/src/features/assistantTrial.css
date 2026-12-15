@@ -65,6 +65,13 @@ dialog.provider-consent {
 .provider-reference p { margin: 3px 0 0; white-space: pre-wrap; }
 .provider-consent .provider-edit { font-weight: 650; color: #9b3915; }
 .provider-consent .provider-cost { padding: 10px 12px; border-radius: 10px; color: #843315; background: #fff2e7; }
+.provider-direct { display: flex; align-items: flex-start; gap: 9px; line-height: 1.6; cursor: pointer; }
+.provider-direct input { flex: none; margin-top: 3px; width: 17px; height: 17px; accent-color: var(--accent); }
+.chat-direct {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  margin-bottom: 6px; padding: 2px 9px; border-radius: 8px; background: #fff4e8; font-size: 12px;
+}
+.chat-direct button { min-height: 34px; font-weight: 600; color: var(--accent-ink); }
 .provider-actions { padding: 0 20px 17px; display: flex; gap: 10px; }
 .provider-actions button { flex: 1; min-height: 44px; }
 .provider-actions .primary { background: #a84522; }

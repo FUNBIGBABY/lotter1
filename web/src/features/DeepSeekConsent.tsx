@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { LockKeyhole } from 'lucide-react'
 import { constraints, describe, prompts, type Instruction } from '../domain/assistantCommands'
 import { describeEdit } from '../domain/assistantFollow'
+import { personal } from '../trialModes'
 
 type Props = {
   instruction: Instruction
@@ -9,16 +10,20 @@ type Props = {
   verified: number
   ordinary: boolean
   withPreferences: boolean
-  onConfirm: () => void
+  allowDirect: boolean
+  onConfirm: (remember: boolean) => void
   onCancel: () => void
 }
 
 export const privacy = '不会向 DeepSeek 发送聊天原文、账号信息、对话历史或逐期开奖明细。'
-export const cost = '本次调用会产生 API 费用，成功后扣 1 次试用额度。开奖随机，选号建议不能预测开奖结果。'
+export const cost = personal
+  ? '会产生 API 费用。每次尝试都计入工作区累计 50 次上限，包括失败和超时。开奖具有随机性。'
+  : '本次调用会产生 API 费用，成功后扣 1 次试用额度。开奖随机，选号建议不能预测开奖结果。'
 export const fields = '操作类型、汇总统计、生成序号和必要的选号条件'
 
-export function DeepSeekConsent({ instruction, range, verified, ordinary, withPreferences, onConfirm, onCancel }: Props) {
+export function DeepSeekConsent({ instruction, range, verified, ordinary, withPreferences, allowDirect, onConfirm, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const remember = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     const element = dialog.current!
     element.showModal()
@@ -49,7 +54,8 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
         <p className="provider-rules">{rules ? '本次发送的选号条件为' + rules : '当前没有锁定或排除号码'}。未锁定的试选不发送。</p>
         <p>{follow ? '不发送其他对话、原提问、长期偏好或账号资料。' : '不发送历史对话、长期偏好或账号资料。'}
-          {ordinary ? '账号仅存提问标签、回复和选号条件，不存问题原文。' : '本次问答不存入账号历史。'}</p>
+          {ordinary ? personal ? '本机暂存提问标签、回复和选号条件，不存问题原文。' :
+            '账号仅存提问标签、回复和选号条件，不存问题原文。' : personal ? '本次问答不存入会话历史。' : '本次问答不存入账号历史。'}</p>
       </> : <>
         <p>DeepSeek 将处理{analysis ? '操作类型和所选范围的汇总统计' : fields}。
           {withPreferences && '选号条件可能包含合并后的偏好号码。'}</p>
@@ -57,10 +63,15 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
         <p>{privacy}</p>
       </>}
       <p className="provider-cost">{cost}</p>
+      {personal && allowDirect && <label className="provider-direct">
+        <input type="checkbox" ref={remember} />
+        <span>本次对话中，后续「{prompts[instruction.action]}」直接发送给 DeepSeek，按次计费。
+          {asking && '会发送问题原文。'}关闭助手或切换对话后恢复确认。</span>
+      </label>}
     </div>
     <div className="provider-actions">
       <button type="button" className="secondary" onClick={onCancel}>取消</button>
-      <button type="button" className="primary" onClick={onConfirm}>确认发送</button>
+      <button type="button" className="primary" onClick={() => onConfirm(!!remember.current?.checked)}>确认发送</button>
     </div>
   </dialog>
 }

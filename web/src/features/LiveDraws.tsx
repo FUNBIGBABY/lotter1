@@ -8,14 +8,15 @@ import { HistoryOnly } from './HistoryOnly'
 import type { ChartView } from './useAnalysis'
 import type { Mark } from '../domain/marks'
 import type { History } from '../domain/picker'
-import { accountEnabled, assistantEnabled } from '../trialModes'
+import { accountEnabled, assistantEnabled, personal } from '../trialModes'
 
 export type LiveReturn = ChartView & {
   source: ReadonlyDataset['source']
   temporary?: { lastCode: string; draft: History; marks: readonly Mark[] }
 }
 type StartReplay = (code: string, bookmark: LiveReturn) => void
-const AccountAccess = accountEnabled ? lazy(() => import('./AccountAccess')) : null
+const AccountAccess = accountEnabled && !personal ? lazy(() => import('./AccountAccess')) : null
+const PersonalAccess = personal ? lazy(() => import('./PersonalAccess')) : null
 type Hold = 'saving' | 'unsaved' | null
 export type IssueSession = {
   readonly: boolean
@@ -113,12 +114,22 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
     }
   }
 
+  const workspace = (current: IssueSession) => data.history.length
+    ? <App key={data.next?.code ?? 'trial'} data={data} session={current} retry={!data.next ? retry : undefined} />
+    : <HistoryOnly data={data} retry={retry} />
+
+  // The personal entry never mounts a guest workspace while acquiring or
+  // rechecking its local session.
+  if (PersonalAccess) return <Suspense fallback={<main className="shell overview" role="status">正在打开个人模式…</main>}>
+    <PersonalAccess leaveGuard={accountPending}>
+      {owner => workspace({ ...session, identity: owner })}
+    </PersonalAccess>
+  </Suspense>
+
   // Keep login above the issue-keyed workspace so that a rollover cannot
   // discard a pending challenge, nor can signing in replace a guest draft.
   return <>
-    {data.history.length
-      ? <App key={data.next?.code ?? 'trial'} data={data} session={session} retry={!data.next ? retry : undefined} />
-      : <HistoryOnly data={data} retry={retry} />}
+    {workspace(session)}
     {AccountAccess && <Suspense fallback={null}><AccountAccess anchor={anchor} onRecheck={refresh}
       issue={session.readonly ? undefined : data.next?.code} guard={session.guard}
       onSession={setIdentity} leaveGuard={accountPending} /></Suspense>}

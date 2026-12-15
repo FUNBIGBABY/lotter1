@@ -1,3 +1,4 @@
+import { personal } from '../trialModes'
 import { AccountError, accountRequest } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
@@ -17,9 +18,9 @@ const root = 'me/conversations'
 const errors: Record<string, string> = {
   VERSION_CONFLICT: '会话已在其他设备更新，请重新打开会话历史。',
   CONVERSATION_NOT_FOUND: '会话已被删除，请打开会话历史或新建对话。',
-  SESSION_CHANGED: '登录状态已变化，请重新登录。',
-  LOGIN_REQUIRED: '请先登录后再使用账号会话。',
-  ACCOUNT_PAUSED: '账号服务已暂停，仍可使用本机选号。',
+  SESSION_CHANGED: personal ? '个人会话已变化，请重新连接。' : '登录状态已变化，请重新登录。',
+  LOGIN_REQUIRED: personal ? '请重新连接个人服务。' : '请先登录后再使用账号会话。',
+  ACCOUNT_PAUSED: personal ? '个人服务已暂停，请重新连接。' : '账号服务已暂停，仍可使用本机选号。',
   QUOTA_EXHAUSTED: '今日次数已用完。',
   BUDGET_EXHAUSTED: '今日试用预算不足。',
   STALE_GENERATION: '开奖版本已变化，请重新核实期次。',

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, Heart, RefreshCw, Sparkles, Undo2, X } from 'lucide-react'
 import { digits } from '../domain/chart'
+import { personal, profileLabel } from '../trialModes'
 import { describePreferences, onceText, updatePreferences, type Intent, type Preference } from '../domain/preferences'
 import { samePreferences, type Change } from './preferenceApi'
 import type { usePreferenceMemory } from './usePreferenceMemory'
@@ -90,7 +91,7 @@ function Editor({ memory, request, show, once, disabled }: Props) {
             {enabled ? '已开启' : '开启记忆'}<i />
           </button>
         </div>
-        <p>开启后，普通对话会沿用账号偏好。本次指令优先。关闭后暂停读写，重新开启可恢复。</p>
+        <p>开启后，普通对话会沿用{profileLabel}偏好。本次指令优先。关闭后暂停读写，重新开启可恢复。</p>
       </div>
       {busy && <p role="status">正在核实偏好…</p>}
       {error && <div className="pref-error" role="alert">{error} <button disabled={busy} onClick={reload}>刷新偏好</button></div>}
@@ -116,7 +117,7 @@ function Editor({ memory, request, show, once, disabled }: Props) {
           {!!items.length && <button disabled={blocked} onClick={() => setProposal({ kind: 'clear' })}>清空偏好</button>}
         </div>
         {proposal?.kind === 'clear' || proposal?.kind === 'remove' ? <div className="pref-proposal">
-          <p>{proposal.kind === 'clear' ? '清空账号的全部选号偏好？' : '移除' + proposal.items.map(p => colors[p.color] + ' ' + digits(p.num)).join('、') + '的偏好？'}</p>
+          <p>{proposal.kind === 'clear' ? '清空' + profileLabel + '的全部选号偏好？' : '移除' + proposal.items.map(p => colors[p.color] + ' ' + digits(p.num)).join('、') + '的偏好？'}</p>
           <div>
             <button className="secondary" disabled={busy} onClick={() => setProposal(null)}>取消</button>
             <button className="primary" disabled={blocked} onClick={() => proposal.kind === 'clear'
@@ -149,7 +150,7 @@ function Editor({ memory, request, show, once, disabled }: Props) {
           <button className="primary" disabled={blocked || !numbers.trim()}>保存偏好</button>
         </form>
       </>}
-      {!enabled && !error && !busy && <p>开启后可以跨设备查看和修改。历史消息、生日和号码单不会自动导入。</p>}
+      {!enabled && !error && !busy && <p>{personal ? '个人偏好保存在本机临时库，服务停止后清空。' : '开启后可以跨设备查看和修改。'}历史消息、生日和号码单不会自动导入。</p>}
     </div>
   </dialog>
 }

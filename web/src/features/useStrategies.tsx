@@ -1,3 +1,4 @@
+import { personal, profileLabel } from '../trialModes'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { complete } from '../domain/chart'
 import type { Preference } from '../domain/preferences'
@@ -86,11 +87,11 @@ export function useStrategies(props: TrialProps & { conversation?: Session }, op
     const { intent, label, typed } = request
     const fail = open || conflict ? setProblem : notify
     if (intent.memory !== 'skip' && session?.memoryUnavailable) {
-      return fail('无法核实账号偏好，请刷新偏好或明确选择忽略偏好。')
+      return fail('无法核实' + profileLabel + '偏好，请刷新偏好或明确选择忽略偏好。')
     }
     if (intent.memory === 'use' && !session?.verifyPreferences) {
-      return fail(session?.temporary ? '请先开启「本次使用已有偏好」，并确认账号中已有偏好。'
-        : '请先登录，开启偏好记忆并保存号码。也可选择忽略偏好。')
+      return fail(session?.temporary ? '请先开启「本次使用已有偏好」，并确认' + (personal ? '已有个人偏好。' : '账号中已有偏好。')
+        : (personal ? '请先' : '请先登录，') + '开启偏好记忆并保存号码。也可选择忽略偏好。')
     }
     const useMemory = intent.memory !== 'skip' && !!session?.verifyPreferences
     void checked(useMemory, preferences => {

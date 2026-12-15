@@ -13,7 +13,8 @@ import { useStrategies } from './useStrategies'
 import type { PanelProps } from './PreferencePanel'
 import { toTicket, type Ticket } from '../domain/tickets'
 import { trendQuery, type TrendQuery } from '../domain/trendQuery'
-import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
+import { quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
+import { personal } from '../trialModes'
 import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
 import { DeepSeekConsent } from './DeepSeekConsent'
 import { Numbers } from './Numbers'
@@ -82,6 +83,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [contextId] = useState(() => crypto.randomUUID())
   const [selected, setSelected] = useState<Reference | null>()
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const [direct, setDirect] = useState<Instruction['action'] | null>(null)
   const [pending, setPending] = useState('')
   const sending = !!pending
   const variant = useRef(session?.variant ?? 0)
@@ -161,6 +163,16 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
 
   const blocked = quotaBlock(quota)
   const deepseek = quota?.provider === 'deepseek'
+  // Never persist a paid shortcut or carry it to another conversation.
+  // Switching threads remounts this component. A new scope needs fresh approval.
+  useLayoutEffect(() => { setDirect(null) }, [
+    open, issue, generation, fromIssue, toIssue, management, session?.memoryVersion, authorized, deepseek, paused,
+  ])
+  useLayoutEffect(() => { if (blocked) setDirect(null) }, [blocked])
+  function allowDirect(instruction: Instruction) {
+    return personal && open && deepseek && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
+      session?.memoryVersion == null && !authorized && !session?.memoryUnavailable
+  }
   const filled = complete(draft.pick)
   const strategies = useStrategies(props, {
     revision, sending, notify: setNotice,
@@ -180,7 +192,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   useLayoutEffect(() => {
     if (confirmation && (disabled || confirmation.quota !== quota || confirmation.version !== revision.current)) {
       setConfirmation(null)
-      setNotice('试用状态或选号条件已变化，本次未发送。请重新核实。')
+      setNotice(personal ? '助手状态或选号条件已变化，本次未发送。请重新核实。' : '试用状态或选号条件已变化，本次未发送。请重新核实。')
     }
   })
   const messages = turns.filter((entry): entry is Turn => 'instruction' in entry)
@@ -226,7 +238,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   function applyMemory(typed = false) {
-    if (session?.memoryVersion == null) return setNotice(session?.temporary ? '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
+    if (session?.memoryVersion == null) return setNotice(session?.temporary ? personal ? '暂无可用偏好。' : '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
     void send({ action: filled ? 'suggest' : 'complete', draft, label: '按我的偏好' }, typed)
   }
 
@@ -257,10 +269,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           setText(line.replace(/^保留红球 /, '保留 '))
           return setNotice('临时对话不会修改长期偏好。请核对号码后再次发送，仅用于本次选号。')
         }
-        guestHint = '仅用于本次。登录并开启偏好记忆后，才能长期保存。'
+        guestHint = personal ? '仅用于本次。' : '仅用于本次。登录并开启偏好记忆后，才能长期保存。'
       } else {
         if (session?.viewTemporary) return setNotice('临时对话不会修改长期偏好。请在普通对话管理偏好。')
-        return setNotice(session?.temporary ? '临时对话不读写长期偏好。可以开启「本次使用已有偏好」临时只读。' : '请先登录并开启偏好记忆。')
+        return setNotice(session?.temporary ? '临时对话不读写长期偏好。可以开启「本次使用已有偏好」临时只读。' :
+          personal ? '请先开启偏好记忆。' : '请先登录并开启偏好记忆。')
       }
     }
     if (!command && !intent && selected && deepseek && !/生日|比较/.test(line)) {
@@ -271,6 +284,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       ? { action: command, draft, label: prompts[command] } : interpret(line, draft, deepseek)
     if (typeof instruction === 'string') return setNotice(instruction)
     if ('birthday' in instruction && instruction.birthday) {
+      setDirect(null)
       setText(instruction.label)
       setNotice('仅提取月和日作为红球。请核对后再次发送，生日不会上传。')
       return
@@ -279,7 +293,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       if (typeof follow === 'string') return setNotice(follow)
       if (follow) return void send({ action: 'ask', draft, label: line.trim(), follow }, true)
     }
-    void send(instruction, !command, guestHint)
+    void send(!command && intent ? { ...instruction, fromPreference: true } : instruction, !command, guestHint)
   }
 
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek') {
@@ -306,6 +320,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (disabled || reader.current || !quota) return
     const error = needsChange(instruction)
     if (error) return setNotice(error)
+    if (direct === action && allowDirect(instruction)) consent = 'deepseek'
     if (deepseek && !consent) {
       setConfirmation({ instruction, typed, guestHint, quota, version, range: context.range,
         verified: rows.filter(row => row.resultState === 'verified').length })
@@ -339,6 +354,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         memory: result.note, simulated: result.simulated, reference: result.reference,
         statistics: action === 'analyze' || asking ? result.statistics : undefined }])
     } catch (error) {
+      setDirect(null)
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
         setNotice(error instanceof TrialError || error instanceof AccountError
           ? error.message : '本次结果待核实，请先查看剩余次数。')
@@ -354,27 +370,28 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     }
   }
 
-  const hint = reading ? '正在核实试用次数…' : sending ? '正在核实本次请求…'
+  const hint = reading ? personal ? '正在核实可用次数…' : '正在核实试用次数…' : sending ? '正在核实本次请求…'
     : blocked ? blocked + '，仍可手选、随机补齐、存图和查看本机统计。'
     : filled ? '已选齐六红一蓝。可加入号码单，或打开助手另选一组。'
-    : '保留已选号码，避开排除球。成功补齐计 1 次。'
+    : personal ? '补齐时保留已选号码，避开排除球。' : '保留已选号码，避开排除球。成功补齐计 1 次。'
 
-  const remaining = quota ? '今日剩余 ' + quota.remaining + ' 次' : reading ? '核实中…' : '次数待核实'
+  const remaining = quota ? quotaLabel(quota) : reading ? '核实中…' : '次数待核实'
   const status = <>{notice && <strong>{notice} </strong>}
     {!!quota?.pending && '有 ' + quota.pending + ' 次待核实。'}
     {hint}</>
   const reload = <button type="button" aria-label="刷新额度" title="刷新额度" disabled={sending || reading}
     aria-busy={reading} onClick={() => { setNotice(''); void refresh() }}><RefreshCw size={15} /></button>
 
-  return <section className="assistant-trial surface" aria-label="助手试用">
+  return <section className="assistant-trial surface" aria-label={personal ? '个人选号助手' : '助手试用'}>
     <div className="assistant-summary">
-      <h2><Sparkles size={17} aria-hidden />{session?.temporary ? '临时对话' : '助手试用'}</h2>
+      <h2><Sparkles size={17} aria-hidden />{session?.temporary ? '临时对话' : personal ? '选号助手' : '助手试用'}</h2>
       <span aria-live="polite">{remaining}</span>
       {reload}
     </div>
     <p className="assistant-hint" aria-live="polite">
-      {deepseek && <strong>DeepSeek 试用，每次发送前需确认费用与范围。</strong>}
-      {session && (session.temporary ? authorized ? '临时对话不存档，偏好仅本次只读。' : '临时对话不存档。' : '普通对话会保存至试用账号。')}{status}
+      {deepseek && <strong>{personal ? 'DeepSeek 按次收费，不限每日次数。' : 'DeepSeek 试用，每次发送前需确认费用与范围。'}</strong>}
+      {session && (session.temporary ? authorized ? '临时对话不存档，偏好仅本次只读。' : '临时对话不存档。' :
+        personal ? '普通对话仅保留到本机服务关闭。' : '普通对话会保存至试用账号。')}{status}
     </p>
     <div className="assistant-actions">
       <button className="assistant-send" type="button" disabled={disabled || filled} aria-busy={sending}
@@ -396,6 +413,10 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" disabled={paused} onClick={() => place(last)}>放到图上</button>
     </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
+      direct={direct && <div className="chat-direct">
+        <span>「{prompts[direct]}」直接发送 · 按次计费</span>
+        <button type="button" onClick={() => setDirect(null)}>恢复逐次确认</button>
+      </div>}
       mode={deepseek ? 'DeepSeek 试用' : quota ? '本机模拟' : '模式待核实'}
       localCommand={localCommand}
       preferences={session?.preferences?.({
@@ -404,7 +425,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           setManagement(null)
           const rule = interpret(value, draft)
           if (typeof rule === 'string') return setNotice(rule)
-          void send(rule)
+          void send({ ...rule, fromPreference: true })
         },
       })}
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
@@ -429,10 +450,12 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         void send(turn.instruction.action === 'ask' ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
       }} />}
     {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={confirmation.range}
+      allowDirect={allowDirect(confirmation.instruction)}
       verified={confirmation.verified} ordinary={!!session && !session.temporary}
       withPreferences={session?.memoryVersion != null && ['complete', 'suggest'].includes(confirmation.instruction.action)}
       onCancel={() => setConfirmation(null)}
-      onConfirm={() => {
+      onConfirm={remember => {
+        if (allowDirect(confirmation.instruction)) setDirect(remember ? confirmation.instruction.action : null)
         setConfirmation(null)
         void send(confirmation.instruction, confirmation.typed, confirmation.guestHint, 'deepseek')
       }} />}

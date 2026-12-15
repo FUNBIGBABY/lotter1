@@ -1,3 +1,4 @@
+import { personal, profileLabel } from '../trialModes'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Eye, Sparkles } from 'lucide-react'
 import { describePreferences } from '../domain/preferences'
@@ -7,7 +8,7 @@ import type { PanelProps } from './PreferencePanel'
 function failure(reason: unknown) {
   if (reason instanceof MemoryError) {
     if (reason.code === 'MEMORY_DISABLED') return '请先在普通对话开启长期偏好记忆。'
-    if (reason.code === 'MEMORY_VERSION_CONFLICT') return '账号偏好已更新，请重新开启本次授权。'
+    if (reason.code === 'MEMORY_VERSION_CONFLICT') return profileLabel + '偏好已更新，请重新开启本次授权。'
     if (reason.code) return reason.message
   }
   return '未能核实授权，已停止使用偏好。请稍后再试。'
@@ -126,7 +127,7 @@ export function TemporaryPreferences({ access, pending, disabled, apply }: Props
         <Sparkles size={14} />按我的偏好
       </button>}
     </div>}
-    {current && details && <p role="status">{describePreferences(current.items) || '账号中暂无偏好。'}</p>}
+    {current && details && <p role="status">{describePreferences(current.items) || (personal ? '暂无个人偏好。' : '账号中暂无偏好。')}</p>}
     {message && <p role="status">{message}</p>}
   </div>
 }

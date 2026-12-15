@@ -1,3 +1,4 @@
+import { personal, profileLabel } from '../trialModes'
 import { useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
 import { type Pending, type SyncReplica } from '../data/syncReplica'
@@ -38,12 +39,12 @@ export function SyncNotice({ sync }: { sync: SyncReplica }) {
   }
   return <div className="book-warning sync-conflict" role="alert" data-testid="sync-conflict">
     <strong>{local.entity !== 'favorite' && '第 ' + local.key + ' 期'}{names[local.entity]}{stale
-      ? '在另一台设备上有更新' : local.conflict === 'ISSUE_CLOSED' ? '已过截止时间'
+      ? personal ? '在另一页面有更新' : '在另一台设备上有更新' : local.conflict === 'ISSUE_CLOSED' ? '已过截止时间'
       : local.conflict === 'ANALYSIS_DELETED' ? '已删除，本页改动未上传' : '未能保存'}</strong>
     <p>本页　{describe(local.value, local.key)}</p>
-    <p>账号　{describe(remote?.value ?? null, local.key)}</p>
+    <p>{profileLabel}　{describe(remote?.value ?? null, local.key)}</p>
     <div>
-      <button onClick={() => resolve(local, false)}>采用账号版本</button>
+      <button onClick={() => resolve(local, false)}>采用{profileLabel}版本</button>
       {stale && <button onClick={() => resolve(local, true)}>保留本页版本</button>}
     </div>
   </div>
@@ -59,8 +60,8 @@ export function OlderDrafts({ drafts, copy, remove, blocked }: {
   if (!drafts.length) return null
   return <div className="old-account-drafts">
     <button onClick={() => setOpen(true)} data-testid="older-drafts"><NotebookPen size={15} />
-      账号有 {drafts.length} 期未确认的草稿<ChevronRight size={14} /></button>
-    {open && <Dialog title="账号往期草稿" className="book-dialog" close={() => setOpen(false)}>
+      {personal ? '还有' : '账号有'} {drafts.length} 期未确认的草稿<ChevronRight size={14} /></button>
+    {open && <Dialog title={profileLabel + '往期草稿'} className="book-dialog" close={() => setOpen(false)}>
       <div className="dialog-list">
         <p>这些号码未加入正式号码单。关闭后仍保留原稿，复制只带入所选号码。</p>
         {drafts.map(({ code, draft }) => <section key={code} data-testid="account-draft">
@@ -70,7 +71,7 @@ export function OlderDrafts({ drafts, copy, remove, blocked }: {
             <button disabled={blocked || (!draft.pick.reds.length && !draft.pick.blue)}
               onClick={() => { copy(draft); setOpen(false) }}>复制到本期</button>
             <button disabled={blocked} onClick={() => {
-              if (window.confirm('放弃第 ' + code + ' 期账号草稿？已确认的选注不会改变。')) {
+              if (window.confirm('放弃第 ' + code + ' 期' + profileLabel + '草稿？已确认的选注不会改变。')) {
                 remove(code)
                 if (drafts.length === 1) setOpen(false)
               }

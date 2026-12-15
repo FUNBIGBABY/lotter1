@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, Header, Request, Response
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 from starlette.concurrency import run_in_threadpool
 
 from .assistant_models import SuggestionInput, SuggestionResult, check_current, checked_candidate, explain, prepare
@@ -29,13 +29,14 @@ Key = Annotated[str, Header(alias="Idempotency-Key",
 
 class AssistantQuota(Model):
     request_id: UUID
-    limit: int
-    remaining: int
+    limit: int | None = Field(description="每日次数上限，个人版为 null")
+    remaining: int | None = Field(description="当日剩余次数，个人版为 null")
     pending: int
     resets_at: AwareDatetime
     budget_available: bool
     enabled: bool
     provider: Literal["deepseek"] | None = None
+    lifetime_remaining: int | None = Field(default=None, ge=0, description="个人版 DeepSeek 工作区累计剩余尝试次数，跨日不重置")
 
 
 class Guests:
@@ -76,11 +77,14 @@ class AssistantService:
         if budget is not None:
             from .deepseek_budget import BudgetError
             try:
-                usage["budget_available"] &= budget.snapshot()["can_reserve"]
+                snapshot = budget.snapshot()
             except BudgetError:
                 raise unavailable() from None
-        return AssistantQuota(request_id=request.state.request_id, enabled=self.runtime.enabled,
-                              provider="deepseek" if budget is not None else None, **usage)
+            usage["provider"] = "deepseek"
+            usage["budget_available"] &= snapshot["can_reserve"]
+            if usage["limit"] is None:
+                usage["lifetime_remaining"] = snapshot["remaining_attempts"]
+        return AssistantQuota(request_id=request.state.request_id, enabled=self.runtime.enabled, **usage)
 
     @asynccontextmanager
     async def suggest(self, request: Request, data: SuggestionInput, subject: bytes,
@@ -156,7 +160,7 @@ class AssistantService:
 def add_assistant_routes(api: FastAPI, service: AssistantService, guest_secret: bytes | None) -> None:
     guests = Guests(guest_secret if guest_secret is not None else secrets.token_bytes(32))
 
-    @api.get(QUOTA_PATH, operation_id="getAssistantQuota", response_model_exclude_none=True,
+    @api.get(QUOTA_PATH, operation_id="getAssistantQuota", response_model_exclude_unset=True,
              summary="查看游客助手模式、试用次数与预算可用状态",
              responses={status: {"model": Failure} for status in (422, 500, 503)})
     def remaining(request: Request, response: Response) -> AssistantQuota:

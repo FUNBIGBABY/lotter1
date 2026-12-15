@@ -1,5 +1,6 @@
 import type { components } from './api.generated'
 import { AccountError, accountRequest } from './accountRequest'
+import { personal } from '../trialModes'
 
 type Api = components['schemas']
 export type AuthSession = Pick<Api['SessionStatus'], 'email' | 'csrf' | 'stage'>
@@ -44,7 +45,17 @@ function sessionOf(value: Api['SessionStatus'], signedIn?: boolean): AuthSession
 }
 
 export async function getSession(signal?: AbortSignal) {
-  return sessionOf(await request<Api['SessionStatus']>('session', signal))
+  const read = async () => {
+    const session = sessionOf(await request<Api['SessionStatus']>('session', signal))
+    if (personal && (!session.email || session.stage !== 'write')) throw new AuthFailure('AUTH_UNAVAILABLE')
+    return session
+  }
+  if (!personal) return read()
+  if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:' || !location.port) {
+    throw new AuthFailure('AUTH_UNAVAILABLE')
+  }
+  // The first visit sets the session cookie. Serialize it across fresh tabs.
+  return globalThis.navigator?.locks ? navigator.locks.request('shicai-personal-session', { signal }, read) : read()
 }
 
 export async function sendCode(email: string, csrf: string, signal?: AbortSignal) {

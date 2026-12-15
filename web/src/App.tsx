@@ -23,7 +23,7 @@ import { AnalysisArchive } from './features/AnalysisArchive'
 import type { IssueSession } from './features/LiveDraws'
 import { PastSheets } from './features/PastSheets'
 import { replayEnabled } from './replayEnabled'
-import { accountEnabled as account, assistantEnabled, conversations } from './trialModes'
+import { accountEnabled as account, assistantEnabled, conversations, personal } from './trialModes'
 
 const guest = import.meta.env.MODE === 'guest'
 const Assistant = conversations ? lazy(() => import('./features/ConversationTrial'))
@@ -196,7 +196,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           </nav>
           <div className="utility ml-auto flex items-center">
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
-            <span className="demo"><i />{guest ? '历史快照' :
+            <span className="demo"><i />{personal ? '个人模式' : guest ? '历史快照' :
               session?.trial ? '跨期演练' : data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
             {session?.accountAnchor && <span className="account-anchor" ref={session.accountAnchor} />}
           </div>
@@ -214,6 +214,10 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             </> : <span>暂无已核实的开奖结果</span>}
           </div>
         </div>
+        {personal && <div className="personal-note">
+          <ShieldCheck size={16} aria-hidden />
+          <span><strong>演示数据</strong> · 停止本机服务后，个人号码单、对话和偏好会清空。请及时保存图片。</span>
+        </div>}
         {data.source !== 'offline' && <>
           <DrawStatus data={data} session={session} refresh={refresh} fillExample={fillExample}
             openReplay={session?.replay && history.some(hasResult) ? () => setPanel('replay') : undefined} />
@@ -291,7 +295,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             {session?.replay ? <p>选择想回到的那一期。你可以先看往期走势、试选一注，再揭晓当期号码。</p>
               : <p role="alert">历史回放暂不可用，请关闭窗口返回当期。</p>}
             {!next && unsaved && <p>{account && identity
-              ? '进入回放会清除本页的临时试选和标记，已保存的账号记录不受影响。'
+              ? '进入回放会清除本页的临时试选和标记，已保存的记录不受影响。'
               : '当前临时试选和标记只保留在本页。刷新页面或期次变化后无法恢复。'}</p>}
             <label className="flex items-center gap-4">目标期
               <select className="min-w-0 flex-1 rounded-lg border border-stone-200 p-3" name="target" required>

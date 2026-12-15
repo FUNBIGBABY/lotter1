@@ -531,14 +531,25 @@ export interface components {
             budget_available: boolean;
             /** Enabled */
             enabled: boolean;
-            /** Limit */
-            limit: number;
+            /**
+             * Lifetime Remaining
+             * @description 个人版 DeepSeek 工作区累计剩余尝试次数，跨日不重置
+             */
+            lifetime_remaining?: number | null;
+            /**
+             * Limit
+             * @description 每日次数上限，个人版为 null
+             */
+            limit: number | null;
             /** Pending */
             pending: number;
             /** Provider */
             provider?: "deepseek" | null;
-            /** Remaining */
-            remaining: number;
+            /**
+             * Remaining
+             * @description 当日剩余次数，个人版为 null
+             */
+            remaining: number | null;
             /**
              * Request Id
              * Format: uuid

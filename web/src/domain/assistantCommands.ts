@@ -5,7 +5,14 @@ import type { Draft } from './picker'
 import type { Ticket } from './tickets'
 
 export type Command = 'complete' | 'suggest' | 'analyze' | 'compare'
-export type Instruction = { action: Command | 'ask'; draft: Draft; label: string; birthday?: string; follow?: Follow }
+export type Instruction = {
+  action: Command | 'ask'
+  draft: Draft
+  label: string
+  birthday?: string
+  follow?: Follow
+  fromPreference?: boolean
+}
 export const prompts: Record<Instruction['action'], string> = {
   complete: '保留已选并补齐', suggest: '另选一组', analyze: '分析当前走势', compare: '比较已存方案',
   ask: '自然语言提问',

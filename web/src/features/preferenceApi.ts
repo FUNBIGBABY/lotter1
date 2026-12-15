@@ -1,3 +1,4 @@
+import { personal } from '../trialModes'
 import { AccountError, accountRequest } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { describePreferences, updatePreferences, type Preference } from '../domain/preferences'
@@ -11,7 +12,7 @@ export type Change = { enabled: boolean } | { items: Preference[] }
 export class MemoryError extends AccountError {
   constructor(readonly code?: string) {
     super(code === 'MEMORY_LOCK_CONFLICT' ? '长期偏好与手动锁定冲突，本次仍保留锁定号码吗？' :
-      code === 'SESSION_CHANGED' ? '登录状态已变化，请重新登录。' :
+      code === 'SESSION_CHANGED' ? (personal ? '个人会话已变化，请重新连接。' : '登录状态已变化，请重新登录。') :
       code === 'MEMORY_GRANT_INVALID' ? '本次授权已失效，请重新开启。' :
       code === 'MEMORY_DISABLED' ? '偏好记忆已关闭，请刷新后再试。' :
       code === 'MEMORY_VERSION_CONFLICT'

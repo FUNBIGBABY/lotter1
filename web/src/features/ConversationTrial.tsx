@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { personal } from '../trialModes'
 import { ChevronLeft, History, MessageCircleDashed, MessageSquarePlus, Trash2 } from 'lucide-react'
 import { AccountError } from '../data/accountRequest'
 import { AssistantTrial, type TrialProps } from './AssistantTrial'
@@ -105,7 +106,7 @@ function HistoryDialog({ csrf, thread, switchTo, onClose }: NavProps & { onClose
       <h2>会话历史</h2>
       <button disabled={busy} onClick={() => void run(load)}>刷新</button>
     </header>
-    <p>仅保存账号普通会话。删除会话会清除其中的消息，已确认的号码不受影响。</p>
+    <p>{personal ? '仅在本次服务运行期间保留普通会话。' : '仅保存账号普通会话。'}删除会话会清除其中的消息，已确认的号码不受影响。</p>
     {notice && <p role="alert">{notice}</p>}
     <div className="conversation-list" aria-busy={busy}>
       {items.map((item, i) => <div key={item.id} data-testid="conversation-item">
@@ -143,7 +144,7 @@ function Navigation(props: NavProps) {
         <MessageCircleDashed size={15} />临时对话
       </button>
     </div>
-    <div className="conversation-current">{thread.current?.title || '新普通对话'} · 账号保存</div>
+    <div className="conversation-current">{thread.current?.title || '新普通对话'} · {personal ? '本次服务内保留' : '账号保存'}</div>
     {history && <HistoryDialog {...props} onClose={() => setHistory(false)} />}
   </>
 }

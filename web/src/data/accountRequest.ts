@@ -1,3 +1,5 @@
+import { personal } from '../trialModes'
+
 // Account requests must never follow a redirect or reuse a cached response.
 export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   csrf: string | undefined, input: object | undefined, signal: AbortSignal | undefined,
@@ -9,10 +11,12 @@ export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | '
   signal?.addEventListener('abort', cancel, { once: true })
   const timeout = window.setTimeout(cancel, options.timeoutMs ?? 10000)
   try {
+    const session = path === 'session' && method === 'GET'
     const response = await fetch('/api/v1/' + path, {
       signal: controller.signal, method, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
       keepalive: options.keepalive,
       headers: {
+        ...(session && personal ? { 'X-Shicai-Personal': '1' } : {}),
         ...(input ? { 'Content-Type': 'application/json' } : {}),
         ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
         ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
@@ -23,6 +27,7 @@ export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | '
     controller.signal.throwIfAborted()
     if (!body?.request_id || body.request_id !== response.headers.get('X-Request-ID') ||
         response.headers.get('Cache-Control') !== 'no-store') throw failure()
+    if (session && response.headers.get('X-Shicai-Personal') !== (personal ? '1' : null)) throw failure()
     if (!response.ok) {
       const { code, retry_after: retry } = body.error ?? {}
       if (code === 'ACCOUNT_PAUSED' && path !== 'session') {

@@ -84,9 +84,9 @@ class TrialReport:
         return {
             "success": ledger.success, "failed": ledger.failed, "reserved": ledger.reserved,
             "uncertain": ledger.uncertain, "charged_units": ledger.charged_units,
-            "held_units": ledger.held_units, "remaining_units": max(0, limit - used),
+            "held_units": ledger.held_units, "remaining_units": None if limit is None else max(0, limit - used),
             "used_percent": round(used * 100 / limit, 1) if limit else None,
-            "can_reserve": used + self._meter.policy.reserve_units <= limit,
+            "can_reserve": limit is None or used + self._meter.policy.reserve_units <= limit,
         }
 
     def snapshot(self, day: date | None = None) -> dict:
@@ -142,13 +142,17 @@ def _provider_summary(data: dict) -> str:
 
 def _display(data: dict) -> dict:
     http, ledger, policy = data["http_process"], data["ledger"], data["current_policy"]
+    cap = policy["budget_units"]
+    personal = cap is None
     values = {
         **policy, "day": data["day"], "reasons": http["reasons"],
+        "budget_units": "不设上限" if personal else cap,
+        "daily_allowance": "不设每日次数上限" if personal else f"每人每日 {policy['daily_limit']} 次",
         "mode": "本机模拟" if data["simulated"] else "DeepSeek Flash",
         "note": "不涉及真实费用" if data["simulated"] else "每次确认发送可能产生 API 费用",
         "units": "模拟单位" if data["simulated"] else "日额度单位",
         "provider_summary": _provider_summary(data),
-        "audience": "账号会话" if data["scope"] == "account" else "游客",
+        "audience": "本机个人版" if personal else ("账号会话" if data["scope"] == "account" else "游客"),
         "switch": "已开启" if data["enabled_now"] else "已停用",
         "latency": f"{http['average_ms']} ms" if http["requests"] else "暂无",
         "attempts": http["requests"], "ok": http["success"], "errors": http["failed"],
@@ -160,14 +164,14 @@ def _display(data: dict) -> dict:
             "charged_units": "—", "held_units": "—", "remaining_units": "—", "reserved": "—",
             "uncertain": "—", "delivered": "—", "settled_failures": "—",
         }
-    cap = policy["budget_units"]
     paid = min(100, ledger["charged_units"] * 100 / cap) if cap else 0
     held = min(100 - paid, ledger["held_units"] * 100 / cap) if cap else 0
     return {
         **values, **ledger,
-        "percent": f"{ledger['used_percent']}%" if cap else "零预算",
+        "remaining_units": "—" if personal else ledger["remaining_units"],
+        "percent": "—" if personal else (f"{ledger['used_percent']}%" if cap else "零预算"),
         "paid_width": round(paid, 3), "held_width": round(held, 3),
-        "availability": "可预占" if ledger["can_reserve"] else "不足以预占",
+        "availability": "每日不限次" if personal else ("可预占" if ledger["can_reserve"] else "不足以预占"),
         "delivered": ledger["success"], "settled_failures": ledger["failed"],
     }
 

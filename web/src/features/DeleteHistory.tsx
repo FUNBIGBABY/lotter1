@@ -1,3 +1,4 @@
+import { personal, profileLabel } from '../trialModes'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { LockKeyhole, NotebookPen, Trash2 } from 'lucide-react'
 import { deleteHistory, SheetFailure, type AccountSheet, type HistoryDeletion } from '../data/sheetApi'
@@ -39,7 +40,7 @@ export function DeleteHistory({ sheet, csrf, sync, cancel, reload }: Props) {
       const current = sync.getSnapshot()
       if (current.loading || current.status === 'offline') return setError('无法核对本期标记，请联网后重试。')
       if (current.pendingKeys.has(slot('analysis', code))) return setError('本期标记尚未同步，请先处理未保存的修改。')
-      if (current.items.get(slot('sheet', code))?.version !== version) return setError('账号号码单已变化，请返回列表重新打开。')
+      if (current.items.get(slot('sheet', code))?.version !== version) return setError(profileLabel + '号码单已变化，请返回列表重新打开。')
       setReview(analysisOf(current.items, code))
     })
     return () => { active = false }
@@ -48,7 +49,7 @@ export function DeleteHistory({ sheet, csrf, sync, cancel, reload }: Props) {
   const changed = review && (analysisOf(snapshot.items, code).version !== review.version ||
     snapshot.pendingKeys.has(slot('analysis', code)))
   const warning = error || (changed && !busy && !pending ? '本期标记已变化，请重新核对数量和删除范围。' : '')
-  const uncertain = () => reload('尚未确认删除结果，请核对最新账号记录。')
+  const uncertain = () => reload('尚未确认删除结果，请核对最新' + profileLabel + '记录。')
 
   async function submit() {
     if (!review || sending.current || (!pending && warning)) return
@@ -76,7 +77,7 @@ export function DeleteHistory({ sheet, csrf, sync, cancel, reload }: Props) {
           reload(reason.message)
           void sync.refresh()
         } else {
-          setError(reason.code === 'VERSION_CONFLICT' ? '账号记录已变化，本次未删除。请重新核对。' : reason.message)
+          setError(reason.code === 'VERSION_CONFLICT' ? profileLabel + '记录已变化，本次未删除。请重新核对。' : reason.message)
         }
       }
     } finally {
@@ -97,7 +98,7 @@ export function DeleteHistory({ sheet, csrf, sync, cancel, reload }: Props) {
       <div className="history-scope">
         <strong>第 {code} 期</strong>
         <span><LockKeyhole size={14} />已截止</span>
-        <p>将从账号中删除本期全部 <b>{picks.length} 注</b>，其他设备同步后也会移除。删除后无法撤销或补录。</p>
+        <p>将从{profileLabel}历史中删除本期全部 <b>{picks.length} 注</b>，其他{personal ? '页面' : '设备'}同步后也会移除。删除后无法撤销或补录。</p>
       </div>
       {review ? <label className="history-option">
         <input type="checkbox" aria-label="同时删除本期分析标记" checked={include}

@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .account_rollout import TRIAL_EMAILS, AccountRoute, Stage
-from .auth_store import CODE_TTL, RESEND_SECONDS, SESSION_TTL, AuthError, AuthStore, Grant
+from .auth_store import CODE_TTL, RESEND_SECONDS, SESSION_TTL, AuthError, AuthStore, Grant, Identity
 from .models import Model
 
 TOKEN = r"^[A-Za-z0-9_-]{43}$"
@@ -113,6 +113,8 @@ def check_csrf(request: Request, csrf: str | None, *expected: str) -> None:
 
 
 class AuthService:
+    email_login = True
+
     def __init__(self, *, store: AuthStore, deliver: Callable[[str, str], None],
                  secret: bytes, origin: str):
         parsed = urlsplit(origin)
@@ -141,6 +143,9 @@ class AuthService:
     def _csrf(self, scope: str, token: str) -> str:
         return hmac.digest(self._secret, f"csrf:{scope}:{token}".encode(), "sha256").hex()
 
+    def _check_user(self, request: Request, user: Identity) -> None:
+        check_trial(request, user.email)
+
     def _browser(self, request: Request, *, account: bool = False) -> str:
         if request.app.state.account_rollout is not None:
             # Check again on the worker, after body parsing and any queue wait.
@@ -165,7 +170,7 @@ class AuthService:
         if account and not user:
             raise AuthError("SESSION_CHANGED")
         if user and (account or request.method != "DELETE"):
-            check_trial(request, user.email)
+            self._check_user(request, user)
         if account or request.method != "GET":
             guest = request.cookies.get(self.guest_name, "")
             if not user and not re.fullmatch(TOKEN, guest):
@@ -204,6 +209,9 @@ class AuthService:
 
     def login(self, request: Request, response: Response, grant: Grant) -> SessionStatus:
         check_trial(request, grant.email)
+        return self._set_session(request, response, grant)
+
+    def _set_session(self, request: Request, response: Response, grant: Grant) -> SessionStatus:
         if not grant.token or not re.fullmatch(TOKEN, grant.token):
             raise AuthError("AUTH_UNAVAILABLE")
         for path in self.session_paths:
@@ -211,6 +219,16 @@ class AuthService:
         return SessionStatus(request_id=request.state.request_id, stage=request.state.account_stage,
                              email=masked(grant.email),
                              csrf=self._csrf("user", grant.token))
+
+    def session(self, request: Request, response: Response) -> SessionStatus:
+        self.retire_legacy_cookies(request, response)
+        if request.state.account_stage == "off":
+            return self.paused(request, response)
+        user, token = self.inspect(request)
+        if not user:
+            return self.guest(request, response)
+        return SessionStatus(request_id=request.state.request_id, stage=request.state.account_stage,
+                             email=masked(user.email), csrf=self._csrf("user", token))
 
 
 class AlreadyLoggedIn(AuthError):
@@ -245,16 +263,12 @@ def add_auth_routes(app: FastAPI, service: AuthService | None) -> None:
 
     @router.get("/session", operation_id="getSession", summary="核实会话并取得本次操作凭据")
     def session(request: Request, response: Response) -> SessionStatus:
-        auth = configured()
-        auth.retire_legacy_cookies(request, response)
-        if request.state.account_stage == "off":
-            return auth.paused(request, response)
-        user, token = auth.inspect(request)
-        if not user:
-            return auth.guest(request, response)
-        return SessionStatus(request_id=request.state.request_id, stage=request.state.account_stage,
-                             email=masked(user.email),
-                             csrf=auth._csrf("user", token))
+        return configured().session(request, response)
+
+    # A dedicated local identity has no email login or logout endpoints.
+    if service is not None and not service.email_login:
+        app.include_router(router)
+        return
 
     @router.post("/auth/code", operation_id="sendCode", summary="获取邮箱验证码")
     def send_code(body: EmailInput, request: Request, x_csrf_token: CsrfHeader) -> CodeSent:
