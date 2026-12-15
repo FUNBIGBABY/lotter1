@@ -69,7 +69,7 @@ export function MarkTools({ analysis }: { analysis: AnalysisControls }) {
 
   const warning = status === 'unavailable' || status === 'conflict'
   const label = accountEnabled && analysis.account ? {
-    ...statusLabel, ready: personal ? '标记在本次服务内保留' : '标记自动同步到账号', saving: '同步中…',
+    ...statusLabel, ready: personal ? '标记保存至个人数据库' : '标记自动同步到账号', saving: '同步中…',
     saved: personal ? '标记已同步' : '已同步到账号',
     unavailable: '标记待同步，请保持页面打开', conflict: '标记有冲突，请选择要保留的版本',
   }[status] : statusLabel[status]

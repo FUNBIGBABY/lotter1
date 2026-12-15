@@ -13,7 +13,8 @@ export default defineConfig(({ mode }) => ({
       readonly: fileURLToPath(new URL('./readonly.html', import.meta.url)),
     } },
   } : mode === 'conversation' || mode === 'personal' ? {
-    outDir: 'dist-' + mode,
+    // Keep a running L02 temporary profile available as a migration source.
+    outDir: mode === 'personal' ? 'dist-personal-db' : 'dist-conversation',
   } : {
     // A file:// preview must contain the dynamically selected sample in its only script.
     rollupOptions: { output: { inlineDynamicImports: true } },

@@ -198,7 +198,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
             <span className="demo"><i />{personal ? '个人模式' : guest ? '历史快照' :
               session?.trial ? '跨期演练' : data.source === 'snapshot' ? '历史快照' : '演示模式'}</span>
-            {session?.accountAnchor && <span className="account-anchor" ref={session.accountAnchor} />}
+            {!personal && session?.accountAnchor && <span className="account-anchor" ref={session.accountAnchor} />}
           </div>
         </div>
       </header>
@@ -216,7 +216,8 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
         </div>
         {personal && <div className="personal-note">
           <ShieldCheck size={16} aria-hidden />
-          <span><strong>演示数据</strong> · 停止本机服务后，个人号码单、对话和偏好会清空。请及时保存图片。</span>
+          <span><strong>演示数据</strong> · 个人记录保存在这台电脑上。</span>
+          <span className="migration-anchor" ref={session?.accountAnchor} />
         </div>}
         {data.source !== 'offline' && <>
           <DrawStatus data={data} session={session} refresh={refresh} fillExample={fillExample}

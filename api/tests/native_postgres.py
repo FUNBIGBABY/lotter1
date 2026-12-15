@@ -1,4 +1,4 @@
-"""Disposable loopback-only PostgreSQL 16 for local migration rehearsals."""
+"""Loopback PostgreSQL 16 tools shared by rehearsals and the local launcher."""
 
 import os
 import secrets
@@ -17,7 +17,7 @@ ROLES = ("shicai_owner", "shicai_reader", "shicai_sync", "shicai_auth", "shicai_
 
 
 class Cluster:
-    """Never connects to a caller-provided server or accepts an existing data path."""
+    """Always runs a private server, never connects to a caller-provided DSN."""
 
     def __init__(self, binaries: Path, root: Path):
         self.bin, self.root = binaries.resolve(), root
@@ -50,27 +50,31 @@ class Cluster:
     def connect(self, role="shicai_owner", db="trial"):
         return psycopg.connect(self.dsn(role, db), autocommit=True)
 
-    def provision(self):
+    def provision(self, databases=("trial", "restored", "reference")):
         with self.connect("postgres", "postgres") as admin:
             admin.execute((API / "migrations/roles.sql").read_text(encoding="utf8"))
             for role in ROLES:
                 admin.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
                     sql.Identifier(role), sql.Literal(self.passwords[role])))
-            for name in ("trial", "restored", "reference"):
+            for name in databases:
                 ident = sql.Identifier(name)
                 admin.execute(sql.SQL("CREATE DATABASE {} OWNER shicai_owner").format(ident))
                 admin.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(ident))
                 admin.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO shicai_reader, shicai_sync, "
                                       "shicai_auth, shicai_app").format(ident))
 
-    def start(self):
+    def check_version(self):
         if not self.run("postgres", "--version").startswith("postgres (PostgreSQL) 16."):
             raise RuntimeError("Expected a PostgreSQL 16 bin directory")
+
+    def initialize(self):
         password = self.root / "admin.pw"
-        password.write_text(self.passwords["postgres"] + "\n", encoding="ascii")
-        self.run("initdb", "-D", self.data, "-U", "postgres", "--pwfile", password,
-                 "--auth=scram-sha-256", "--no-locale", "--encoding=UTF8")
-        password.unlink()
+        try:
+            password.write_text(self.passwords["postgres"] + "\n", encoding="ascii")
+            self.run("initdb", "-D", self.data, "-U", "postgres", "--pwfile", password,
+                     "--auth=scram-sha-256", "--no-locale", "--encoding=UTF8")
+        finally:
+            password.unlink(missing_ok=True)
         with (self.data / "postgresql.conf").open("a", encoding="ascii") as conf:
             conf.write(f"""
 listen_addresses = '127.0.0.1'
@@ -83,7 +87,20 @@ maintenance_work_mem = '16MB'
 log_statement = 'none'
 log_min_error_statement = 'panic'
 """)
-        self.run("pg_ctl", "-D", self.data, "-l", self.root / "server.log", "-w", "-t", "30", "start")
+
+    def start_server(self):
+        # Each restart picks a fresh port. Override the saved settings even on
+        # a restored cluster, so it can never listen outside loopback.
+        self.run("pg_ctl", "-D", self.data, "-l", self.root / "server.log",
+                 "-o", f"-h 127.0.0.1 -p {self.port}", "-w", "-t", "30", "start")
+
+    def start(self):
+        self.check_version()
+        self.initialize()
+        self.start_server()
+
+    def stop(self):
+        self.run("pg_ctl", "-D", self.data, "-w", "-m", "fast", "stop")
 
 
 @contextmanager
@@ -98,4 +115,4 @@ def temporary_postgres(binaries: Path):
             yield cluster
         finally:
             if (cluster.data / "postmaster.pid").exists():
-                cluster.run("pg_ctl", "-D", cluster.data, "-w", "-m", "fast", "stop")
+                cluster.stop()

@@ -160,7 +160,7 @@ export function Favorites({ favorites, current, show, review, remove, blocked, w
     })}
     {!favorites.length && <p className="library-empty">还没有常用号码。可以直接新增，也可以收藏选满的一组号码。</p>}
     <p className="library-note">{accountEnabled && synced
-      ? personal ? '常用号码在本次服务内保留。使用时复制到草稿，不会改动原收藏。'
+      ? personal ? '常用号码保存在个人数据库。使用时复制到草稿，不会改动原收藏。'
         : '常用号码随账号同步。使用时复制到草稿，不会改动原收藏。'
       : '常用号码可跨期使用，仅保存在当前浏览器。清除网站数据后无法找回。'}</p>
   </>

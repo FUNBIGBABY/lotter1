@@ -1,32 +1,33 @@
-"""Launch the personal site on loopback with an isolated, temporary PostgreSQL database."""
+"""Launch the persistent personal site on loopback. Browser checks use isolated storage."""
 
 import argparse
+import hmac
 import os
-import secrets
 import socket
 import subprocess
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from tempfile import TemporaryDirectory
 
 import uvicorn
-from alembic import command
-from alembic.config import Config
 
 from app.assistant_trial import COMMANDS, operator_command, options, trial_runtime
 from app.auth_store import AuthStore
 from app.personal import personal_app
 from app.sheet_store import SheetStore
-from tests.native_postgres import API, temporary_postgres
-from tests.serve_account import WEB, publish_trial, trial_feed
+from tests.native_postgres import API
+from tests.personal_storage import StorageError, personal_storage
+from tests.serve_account import WEB, trial_feed
+
+PUBLIC = WEB / "dist-personal-db"
 
 
 def settings(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--pg-bin", type=Path, required=True)
-    parser.add_argument("--port", type=int, default=5197)
+    parser.add_argument("--port", type=int, default=5198)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--deepseek", action="store_true", help="Use the existing shared 50-attempt budget")
     mode.add_argument("--check", choices=("chrome", "webkit"), help="Run an isolated offline browser check")
@@ -39,7 +40,23 @@ def settings(argv=None):
     return args
 
 
-def serve(api, sock, origin, args):
+def make_site(storage, origin, assistant):
+    cluster = storage.cluster
+    # Separate the session and CSRF domains from the receipt MAC key. Keep
+    # same-tab retry journals usable over an ordinary service restart.
+    def key(scope):
+        return hmac.digest(storage.sheet_secret, b"personal-v1/" + scope + b"/" + origin.encode(), "sha256")
+
+    return personal_app(
+        origin=origin, feed=trial_feed(cluster), assistant=assistant, public=PUBLIC,
+        owner_id=storage.owner_id, csrf_secret=key(b"csrf"),
+        auth_store=AuthStore(cluster.dsn("shicai_auth"), key(b"session")),
+        sheets=SheetStore(cluster.dsn("shicai_app"), storage.sheet_secret),
+    )
+
+
+@contextmanager
+def running_site(api, sock):
     server = uvicorn.Server(uvicorn.Config(api, access_log=False, proxy_headers=False, log_level="warning"))
     worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     worker.start()
@@ -49,30 +66,35 @@ def serve(api, sock, origin, args):
             if not worker.is_alive() or time.monotonic() > deadline:
                 raise RuntimeError("个人版启动失败")
             time.sleep(.05)
-        if args.check:
-            mode = "provider" if args.provider_fixture else "simulated"
-            subprocess.run(["node", "scripts/check-personal.mjs", args.check, origin, mode],
-                           cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_PERSONAL_CHECK": origin})
-            return
-        print(f"拾彩个人版 {origin}/ · 仅本机免登录 · 演示数据 · 服务关闭后清空个人临时库", flush=True)
-        print(COMMANDS + " · exit 退出", flush=True)
-        while worker.is_alive():
-            line = input().strip()
-            if line == "exit":
-                break
-            if not operator_command(api, line):
-                print(COMMANDS, flush=True)
-    except (KeyboardInterrupt, EOFError):
-        pass
+        yield worker
     finally:
         server.should_exit = True
         worker.join(timeout=30)
 
 
+def serve(api, sock, origin, args):
+    with running_site(api, sock) as worker:
+        if args.check:
+            mode = "provider" if args.provider_fixture else "simulated"
+            subprocess.run(["node", "scripts/check-personal.mjs", args.check, origin, mode],
+                           cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_PERSONAL_CHECK": origin})
+            return
+        print(f"拾彩个人版 {origin}/ · 仅本机免登录 · 演示开奖 · 个人记录保存在本机数据库", flush=True)
+        print(COMMANDS + " · exit 退出", flush=True)
+        try:
+            while worker.is_alive():
+                line = input().strip()
+                if line == "exit":
+                    break
+                if not operator_command(api, line):
+                    print(COMMANDS, flush=True)
+        except (KeyboardInterrupt, EOFError):
+            pass
+
+
 def main(argv=None):
     args = settings(argv)
-    public = WEB / "dist-personal"
-    if public.is_symlink() or not (public / "index.html").is_file():
+    if PUBLIC.is_symlink() or not (PUBLIC / "index.html").is_file():
         raise SystemExit("请先执行 npm --prefix web run build:personal")
     fixture = nullcontext()
     if args.provider_fixture:
@@ -83,13 +105,13 @@ def main(argv=None):
         if not DB_PATH.is_file() or not DB_PATH.with_suffix(DB_PATH.suffix + ".initialized").is_file():
             raise SystemExit("请先核实既有累计账本与初始化标记，个人版不会另建试用额度。")
     flags = options(["--enable", "--deepseek"] if args.deepseek or args.provider_fixture else ["--enable"])
-    with socket.socket() as sock, fixture:
+    work = API / "var"
+    work.mkdir(exist_ok=True)
+    workspace = TemporaryDirectory(dir=work, prefix="check-personal-") if args.check else nullcontext(work)
+    with socket.socket() as sock, fixture, workspace as folder:
         sock.bind(("127.0.0.1", 0 if args.check else args.port))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
-        with temporary_postgres(args.pg_bin.resolve()) as cluster:
-            with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
-                command.upgrade(Config(str(API / "alembic.ini")), "0007_reports")
-            publish_trial(cluster)
+        with personal_storage(args.pg_bin.resolve(), Path(folder) / "personal") as storage:
             if flags.deepseek:
                 from app.deepseek_trial import live_runtime
                 assistant = live_runtime(max_input_bytes=flags.max_input_bytes, max_output_tokens=flags.max_output_tokens)
@@ -98,13 +120,11 @@ def main(argv=None):
                           "勾选同类请求直接发送后，后续同类操作仍会外发并可能计费。", flush=True)
             else:
                 assistant = trial_runtime(flags, enabled=True)
-            api = personal_app(
-                origin=origin, feed=trial_feed(cluster), assistant=assistant, public=public,
-                auth_store=AuthStore(cluster.dsn("shicai_auth"), secrets.token_bytes(32)),
-                sheets=SheetStore(cluster.dsn("shicai_app"), secrets.token_bytes(32)),
-            )
-            serve(api, sock, origin, args)
+            serve(make_site(storage, origin, assistant), sock, origin, args)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except StorageError as exc:
+        raise SystemExit(str(exc)) from None

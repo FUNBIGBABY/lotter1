@@ -40,7 +40,7 @@ async def site():
     store.personal_login.side_effect = issue
     store.session.side_effect = active.get
     sheets.history.return_value = {"items": [], "next_before": None}
-    auth = PersonalAuthService(store, ORIGIN, secrets.token_bytes(32))
+    auth = PersonalAuthService(store, ORIGIN, secrets.token_bytes(32), owner_id=uuid4())
     gate = AccountRollout("write")
     app = create_app(sample_feed(), auth=auth, sheets=sheets, rollout=gate)
     async with app.router.lifespan_context(app), httpx.AsyncClient(
@@ -57,7 +57,7 @@ async def site():
 ])
 def test_origin_must_be_the_exact_personal_listener(origin):
     with pytest.raises(ValueError):
-        PersonalAuthService(Mock(), origin, secrets.token_bytes(32))
+        PersonalAuthService(Mock(), origin, secrets.token_bytes(32), owner_id=uuid4())
 
 
 def denied(response, status=403):
@@ -95,6 +95,7 @@ async def test_only_explicit_session_bootstrap_can_issue_a_cookie(site):
     site.store.personal_login.assert_not_called()
     first = await site.http.get("session", headers={**BOOTSTRAP, "Sec-Fetch-Site": "same-origin"})
     assert first.status_code == 200 and first.headers["x-shicai-personal"] == "1"
+    assert first.headers["x-shicai-storage"] == "persistent"
     assert first.headers["cache-control"] == "no-store"
     assert first.json()["email"] == "p***@example.invalid" and first.json()["stage"] == "write"
     assert site.auth.owner.email not in first.text and str(site.auth.owner.user_id) not in first.text
@@ -158,4 +159,5 @@ async def test_marker_cannot_enable_personal_sessions_on_a_normal_server():
     ) as http:
         response = await http.get("session", headers=BOOTSTRAP)
         assert response.json()["email"] is None and "x-shicai-personal" not in response.headers
+        assert "x-shicai-storage" not in response.headers
         store.personal_login.assert_not_called()

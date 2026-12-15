@@ -228,7 +228,7 @@ export function useAccountBook(data: DrawDataset, session?: IssueSession): BookC
     remote: {
       analysis, syncNotice,
       title, confirmLabel: '加入' + title, unavailable, notice, saving: !!saving,
-      info: personalMode ? '截止后可在个人历史查看，停止服务后清空' : '截止后可在账号历史查看，草稿不参与核对',
+      info: personalMode ? '截止后可在个人历史查看，草稿不参与核对' : '截止后可在账号历史查看，草稿不参与核对',
     },
     issueError: '',
     async confirm() {

@@ -31,7 +31,7 @@ from tests.native_postgres import API, Cluster, temporary_postgres
 WEB = API.parent / "web"
 
 
-def publish_trial(cluster: Cluster, *, cutoff: bool = False, reveal: bool = False):
+def publish_trial(cluster: Cluster, *, cutoff: bool = False, reveal: bool = False, persistent: bool = False):
     """Install the sample or move its adjacent windows together in the real trial database."""
     with cluster.connect("shicai_sync") as conn, conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(1936222563, 2)")
@@ -77,6 +77,13 @@ def publish_trial(cluster: Cluster, *, cutoff: bool = False, reveal: bool = Fals
                 for revision in issue.revisions:
                     revision.checked_at += shift
             current.cutoff_at = upcoming.selection_from = now + timedelta(hours=2)
+            if persistent:
+                # A one-time, fixed demo calendar. Reopening the personal store
+                # must never reopen a closed issue or move a saved ticket.
+                current.cutoff_at = upcoming.selection_from = now + timedelta(days=7)
+                upcoming.cutoff_at = current.cutoff_at + timedelta(days=7)
+                current.draw_date = current.cutoff_at.date()
+                upcoming.draw_date = upcoming.cutoff_at.date()
         sample.published_at = now
         write_snapshot(conn, sample)
 

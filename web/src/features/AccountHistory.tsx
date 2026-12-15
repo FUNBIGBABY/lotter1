@@ -151,7 +151,7 @@ function HistoryDialog({ csrf, sync, history, demo = true, close }: Props & { cl
       </> : <div className="history-feedback" data-testid="account-history-empty" role="status">
         <Tickets size={28} />
         <strong>暂无往期号码单</strong>
-        <p>{personal ? '本期截止后，个人号码单会显示在这里。停止服务后清空。' : '本期截止后，已保存到账号的号码会显示在这里。'}</p>
+        <p>{personal ? '本期截止后，已保存的个人号码单会显示在这里。' : '本期截止后，已保存到账号的号码会显示在这里。'}</p>
       </div>)}
       {(before || page?.next_before) && <div className="history-pages">
         <button type="button" disabled={!before} onClick={() => turn()}><ChevronLeft size={15} />上一页</button>

@@ -4,7 +4,7 @@
 
 默认服务只读，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
 
-**[L02 免登录个人版](../docs/PERSONAL.md)**　独立运行 `npm --prefix web run build:personal`，从 `api/` 执行 `.venv/Scripts/python.exe -m tests.serve_personal --pg-bin $pgBin`。只监听 `127.0.0.1:5197`。本机临时个人库运行期间可跨浏览器继续选号，服务结束会清空。默认模拟助手。旧入口的登录、每日限额及数据不变。
+**[L03 持久化个人版](../docs/PERSONAL.md)**　独立运行 `npm --prefix web run build:personal`，从 `api/` 执行 `.venv/Scripts/python.exe -m tests.serve_personal --pg-bin $pgBin`。只监听 `127.0.0.1:5198`。使用独立的 `api/var/personal/`，正常退出后可继续使用。浏览器检查始终另建临时库。默认模拟助手。旧入口的登录、每日限额及数据不变。
 
 **[I01–I03 本机模拟助手](./ASSISTANT.md)**　在仓库根目录运行 `npm --prefix web run build:assistant`，进入 `api/` 执行 `.venv/Scripts/python.exe -m app.assistant_trial --enable --web`，访问 [127.0.0.1:8011](http://127.0.0.1:8011/)。先用 `GET /api/v1/assistant/quota` 核对余量，再带游客 Cookie 和唯一的 `Idempotency-Key` 调用 `POST /api/v1/assistant/suggest`。默认用内存，也可连接[独立计次库](./migrations/README.md#quota)。可在[聊天面板](./ASSISTANT.md#chat)补齐、比较或放置候选。固定样本模拟，不访问真实模型或账号。常规 API、游客、回放及账号试用服务均不挂载这两个接口。
 

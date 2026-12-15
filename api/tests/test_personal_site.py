@@ -1,6 +1,7 @@
 """Personal launcher is explicit, local and separate from the legacy trials."""
 
 from unittest.mock import Mock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -32,7 +33,7 @@ def test_offline_by_default_and_no_url_or_environment_switch(monkeypatch):
     monkeypatch.setenv("SHICAI_PERSONAL_CHECK", ORIGIN)
     monkeypatch.setenv("SHICAI_DEEPSEEK", "1")
     args = settings(["--pg-bin", "."])
-    assert args.port == 5197 and not args.deepseek and not args.provider_fixture and not args.check
+    assert args.port == 5198 and not args.deepseek and not args.provider_fixture and not args.check
 
 
 @pytest.mark.anyio
@@ -40,6 +41,7 @@ async def test_only_same_origin_loopback_site_can_enter_the_single_workspace(tmp
     (tmp_path / "index.html").write_text("local", encoding="utf8")
     store = Mock()
     app = personal_app(origin=ORIGIN, public=tmp_path, feed=sample_feed("before"), auth_store=store,
+                       owner_id=uuid4(), csrf_secret=b"s" * 32,
                        sheets=Mock(), assistant=trial_runtime(options(["--enable"]), enabled=True))
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=ORIGIN,

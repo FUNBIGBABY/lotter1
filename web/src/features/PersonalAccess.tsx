@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { getSession } from '../data/authApi'
 import { SyncReplica } from '../data/syncReplica'
 import type { AccountIdentity } from './AccountAccess'
+import { PersonalMigration } from './PersonalMigration'
 import './account.css'
 import './accountHistory.css'
 import './personal.css'
@@ -10,9 +11,12 @@ import './personal.css'
 type Props = {
   children: (owner: AccountIdentity) => ReactNode
   leaveGuard: RefObject<(() => boolean) | null>
+  anchor: HTMLElement | null
+  issue?: string
+  guard: (issue: string) => void
 }
 
-export default function PersonalAccess({ children, leaveGuard }: Props) {
+export default function PersonalAccess({ children, leaveGuard, anchor, issue, guard }: Props) {
   const binding = useRef<AccountIdentity | null>(null)
   const [owner, setOwner] = useState<AccountIdentity | null>(null)
   const [failed, setFailed] = useState(false)
@@ -23,7 +27,7 @@ export default function PersonalAccess({ children, leaveGuard }: Props) {
     // belong to the previous session until the service confirms its identity.
     const pending = () => {
       const sync = binding.current?.sync
-      return !!(sync?.getSnapshot().pending || sync?.pendingSheet)
+      return !!(sync?.getSnapshot().pending || sync?.pendingSheet || sync?.imports.volatile)
     }
     function leave(event: BeforeUnloadEvent) {
       if (!pending()) return
@@ -84,7 +88,10 @@ export default function PersonalAccess({ children, leaveGuard }: Props) {
     }
   }, [attempt])
 
-  if (owner) return <Fragment key={owner.csrf}>{children(owner)}</Fragment>
+  if (owner) return <Fragment key={owner.csrf}>
+    {children(owner)}
+    <PersonalMigration anchor={anchor} owner={owner} issue={issue} guard={guard} />
+  </Fragment>
   return <main className="shell surface personal-connect">
     <h1>拾彩 · 个人模式</h1>
     {failed ? <>

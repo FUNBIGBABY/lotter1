@@ -54,7 +54,7 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
         <p className="provider-rules">{rules ? '本次发送的选号条件为' + rules : '当前没有锁定或排除号码'}。未锁定的试选不发送。</p>
         <p>{follow ? '不发送其他对话、原提问、长期偏好或账号资料。' : '不发送历史对话、长期偏好或账号资料。'}
-          {ordinary ? personal ? '本机暂存提问标签、回复和选号条件，不存问题原文。' :
+          {ordinary ? personal ? '本机保存提问标签、回复和选号条件，不存问题原文。' :
             '账号仅存提问标签、回复和选号条件，不存问题原文。' : personal ? '本次问答不存入会话历史。' : '本次问答不存入账号历史。'}</p>
       </> : <>
         <p>DeepSeek 将处理{analysis ? '操作类型和所选范围的汇总统计' : fields}。

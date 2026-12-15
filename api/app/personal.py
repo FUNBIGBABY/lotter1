@@ -1,7 +1,7 @@
 """Single-user loopback site. Only the dedicated local launcher constructs it."""
 
-import secrets
 from pathlib import Path
+from uuid import UUID
 
 from starlette.requests import Request
 from starlette.responses import Response
@@ -36,8 +36,8 @@ def local_request(request: Request, origin: str) -> bool:
 
 
 def personal_app(*, origin: str, feed: Feed, auth_store: AuthStore, sheets: SheetStore,
-                 assistant: AssistantRuntime, public: Path):
-    auth = PersonalAuthService(store=auth_store, origin=origin, secret=secrets.token_bytes(32))
+                 assistant: AssistantRuntime, public: Path, owner_id: UUID, csrf_secret: bytes):
+    auth = PersonalAuthService(store=auth_store, origin=origin, secret=csrf_secret, owner_id=owner_id)
     policy = Policy(None, None, reserve_units=1 if assistant.deepseek_budget is not None else 2)
     quota = QuotaService(PostgresLedger(sheets.pool), policy)
     api = create_app(feed, auth=auth, sheets=sheets, rollout=AccountRollout("write"),

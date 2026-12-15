@@ -76,7 +76,7 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
     locked, readonly: locked || !!clock.error, refresh, report: setHold,
     assistantChanged: assistantEnabled &&
       (initial.next?.code !== data.next?.code || initial.generation !== data.generation),
-    accountAnchor: AccountAccess ? setAnchor : undefined,
+    accountAnchor: AccountAccess || PersonalAccess ? setAnchor : undefined,
     identity,
     checking: clock.checking,
     guard(code) {
@@ -121,7 +121,8 @@ export function LiveDraws({ initial, retry, trial, replay, bookmark }: Props) {
   // The personal entry never mounts a guest workspace while acquiring or
   // rechecking its local session.
   if (PersonalAccess) return <Suspense fallback={<main className="shell overview" role="status">正在打开个人模式…</main>}>
-    <PersonalAccess leaveGuard={accountPending}>
+    <PersonalAccess leaveGuard={accountPending} anchor={anchor}
+      issue={session.readonly ? undefined : data.next?.code} guard={session.guard}>
       {owner => workspace({ ...session, identity: owner })}
     </PersonalAccess>
   </Suspense>

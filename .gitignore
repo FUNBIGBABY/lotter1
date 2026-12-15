@@ -8,6 +8,11 @@ dist-sync/
 dist-assistant/
 dist-conversation/
 dist-personal/
+dist-personal-db/
+*-records.json
+个人记录.json
+账号记录.json
+本机记录.json
 .vite/
 *.tsbuildinfo
 .env

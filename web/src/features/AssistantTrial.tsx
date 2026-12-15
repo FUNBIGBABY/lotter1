@@ -391,7 +391,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     <p className="assistant-hint" aria-live="polite">
       {deepseek && <strong>{personal ? 'DeepSeek 按次收费，不限每日次数。' : 'DeepSeek 试用，每次发送前需确认费用与范围。'}</strong>}
       {session && (session.temporary ? authorized ? '临时对话不存档，偏好仅本次只读。' : '临时对话不存档。' :
-        personal ? '普通对话仅保留到本机服务关闭。' : '普通对话会保存至试用账号。')}{status}
+        personal ? '普通对话保存在这台电脑上。' : '普通对话会保存至试用账号。')}{status}
     </p>
     <div className="assistant-actions">
       <button className="assistant-send" type="button" disabled={disabled || filled} aria-busy={sending}

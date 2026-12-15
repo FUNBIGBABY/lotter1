@@ -9,12 +9,13 @@ const owner = { email: 'p***@example.invalid', csrf: 'f'.repeat(64), stage: 'wri
 function reply(overrides: object = {}) {
   const id = crypto.randomUUID()
   return Response.json({ request_id: id, ...owner, ...overrides },
-    { headers: { 'X-Request-ID': id, 'Cache-Control': 'no-store', 'X-Shicai-Personal': '1' } })
+    { headers: { 'X-Request-ID': id, 'Cache-Control': 'no-store', 'X-Shicai-Personal': '1',
+      'X-Shicai-Storage': 'persistent' } })
 }
 
 beforeEach(() => {
   vi.stubGlobal('window', globalThis)
-  vi.stubGlobal('location', new URL('http://127.0.0.1:5197/'))
+  vi.stubGlobal('location', new URL('http://127.0.0.1:5198/'))
   vi.stubGlobal('navigator', {})
   vi.stubGlobal('fetch', fetchMock.mockReset())
 })
@@ -68,4 +69,12 @@ it('never falls back to a guest, a partial session or an unmasked user', async (
     fetchMock.mockResolvedValueOnce(reply(fields))
     await expect(getSession()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' })
   }
+})
+
+it.each(['', 'temporary', 'persistent, persistent'])('rejects a temporary or ambiguous storage response (%s)', async value => {
+  const response = reply()
+  if (value) response.headers.set('X-Shicai-Storage', value)
+  else response.headers.delete('X-Shicai-Storage')
+  fetchMock.mockResolvedValueOnce(response)
+  await expect(getSession()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' })
 })
