@@ -2,6 +2,7 @@ import { newId, validDraft } from '../domain/book'
 import { isMark, type Mark, type Point } from '../domain/marks'
 import type { Draft } from '../domain/picker'
 import type { ReplayWindow } from './replayApi'
+import { live } from '../trialModes'
 
 export type ReplayProgress = {
   draft: Draft
@@ -44,7 +45,7 @@ function exact(value: object, fields: string[]) {
 }
 
 function checkTarget({ source, target }: ReplayWindow) {
-  check(source === 'sample' || source === 'snapshot')
+  check(source === 'snapshot' || (!live && source === 'sample'))
   check(typeof target.code === 'string' && /^\d+$/.test(target.code))
   check(typeof target.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(target.date) &&
     Number.isFinite(Date.parse(target.date)) && new Date(target.date).toISOString().slice(0, 10) === target.date)
@@ -99,7 +100,7 @@ export function decodeReplay(data: ReplayWindow, row: ReplaySave | undefined): R
 function openReplays(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) throw new Error('当前浏览器不支持本机存储')
-    const request = indexedDB.open('shicai-replays', 1)
+    const request = indexedDB.open(live ? 'shicai-personal-live-replays' : 'shicai-replays', 1)
     let blocked = false
     request.onblocked = () => {
       blocked = true

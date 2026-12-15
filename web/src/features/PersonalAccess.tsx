@@ -4,6 +4,7 @@ import { getSession } from '../data/authApi'
 import { SyncReplica } from '../data/syncReplica'
 import type { AccountIdentity } from './AccountAccess'
 import { PersonalMigration } from './PersonalMigration'
+import { live } from '../trialModes'
 import './account.css'
 import './accountHistory.css'
 import './personal.css'
@@ -90,12 +91,13 @@ export default function PersonalAccess({ children, leaveGuard, anchor, issue, gu
 
   if (owner) return <Fragment key={owner.csrf}>
     {children(owner)}
-    <PersonalMigration anchor={anchor} owner={owner} issue={issue} guard={guard} />
+    {!live && <PersonalMigration anchor={anchor} owner={owner} issue={issue} guard={guard} />}
   </Fragment>
   return <main className="shell surface personal-connect">
     <h1>拾彩 · 个人模式</h1>
     {failed ? <>
-      <p role="alert">未能连接个人模式。请确认本机个人服务正在运行，并允许此网站使用 Cookie。</p>
+      <p role="alert">{live ? '未能核实真实开奖个人库。请确认已启动真实开奖服务，并允许此网站使用 Cookie。'
+        : '未能连接个人模式。请确认本机个人服务正在运行，并允许此网站使用 Cookie。'}</p>
       <button className="primary" onClick={() => { setFailed(false); setAttempt(n => n + 1) }}>
         <RefreshCw size={16} />重新连接
       </button>

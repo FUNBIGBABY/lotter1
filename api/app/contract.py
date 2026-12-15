@@ -7,6 +7,7 @@ from .assistant_models import MockAdapter
 from .assistant_runtime import AssistantRuntime
 from .auth import add_auth_routes
 from .conversations import add_conversation_routes
+from .draw_status import add_draw_status
 from .main import create_app
 from .sheets import add_sheet_routes
 from .sync_http import add_sync_routes
@@ -21,6 +22,7 @@ def schema_text() -> str:
     add_sheet_routes(api, None, None)
     add_sync_routes(api, None, None)
     add_conversation_routes(api, None, None, None)
+    add_draw_status(api, None)
     return json.dumps(api.openapi(), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 

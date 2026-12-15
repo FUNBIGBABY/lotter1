@@ -18,11 +18,12 @@ def _no_mail(_email: str, _code: str) -> None:
 class PersonalAuthService(AuthService):
     email_login = False
 
-    def __init__(self, store: AuthStore, origin: str, secret: bytes, *, owner_id: UUID):
+    def __init__(self, store: AuthStore, origin: str, secret: bytes, *, owner_id: UUID, live: bool = False):
         if not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}", origin):
             raise ValueError("个人服务仅支持指定端口的本机回环地址")
         super().__init__(store=store, origin=origin, secret=secret, deliver=_no_mail)
         self.owner = Identity(owner_id, "personal@example.invalid")
+        self.live = live
         self.session_name = "shicai-personal-" + origin.rsplit(":", 1)[1]
         self.session_paths = ("/api/v1/session", "/api/v1/me")
         self.options["samesite"] = "strict"
@@ -46,7 +47,7 @@ class PersonalAuthService(AuthService):
             raise AuthError("SESSION_CHANGED")
         user, token = self.inspect(request)
         response.headers[PERSONAL_HEADER] = "1"
-        response.headers["X-Shicai-Storage"] = "persistent"
+        response.headers["X-Shicai-Storage"] = "live" if self.live else "persistent"
         if user:
             return SessionStatus(request_id=request.state.request_id, stage="write",
                                  email=masked(user.email), csrf=self._csrf("user", token))

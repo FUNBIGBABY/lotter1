@@ -1,4 +1,4 @@
-import { personal } from '../trialModes'
+import { assistantSource, personal } from '../trialModes'
 import { AccountError, accountRequest } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
@@ -110,7 +110,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.message === '' &&
     suggestion.reference == null && suggestion.reference_consent == null && suggestion.edit == null &&
     suggestion.context_id == null && !(memory && result.reference) &&
-    typeof result.simulated === 'boolean' && result.source === 'sample' && result.issue === issue &&
+    typeof result.simulated === 'boolean' && result.source === assistantSource && result.issue === issue &&
     result.generation === generation && result.from_issue === from_issue && result.to_issue === to_issue &&
     result.action === action && result.draft_version === suggestion.draft_version &&
     ['analyze', 'suggest', 'complete', 'ask'].includes(action) && (action === 'analyze') === (draft === null) &&

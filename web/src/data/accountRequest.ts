@@ -1,4 +1,4 @@
-import { personal } from '../trialModes'
+import { live, personal } from '../trialModes'
 
 // Account requests must never follow a redirect or reuse a cached response.
 export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
@@ -29,8 +29,8 @@ export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | '
         response.headers.get('Cache-Control') !== 'no-store') throw failure()
     if (session && response.headers.get('X-Shicai-Personal') !== (personal ? '1' : null)) throw failure()
     // Only the read-only exporter built for old sites may open a temporary profile.
-    if (session && personal && import.meta.env.LEGACY_MIGRATION_EXPORT !== true &&
-        response.headers.get('X-Shicai-Storage') !== 'persistent') throw failure()
+    if (session && personal && (live || import.meta.env.LEGACY_MIGRATION_EXPORT !== true) &&
+        response.headers.get('X-Shicai-Storage') !== (live ? 'live' : 'persistent')) throw failure()
     if (!response.ok) {
       const { code, retry_after: retry } = body.error ?? {}
       if (code === 'ACCOUNT_PAUSED' && path !== 'session') {

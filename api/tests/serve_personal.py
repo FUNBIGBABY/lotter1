@@ -40,7 +40,9 @@ def settings(argv=None):
     return args
 
 
-def make_site(storage, origin, assistant):
+def make_site(storage, origin, assistant, *, updates=None, public=PUBLIC):
+    if storage.live != (updates is not None):
+        raise ValueError("开奖来源与个人库不匹配")
     cluster = storage.cluster
     # Separate the session and CSRF domains from the receipt MAC key. Keep
     # same-tab retry journals usable over an ordinary service restart.
@@ -48,7 +50,8 @@ def make_site(storage, origin, assistant):
         return hmac.digest(storage.sheet_secret, b"personal-v1/" + scope + b"/" + origin.encode(), "sha256")
 
     return personal_app(
-        origin=origin, feed=trial_feed(cluster), assistant=assistant, public=PUBLIC,
+        origin=origin, feed=updates.feed if updates else trial_feed(cluster), assistant=assistant,
+        public=public, updates=updates,
         owner_id=storage.owner_id, csrf_secret=key(b"csrf"),
         auth_store=AuthStore(cluster.dsn("shicai_auth"), key(b"session")),
         sheets=SheetStore(cluster.dsn("shicai_app"), storage.sheet_secret),
@@ -92,6 +95,22 @@ def serve(api, sock, origin, args):
             pass
 
 
+def personal_assistant(deepseek, provider_fixture=False):
+    if deepseek:
+        from app.deepseek_budget import DB_PATH
+        if not DB_PATH.is_file() or not DB_PATH.with_suffix(DB_PATH.suffix + ".initialized").is_file():
+            raise SystemExit("请先核实既有累计账本与初始化标记，个人版不会另建试用额度。")
+    flags = options(["--enable", "--deepseek"] if deepseek or provider_fixture else ["--enable"])
+    if not flags.deepseek:
+        return trial_runtime(flags, enabled=True)
+    from app.deepseek_trial import live_runtime
+    assistant = live_runtime(max_input_bytes=flags.max_input_bytes, max_output_tokens=flags.max_output_tokens)
+    if deepseek:
+        print("DeepSeek · 工作区累计最多尝试 50 次，失败和超时也计入。默认逐次确认。"
+              "勾选同类请求直接发送后，后续同类操作仍会外发并可能计费。", flush=True)
+    return assistant
+
+
 def main(argv=None):
     args = settings(argv)
     if PUBLIC.is_symlink() or not (PUBLIC / "index.html").is_file():
@@ -100,11 +119,6 @@ def main(argv=None):
     if args.provider_fixture:
         from tests.check_deepseek import offline
         fixture = offline()
-    if args.deepseek:
-        from app.deepseek_budget import DB_PATH
-        if not DB_PATH.is_file() or not DB_PATH.with_suffix(DB_PATH.suffix + ".initialized").is_file():
-            raise SystemExit("请先核实既有累计账本与初始化标记，个人版不会另建试用额度。")
-    flags = options(["--enable", "--deepseek"] if args.deepseek or args.provider_fixture else ["--enable"])
     work = API / "var"
     work.mkdir(exist_ok=True)
     workspace = TemporaryDirectory(dir=work, prefix="check-personal-") if args.check else nullcontext(work)
@@ -112,14 +126,7 @@ def main(argv=None):
         sock.bind(("127.0.0.1", 0 if args.check else args.port))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "personal") as storage:
-            if flags.deepseek:
-                from app.deepseek_trial import live_runtime
-                assistant = live_runtime(max_input_bytes=flags.max_input_bytes, max_output_tokens=flags.max_output_tokens)
-                if args.deepseek:
-                    print("DeepSeek · 工作区累计最多尝试 50 次，失败和超时也计入。默认逐次确认。"
-                          "勾选同类请求直接发送后，后续同类操作仍会外发并可能计费。", flush=True)
-            else:
-                assistant = trial_runtime(flags, enabled=True)
+            assistant = personal_assistant(args.deepseek, args.provider_fixture)
             serve(make_site(storage, origin, assistant), sock, origin, args)
 
 

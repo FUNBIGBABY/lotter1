@@ -1,5 +1,5 @@
 import type { components } from '../data/api.generated'
-import { personal } from '../trialModes'
+import { assistantSource, personal } from '../trialModes'
 import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { textProblem } from '../domain/assistantQuestion'
@@ -226,7 +226,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   if (!validFollow(input) || (follow && !suggest && !contextId)) throw new TrialError('请核实上文、修改条件和本次授权。')
   const { result, note } = suggest ? await suggest(input, signal) : { result: await guestSuggestion(input, signal) }
   signal.throwIfAborted()
-  if (result?.simulated !== simulated || result.source !== 'sample' ||
+  if (result?.simulated !== simulated || result.source !== assistantSource ||
     result.action !== input.action || result.issue !== input.issue || result.generation !== input.generation ||
     result.from_issue !== input.from_issue || result.to_issue !== input.to_issue ||
     result.draft_version !== input.draft_version || result.statistics?.sample_size !== verified ||

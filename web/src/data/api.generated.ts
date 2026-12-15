@@ -89,6 +89,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/draw-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取本机真实开奖更新状态 */
+        get: operations["getDrawUpdate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/draws": {
         parameters: {
             query?: never;
@@ -749,6 +766,36 @@ export interface components {
             red_counts: number[];
             /** Sample Size */
             sample_size: number;
+        };
+        /** DrawUpdate */
+        DrawUpdate: {
+            /** Checked At */
+            checked_at: string | null;
+            /** Generation */
+            generation: number;
+            /** Issues */
+            issues: string[];
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Latest Code */
+            latest_code: string | null;
+            /** Next Check At */
+            next_check_at: string | null;
+            /**
+             * Sources
+             * @default [
+             *       "广西福彩",
+             *       "上海福彩"
+             *     ]
+             */
+            sources: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "offline" | "review" | "waiting" | "updating";
+            /** Verified Count */
+            verified_count: number;
         };
         /** Draws */
         Draws: {
@@ -1991,6 +2038,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    getDrawUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawUpdate"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Failure"];
                 };
             };
         };

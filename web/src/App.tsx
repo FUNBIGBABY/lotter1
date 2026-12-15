@@ -23,7 +23,8 @@ import { AnalysisArchive } from './features/AnalysisArchive'
 import type { IssueSession } from './features/LiveDraws'
 import { PastSheets } from './features/PastSheets'
 import { replayEnabled } from './replayEnabled'
-import { accountEnabled as account, assistantEnabled, conversations, personal } from './trialModes'
+import { accountEnabled as account, assistantEnabled, assistantSource, conversations, live, personal } from './trialModes'
+import { LiveUpdate } from './features/LiveUpdate'
 
 const guest = import.meta.env.MODE === 'guest'
 const Assistant = conversations ? lazy(() => import('./features/ConversationTrial'))
@@ -32,7 +33,7 @@ const useRows = assistantEnabled ? useCandidateRows : () => undefined
 const useWorkspaceBook = account ? useAccountBook : useBook
 const useWaitingRecords = account ? usePersonalRecords : () => undefined
 const beijingTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hour12: false,
+  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: live ? 'short' : 'medium', hour12: false,
 })
 
 function DrawStatus({ data, session, refresh, fillExample, openReplay }: AppProps & {
@@ -41,16 +42,17 @@ function DrawStatus({ data, session, refresh, fillExample, openReplay }: AppProp
   const waiting = data.history.filter(d => d.resultState === 'pending')
   const review = data.history.filter(d => d.resultState === 'review')
   return <div className="draw-status">
-    {data.next ? <strong>{session?.locked ? '原期记录' : '当前试选'} 第 {data.next.code} 期</strong> :
+    {data.next ? <strong>{session?.locked ? '原期记录' : live ? '预计下期' : '当前试选'} 第 {data.next.code} 期</strong> :
       <strong>下期安排待核实，暂停确认。试选和标记不会自动保存。</strong>}
     {waiting.length > 0 && <span>第 {waiting.map(d => d.code).join('、')} 期已截止，等待官方结果</span>}
     {review.length > 0 && <span>第 {review.map(d => d.code).join('、')} 期核验中</span>}
     <span className="draw-source">
-      {data.latest && <time dateTime={data.latest.date}>开奖日 {data.latest.date} · </time>}
+      {live && data.next ? <time dateTime={data.next.date}>预计开奖日 {data.next.date} · </time> :
+        data.latest && <time dateTime={data.latest.date}>{live ? '上次开奖日' : '开奖日'} {data.latest.date} · </time>}
       数据版本 {data.generation}
     </span>
     {data.next && data.cutoffAt && <time dateTime={data.cutoffAt} className="cutoff-time">
-      {guest ? '选号记录截止' : data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
+      {live ? '个人选号截止' : guest ? '选号记录截止' : data.source === 'sample' && !session?.trial ? '模拟截止' : '截止'} {beijingTime.format(new Date(data.cutoffAt))}（北京时间）
     </time>}
     {replayEnabled && openReplay && <button onClick={openReplay}><RotateCcw size={14} />历史回放</button>}
     {!guest && fillExample && <button className="trial-example" onClick={fillExample}>填入示例</button>}
@@ -108,7 +110,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   const main = controls?.history ?? trial
   const blocked = !!controls?.blocked || !!controls?.locked
   const accessible = !conversations || (identity && controls?.remote)
-  const scope = Assistant && accessible && next && data.source === 'sample' && !session?.locked
+  const scope = Assistant && accessible && next && data.source === assistantSource && !session?.locked
     ? next.code + ':' + data.generation + ':' + (identity ?? '') : ''
   const candidates = useRows(scope, main, changeDraft, blocked, notify)
   const rows = scope ? candidates : undefined
@@ -192,7 +194,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
               {saved.length > 0 && <span className="count">{saved.length}</span>}</button> :
               guest ? <a href="/readonly.html" target="_blank" rel="noopener" aria-label="本机号码单">
                 <Tickets /><span><span className="nav-prefix">本机</span>号码单</span></a> :
-              <a href="/" target="_blank" rel="noopener"><Tickets />选号演示</a>}
+              !live && <a href="/" target="_blank" rel="noopener"><Tickets />选号演示</a>}
           </nav>
           <div className="utility ml-auto flex items-center">
             <button className="guide-button" onClick={() => setPanel('guide')} aria-label="使用指南"><CircleHelp size={17} /><span>使用指南</span></button>
@@ -214,7 +216,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             </> : <span>暂无已核实的开奖结果</span>}
           </div>
         </div>
-        {personal && <div className="personal-note">
+        {live ? <LiveUpdate data={data} refresh={session?.refresh} /> : personal && <div className="personal-note">
           <ShieldCheck size={16} aria-hidden />
           <span><strong>演示数据</strong> · 个人记录保存在这台电脑上。</span>
           <span className="migration-anchor" ref={session?.accountAnchor} />

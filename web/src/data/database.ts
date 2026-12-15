@@ -1,9 +1,11 @@
 import { newId } from '../domain/book'
+import { live } from '../trialModes'
 
 // Upgrading the stores does not change the serialized format of existing marks.
 const databaseVersion = 2
 
 function databaseName() {
+  if (live) return 'shicai-personal-live'
   if (import.meta.env.MODE === 'guest') return 'shicai-api-snapshot'
   const root = globalThis.document?.documentElement
   if (root?.hasAttribute('data-mobile-trial')) return 'shicai-mobile-trial'

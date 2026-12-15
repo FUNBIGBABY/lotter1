@@ -56,6 +56,8 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 **L01 个人图片**　账号号码单、账号历史与本机号码单共用纯号码导出。网页核对期号，图片和下载名称均不写入期号、站点或身份。导出在浏览器内完成，不产生模型调用，不改变登录、同步或原记录。
 
+**[L04 真实开奖入口](../docs/PERSONAL.md)**　沿用以下个人会话保护，5199 只接受 `X-Shicai-Storage: live`，并核实开奖来源为 `snapshot`。真实入口独立建库和保存个人资料，不展示迁移页，关闭 `POST /api/v1/me/imports`。5198 保留原本的演示资料及迁移功能。
+
 **[L03 个人入口](../docs/PERSONAL.md)**　仅独立构建和启动器启用。访问 `GET /api/v1/session` 时请求和响应都要有 `X-Shicai-Personal: 1`。持久库首次初始化时创建唯一资料，会话响应还须有 `X-Shicai-Storage: persistent`。重启后校验并沿用同一资料。本机无需验证码，入口不提供邮箱登录、注册或退出账号接口。个人 Cookie 使用含端口号的独立名称、HttpOnly 和 SameSite=Strict，私有接口仍校验会话和 CSRF，写请求要求同源。不同端口不自动导入彼此的数据。此模式不适合共享电脑或转发访问。
 
 **旧入口迁移**　`web/scripts/build-record-export.mjs` 分别按 `assistant`、`conversation`、`personal` 生成同源只读导出页。旧个人服务没有持久化响应头，仅导出工具兼容该入口。浏览器在本机校验格式 `shicai-records` 第 1 版并预览，确认后使用已有 `POST /api/v1/me/imports` 接口。详见[迁移说明](../docs/PERSONAL.md#迁移原有记录)。

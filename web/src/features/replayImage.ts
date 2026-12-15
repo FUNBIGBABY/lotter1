@@ -1,4 +1,5 @@
 import { digits } from '../domain/chart'
+import { live } from '../trialModes'
 import { hasResult, type Draw } from '../domain/draw'
 import { imageFilename, validDate } from '../domain/exportSheet'
 import { checkSheet, toTicket, type Hits, type Ticket } from '../domain/tickets'
@@ -16,7 +17,7 @@ export type ReplayImageInput = {
 export function replayImage({ target, ticket, result, source }: ReplayImageInput) {
   const { code, date } = target
   if (typeof code !== 'string' || !/^\d+$/.test(code) || !validDate(date) ||
-    (source !== 'snapshot' && (import.meta.env.MODE === 'guest' || source !== 'sample'))) throw new Error('回放期次无效，请重新读取。')
+    (source !== 'snapshot' && (live || import.meta.env.MODE === 'guest' || source !== 'sample'))) throw new Error('回放期次无效，请重新读取。')
   const trial = ticket && toTicket(ticket)
   if (ticket && !trial) throw new Error('回放试选号码无效，请重新选择。')
   if (result && (result.code !== code || result.date !== date ||

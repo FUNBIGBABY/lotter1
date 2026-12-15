@@ -1,5 +1,6 @@
 import { hasResult, type Draw } from '../domain/draw'
 import { sameResult } from '../domain/results'
+import { live } from '../trialModes'
 import type { components, operations } from './api.generated'
 import type { DrawDataset, ReadonlyDataset } from './draws'
 
@@ -57,7 +58,7 @@ export function draw(row: Issue, serverNow: number): Draw {
 async function request<T>(url: string, signal: AbortSignal): Promise<T> {
   // A transport may finish after switching away. Never follow it with a range read or retry.
   signal.throwIfAborted()
-  if (import.meta.env.DEV && import.meta.env.MODE !== 'guest' &&
+  if (import.meta.env.DEV && !live && import.meta.env.MODE !== 'guest' &&
     globalThis.document?.documentElement.hasAttribute('data-rollover-trial')) {
     const { trialRequest } = await import('./rolloverTrial')
     signal.throwIfAborted()
@@ -76,11 +77,11 @@ async function request<T>(url: string, signal: AbortSignal): Promise<T> {
 
 function currentIssue(state: Api['State']) {
   const { source, generation, current_issue: current } = state
-  if (import.meta.env.MODE === 'guest' && source !== 'snapshot') {
+  if ((import.meta.env.MODE === 'guest' || live) && source !== 'snapshot') {
     throw new DrawFailure('开奖数据来源未通过核验，已暂停加载。请稍后重试。')
   }
   const now = instant(state.server_now)
-  check((source === 'snapshot' || (import.meta.env.MODE !== 'guest' && source === 'sample')) &&
+  check((source === 'snapshot' || source === 'sample') &&
     Number.isSafeInteger(generation) && generation > 0)
   if (current === null) return null
   const next = draw(current, now)

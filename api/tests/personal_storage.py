@@ -38,6 +38,7 @@ class PersonalStorage:
     fresh: bool
     owner_id: UUID
     sheet_secret: bytes = field(repr=False)
+    live: bool = False
 
 
 def _private_file(path: Path, data: bytes):
@@ -52,10 +53,10 @@ def _validate_path(path: Path):
         raise StorageError("个人库目录和文件不能使用链接。")
 
 
-def _signature(cluster: Cluster, seed: bytes) -> bytes:
+def _signature(cluster: Cluster, seed: bytes, live: bool = False) -> bytes:
     # Bind this key to the initialized cluster's launch settings before pg_ctl
     # ever opens a pre-existing data directory.
-    mac = hmac.new(seed, b"shicai-personal-v1", "sha256")
+    mac = hmac.new(seed, b"shicai-live-v1" if live else b"shicai-personal-v1", "sha256")
     for name in ("PG_VERSION", "postgresql.conf", "postgresql.auto.conf", "pg_hba.conf"):
         path = cluster.data / name
         _validate_path(path)
@@ -63,7 +64,7 @@ def _signature(cluster: Cluster, seed: bytes) -> bytes:
     return mac.digest()
 
 
-def _open(cluster: Cluster) -> PersonalStorage:
+def _open(cluster: Cluster, live: bool = False) -> PersonalStorage:
     root = cluster.root
     key = root / "identity.key"
     marker = cluster.data / "shicai.id"
@@ -78,7 +79,7 @@ def _open(cluster: Cluster) -> PersonalStorage:
         if not key.is_file() or key.stat().st_size != 32 or not marker.is_file():
             raise StorageError("个人库不完整或目录已被占用，请核对原数据和密钥。")
         seed = key.read_bytes()
-        if not hmac.compare_digest(marker.read_bytes(), _signature(cluster, seed)):
+        if not hmac.compare_digest(marker.read_bytes(), _signature(cluster, seed, live)):
             raise StorageError("个人库身份或配置不匹配，已停止启动。")
 
     # Independent role credentials and receipt keys survive a normal restart.
@@ -89,9 +90,9 @@ def _open(cluster: Cluster) -> PersonalStorage:
     cluster.check_version()
     if fresh:
         cluster.initialize()
-        _private_file(marker, _signature(cluster, seed))
+        _private_file(marker, _signature(cluster, seed, live))
         _private_file(key, seed)
-    return PersonalStorage(cluster, fresh, UUID(bytes=derive("owner")[:16], version=4), derive("sheets"))
+    return PersonalStorage(cluster, fresh, UUID(bytes=derive("owner")[:16], version=4), derive("sheets"), live)
 
 
 def _provision(storage: PersonalStorage):
@@ -99,7 +100,8 @@ def _provision(storage: PersonalStorage):
     cluster.provision(databases=("trial",))
     with patch.dict(os.environ, SHICAI_MIGRATION_DSN=cluster.dsn()):
         command.upgrade(Config(str(API / "alembic.ini")), REVISION)
-    publish_trial(cluster, persistent=True)
+    if not storage.live:
+        publish_trial(cluster, persistent=True)
     with cluster.connect("shicai_auth") as conn:
         conn.execute("INSERT INTO shicai.app_user(id, email_key) VALUES (%s, %s)", (storage.owner_id, PROFILE))
 
@@ -116,12 +118,14 @@ def _verify(storage: PersonalStorage):
                 (storage.owner_id, PROFILE)]:
             raise StorageError("个人资料缺失或身份不符，已停止启动。")
         snapshot = read_snapshot(conn)
+        if snapshot is None and storage.live:
+            return  # First successful network check will publish the initial version.
         if not snapshot or not snapshot.issues:
             raise StorageError("个人库缺少期次数据，已停止启动。")
 
 
 @contextmanager
-def personal_storage(pg_bin: Path, root: Path = ROOT) -> Iterator[PersonalStorage]:
+def personal_storage(pg_bin: Path, root: Path = ROOT, *, live: bool = False) -> Iterator[PersonalStorage]:
     """Hold one OS lock until our own loopback database has stopped."""
     with ExitStack() as stack:
         try:
@@ -129,7 +133,7 @@ def personal_storage(pg_bin: Path, root: Path = ROOT) -> Iterator[PersonalStorag
             _validate_path(root / ".sync.lock")
             stack.enter_context(exclusive(root))
             cluster = Cluster(pg_bin, root)
-            storage = _open(cluster)
+            storage = _open(cluster, live)
             cluster.start_server()
             stack.callback(cluster.stop)
             if storage.fresh:

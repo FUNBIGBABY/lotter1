@@ -8,6 +8,7 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
 from .account_rollout import AccountRollout
+from .draw_status import add_draw_status
 from .assistant_pg import PostgresLedger
 from .assistant_quota import Policy, QuotaService
 from .assistant_runtime import AssistantRuntime
@@ -36,16 +37,23 @@ def local_request(request: Request, origin: str) -> bool:
 
 
 def personal_app(*, origin: str, feed: Feed, auth_store: AuthStore, sheets: SheetStore,
-                 assistant: AssistantRuntime, public: Path, owner_id: UUID, csrf_secret: bytes):
-    auth = PersonalAuthService(store=auth_store, origin=origin, secret=csrf_secret, owner_id=owner_id)
+                 assistant: AssistantRuntime, public: Path, owner_id: UUID, csrf_secret: bytes, updates=None):
+    live = updates is not None
+    if feed.source != ("snapshot" if live else "sample"):
+        raise ValueError("期次来源与个人资料不匹配")
+    auth = PersonalAuthService(store=auth_store, origin=origin, secret=csrf_secret, owner_id=owner_id, live=live)
     policy = Policy(None, None, reserve_units=1 if assistant.deepseek_budget is not None else 2)
     quota = QuotaService(PostgresLedger(sheets.pool), policy)
     api = create_app(feed, auth=auth, sheets=sheets, rollout=AccountRollout("write"),
                      assistant=assistant, quota=quota, conversations=True)
+    if live:
+        add_draw_status(api, updates.status)
 
     @api.middleware("http")
     async def local_only(request: Request, call_next):
         if not local_request(request, origin):
+            return Response(status_code=403, headers={"Cache-Control": "no-store"})
+        if live and request.url.path.rstrip("/") == "/api/v1/me/imports":
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'"

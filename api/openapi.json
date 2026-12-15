@@ -787,6 +787,110 @@
         "title": "DrawFrequencies",
         "type": "object"
       },
+      "DrawUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "generation": {
+            "minimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "latest_code": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Code"
+          },
+          "next_check_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Check At"
+          },
+          "sources": {
+            "default": [
+              "广西福彩",
+              "上海福彩"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "offline",
+              "review",
+              "waiting",
+              "updating"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified_count": {
+            "minimum": 0.0,
+            "title": "Verified Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation",
+          "latest_code",
+          "verified_count",
+          "checked_at",
+          "last_success_at",
+          "next_check_at",
+          "status",
+          "issues"
+        ],
+        "title": "DrawUpdate",
+        "type": "object"
+      },
       "Draws": {
         "additionalProperties": false,
         "properties": {
@@ -3570,6 +3674,44 @@
           }
         },
         "summary": "验证邮箱，首次使用须确认建号"
+      }
+    },
+    "/api/v1/draw-update": {
+      "get": {
+        "operationId": "getDrawUpdate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrawUpdate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "读取本机真实开奖更新状态"
       }
     },
     "/api/v1/draws": {

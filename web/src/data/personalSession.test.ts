@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getSession } from './authApi'
 
-vi.mock('../trialModes', () => ({ personal: true }))
+vi.mock('../trialModes', () => ({ personal: true, live: false }))
 
 const fetchMock = vi.fn<typeof fetch>()
 const owner = { email: 'p***@example.invalid', csrf: 'f'.repeat(64), stage: 'write' }
@@ -71,7 +71,7 @@ it('never falls back to a guest, a partial session or an unmasked user', async (
   }
 })
 
-it.each(['', 'temporary', 'persistent, persistent'])('rejects a temporary or ambiguous storage response (%s)', async value => {
+it.each(['', 'temporary', 'live', 'persistent, persistent'])('rejects other or ambiguous storage responses (%s)', async value => {
   const response = reply()
   if (value) response.headers.set('X-Shicai-Storage', value)
   else response.headers.delete('X-Shicai-Storage')

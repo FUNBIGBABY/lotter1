@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { DrawFailure, loadDraws } from './data/drawApi'
 import { LiveDraws, type LiveReturn } from './features/LiveDraws'
+import { LiveUpdate } from './features/LiveUpdate'
 import { replayEnabled } from './replayEnabled'
-import { accountEnabled, assistantEnabled } from './trialModes'
+import { accountEnabled, assistantEnabled, live } from './trialModes'
 import './styles.css'
 import './features/marks.css'
 import './features/picker.css'
@@ -62,7 +63,7 @@ async function connect(bookmark?: LiveReturn) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 10000)
   try {
-    const trial = import.meta.env.DEV && import.meta.env.MODE !== 'guest' &&
+    const trial = import.meta.env.DEV && !live && import.meta.env.MODE !== 'guest' &&
       new URLSearchParams(location.search).get('source') === 'rollover'
       ? await import('./data/rolloverTrial') : undefined
     if (trial) document.documentElement.dataset.rolloverTrial = ''
@@ -75,10 +76,12 @@ async function connect(bookmark?: LiveReturn) {
       </StrictMode>,
     )
   } catch (error) {
+    if (live) void import('./features/personal.css')
     root.render(<main className="shell surface my-8 p-6">
       <h1>拾彩 · 开奖数据</h1>
       <p role="alert" className="my-4">{error instanceof DrawFailure ? error.message :
         '未能连接开奖服务，请检查本机服务和网络后重试。'}</p>
+      {live && <LiveUpdate refresh={() => void connect(bookmark)} />}
       <div className="flex flex-wrap gap-3">
         <button className="primary" onClick={() => void connect(bookmark)}>重试</button>
         {import.meta.env.MODE === 'guest' && <a className="secondary" href="/readonly.html">查看本机号码单</a>}

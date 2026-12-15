@@ -4,6 +4,8 @@
 
 默认服务只读，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
 
+**[L04 真实开奖个人版](../docs/PERSONAL.md)**　先执行 `npm --prefix web run build:live`，从 `api/` 执行 `.venv/Scripts/python.exe -m tests.serve_live --pg-bin $pgBin`，只监听 `127.0.0.1:5199`。独立库 `api/var/live/`，启动和定时检查[两处公开页面](../docs/DRAW_SOURCES.md)。带 `--check chrome` 或 `--check webkit` 时使用临时库、合成数据与模拟助手。无参数的 `GET /api/v1/draw-update` 仅在此入口提供，返回状态、来源、本机发布版本、已核实期数、检查时间和待处理提示。接口只读。尚无结果时状态版本为 0，期次接口返回 503。已发布版本始终为 `snapshot`。
+
 **[L03 持久化个人版](../docs/PERSONAL.md)**　独立运行 `npm --prefix web run build:personal`，从 `api/` 执行 `.venv/Scripts/python.exe -m tests.serve_personal --pg-bin $pgBin`。只监听 `127.0.0.1:5198`。使用独立的 `api/var/personal/`，正常退出后可继续使用。浏览器检查始终另建临时库。默认模拟助手。旧入口的登录、每日限额及数据不变。
 
 **[I01–I03 本机模拟助手](./ASSISTANT.md)**　在仓库根目录运行 `npm --prefix web run build:assistant`，进入 `api/` 执行 `.venv/Scripts/python.exe -m app.assistant_trial --enable --web`，访问 [127.0.0.1:8011](http://127.0.0.1:8011/)。先用 `GET /api/v1/assistant/quota` 核对余量，再带游客 Cookie 和唯一的 `Idempotency-Key` 调用 `POST /api/v1/assistant/suggest`。默认用内存，也可连接[独立计次库](./migrations/README.md#quota)。可在[聊天面板](./ASSISTANT.md#chat)补齐、比较或放置候选。固定样本模拟，不访问真实模型或账号。常规 API、游客、回放及账号试用服务均不挂载这两个接口。

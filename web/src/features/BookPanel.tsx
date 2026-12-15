@@ -1,4 +1,4 @@
-import { accountEnabled, personal } from '../trialModes'
+import { accountEnabled, live, personal } from '../trialModes'
 import { useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown, ArrowUpRight, ChevronRight, CopyCheck, FlaskConical, PencilLine, Plus, Star, Tickets, Trash2, Undo2,
@@ -29,10 +29,10 @@ type Props = {
   show: (view: BookView) => void
   review: (item: Entry | Favorite) => void
 }
-const guest = import.meta.env.MODE === 'guest'
+const canSimulate = !live && import.meta.env.MODE !== 'guest'
 const titles = {
   tickets: '本期号码单', favorites: '常用号码', edit: '编辑选注', favorite: '收藏号码',
-  editFavorite: '编辑常用号码', check: guest ? '' : '模拟核对', export: '图片预览',
+  editFavorite: '编辑常用号码', check: canSimulate ? '模拟核对' : '', export: '图片预览',
 }
 const format = (ticket: Ticket) => ticket.reds.map(digits).join(' ') + ' + ' + digits(ticket.blue)
 
@@ -81,7 +81,7 @@ function TicketRows({ controls, review, show, dialog = false, duplicate = -1 }: 
 function BookLinks({ controls, show, next, demo }: Props) {
   return <div className="book-links">
     <button onClick={() => show({ page: 'favorites' })}><Star size={16} />常用号码</button>
-    {!guest && !!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
+    {canSimulate && !!controls.book.picks.length && <button className="check-open" onClick={() => show({ page: 'check' })}>
       <FlaskConical size={15} />模拟核对
     </button>}
     <ExportButtons sheet={controls.book} next={next} demo={demo} disabled={controls.blocked || !!controls.remote?.unavailable}
@@ -247,7 +247,7 @@ export function BookDialog({ view: requested, close, ...props }: Props & { view:
     <SheetPreview sheet={view.sheet} back={back} />
   </Dialog>
   return <Dialog className="book-dialog" title={view.page === 'tickets' && controls.remote ? controls.remote.title : titles[view.page]} close={close}>
-    {!guest && view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
+    {canSimulate && view.page === 'check' ? <TicketCheck sheet={book} next={props.next} back={back} /> :
       <div className="dialog-list" key={view.page}>
         {warning && <BookStatus controls={controls} inDialog />}
         {controls.remote?.syncNotice}

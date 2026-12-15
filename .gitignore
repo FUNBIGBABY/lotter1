@@ -9,6 +9,7 @@ dist-assistant/
 dist-conversation/
 dist-personal/
 dist-personal-db/
+dist-live/
 *-records.json
 个人记录.json
 账号记录.json

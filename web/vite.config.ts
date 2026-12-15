@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => ({
       index: fileURLToPath(new URL('./index.html', import.meta.url)),
       readonly: fileURLToPath(new URL('./readonly.html', import.meta.url)),
     } },
+  } : mode === 'live' ? {
+    outDir: 'dist-live',
   } : mode === 'conversation' || mode === 'personal' ? {
     // Keep a running L02 temporary profile available as a migration source.
     outDir: mode === 'personal' ? 'dist-personal-db' : 'dist-conversation',

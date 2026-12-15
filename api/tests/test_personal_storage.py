@@ -28,6 +28,17 @@ def runner(tmp_path, monkeypatch):
     return state
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_live_and_demonstration_clusters_are_not_interchangeable(runner, live):
+    with local.personal_storage(runner.bin, runner.root, live=live) as first:
+        assert first.live is live
+    with pytest.raises(local.StorageError, match="身份"), local.personal_storage(
+            runner.bin, runner.root, live=not live):
+        pytest.fail("must refuse a different draw source before pg_ctl")
+    runner.start.assert_called_once()
+    runner.provision.assert_called_once()
+
+
 def test_only_first_open_provisions_and_only_one_process_can_own_the_store(runner):
     with runner.launch() as first:
         assert first.fresh and len(first.sheet_secret) == 32

@@ -1,6 +1,7 @@
 import { hasResult, type Draw } from '../domain/draw'
 import type { components } from './api.generated'
 import { draw, drawIdentity, instant } from './drawApi'
+import { live } from '../trialModes'
 
 type Api = components['schemas']
 type ResponseBody = Api['ReplayHistory'] | Api['ReplayReveal']
@@ -90,7 +91,7 @@ async function request<T>(code: string, signal: AbortSignal, generation: number 
   try {
     const body: ResponseBody = await response.json()
     signal.throwIfAborted()
-    check((body.source === 'snapshot' || (import.meta.env.MODE !== 'guest' && body.source === 'sample')) &&
+    check((body.source === 'snapshot' || (!live && import.meta.env.MODE !== 'guest' && body.source === 'sample')) &&
       Number.isSafeInteger(body.generation) && body.generation > 0 &&
       typeof body.request_id === 'string' && typeof body.server_now === 'string')
     return parse(body, instant(body.server_now))

@@ -13,6 +13,7 @@
     "build:assistant": "tsc --noEmit && vite build --mode assistant --outDir dist-assistant && node scripts/build-record-export.mjs assistant --install",
     "build:conversation": "tsc --noEmit && vite build --mode conversation && node scripts/build-record-export.mjs conversation --install",
     "build:personal": "tsc --noEmit && vite build --mode personal && node scripts/build-record-export.mjs personal --install",
+    "build:live": "tsc --noEmit && vite build --mode live",
     "build:replay": "npm run build:guest && node scripts/build-replay.mjs && node scripts/guest-release.mjs check-replay dist-replay",
     "build:offline": "tsc --noEmit && vite build --mode offline && node scripts/standalone.mjs",
     "build:mobile": "npm run build:offline && node scripts/mobile-trial.mjs",
