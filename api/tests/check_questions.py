@@ -1,4 +1,4 @@
-"""Optional I08/I09 live smoke checks. Fixed sample inputs, no automatic retries."""
+"""Optional I08/I09/L05 live smoke checks. Fixed sample inputs, no automatic retries."""
 
 import argparse
 import asyncio
@@ -15,10 +15,11 @@ CASES = {
     "pick": "能根据过去10期走势帮我生成一注双色球，并简要解释选择理由吗？",
     "count": "请告诉我最近10期红球02开出了几次，历史次数能预测下次结果吗？",
     "follow": "请选一注双色球，简单说明搭配思路，不用列统计次数。",
+    "analysis": "请根据最近20期中奖球预测最有可能的一注球",
 }
 
 
-async def ask(http, request, step, observe):
+async def ask(http, request, step, observe, *, size=10):
     started = perf_counter()
     reply = await http.post("suggest", json=request, headers={"Idempotency-Key": str(uuid4())})
     elapsed = round((perf_counter() - started) * 1000, 2)
@@ -26,7 +27,7 @@ async def ask(http, request, step, observe):
         raise SystemExit(f"请求未通过校验，HTTP {reply.status_code}。请核对回执。")
     result = reply.json()
     if (result["action"] != "ask" or result["simulated"] or not result["explanation"]
-            or result["statistics"]["sample_size"] != 10 or result["statistics"]["red_counts"][1] != 5):
+            or result["statistics"]["sample_size"] != size or (size == 10 and result["statistics"]["red_counts"][1] != 5)):
         raise SystemExit("模型回答与固定测试用例不符。")
     if observe is None:
         print(result["candidate"], result["explanation"])
@@ -40,7 +41,8 @@ async def exercise(case: str, *, observe=None) -> None:
     origin = "http://127.0.0.1:8011"
     ledger = DeepSeekBudget()
     before = ledger.snapshot()
-    if not before["can_reserve"] or before["pending"] or before["remaining_attempts"] < (3 if case == "follow" else 1):
+    attempts = {"follow": 3, "analysis": 2}.get(case, 1)
+    if not before["can_reserve"] or before["pending"] or before["remaining_attempts"] < attempts:
         raise SystemExit("请先核对试用预算与未决回执。")
     picking = case in ("pick", "follow")
     locked = dict(reds=[8] if picking else [], blue=None)
@@ -54,6 +56,18 @@ async def exercise(case: str, *, observe=None) -> None:
         ) as http:
             http.headers["Origin"] = origin
             (await http.get("quota")).raise_for_status()
+            if case == "analysis":
+                first = request | dict(from_issue="2026122", analysis_consent=True)
+                pick = await ask(http, first, case, observe, size=20)
+                if not pick["candidate"] or not pick["reference"]:
+                    raise SystemExit("未获得可引用的参考号码，停止后续检查。")
+                follow = first | dict(from_issue="2026112", reference=pick["reference"], reference_consent=True,
+                                      message="那换成近30期呢？请只说明红球平均和值和平均跨度，各保留一位小数，不要选号。")
+                facts = await ask(http, follow, "verify", observe, size=30)
+                if facts["candidate"] or not all(re.search(rf"(?<!\d){re.escape(value)}(?!\d)", facts["explanation"])
+                                                for value in ("95.5", "24.7")):
+                    raise SystemExit("两项均值与固定的 30 期样本不符。")
+                return
             result = await ask(http, request, case, observe)
             candidate = result["candidate"]
             if (picking != bool(candidate)
@@ -79,5 +93,5 @@ async def exercise(case: str, *, observe=None) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--live", required=True, choices=CASES, help="One paid request, or up to three for follow")
+    parser.add_argument("--live", required=True, choices=CASES, help="Up to two paid attempts for analysis, three for follow, one otherwise")
     asyncio.run(exercise(parser.parse_args().live))

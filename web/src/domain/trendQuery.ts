@@ -8,7 +8,7 @@ export type TrendQuery = {
   rows: readonly Draw[]
   color?: Color
   ball?: { color: Color; number: number }
-  metric?: 'sum' | 'odd' | 'size' | 'zone' | 'consecutive' | 'repeat'
+  metric?: 'sum' | 'span' | 'odd' | 'size' | 'zone' | 'consecutive' | 'repeat'
   ticket?: Ticket
   source?: string
 }
@@ -24,12 +24,17 @@ type Context = {
 
 const metrics = [
   ['sum', /和值|总和|和数/],
+  ['span', /跨度/],
   ['odd', /奇偶|单双|奇数|偶数/],
   ['size', /大小|大号|小号/],
   ['zone', /三区|3区|分区|区间分布/],
   ['consecutive', /连号|连码|相邻号/],
   ['repeat', /重号|重码|重复号/],
 ] as const
+
+export function shapeMetric(text: string) {
+  return metrics.find(([, pattern]) => pattern.test(text))?.[0]
+}
 
 const boundsHint = '请指定一个有效范围，例如「近 10 期」或「2026132 至 2026141 期」。'
 const ticketHint = '请提供一注完整号码，例如「01 02 03 04 05 06 + 07」，红球不能重复。'

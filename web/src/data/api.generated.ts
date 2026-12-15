@@ -1365,6 +1365,11 @@ export interface components {
              */
             action: "complete" | "suggest" | "analyze" | "ask";
             /**
+             * Analysis Consent
+             * @description 仅 ask 确认发送本次红球形态汇总时为 true
+             */
+            analysis_consent?: true | null;
+            /**
              * Context Id
              * @description 游客或临时对话在本页生成的随机编号
              */

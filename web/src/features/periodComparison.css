@@ -1,0 +1,24 @@
+.period-comparison { min-width: 0; font-size: 13px; color: #604130; font-variant-numeric: tabular-nums; }
+.period-comparison .chat-meta { display: flex; gap: 6px; align-items: center; }
+.period-heading {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px;
+  border-radius: 10px; overflow: hidden; font-size: 12px;
+}
+.period-heading > div { padding: 9px 7px; text-align: center; color: #795849; background: #f9f5ef; }
+.period-heading > div + div { color: #8b3817; background: #ffebdb; }
+.period-heading :is(b, span, strong) { display: block; line-height: 1.65; }
+.period-heading b { font-size: 14px; }
+.period-heading strong, .period-comparison p strong { color: #9e3414; }
+.period-focus { margin-top: 9px; line-height: 1.7; }
+.period-focus.red > b { color: #b53e25; }
+.period-focus.blue > b { color: #285ca8; }
+.period-focus strong { display: inline-block; margin-inline-start: 5px; color: #4a2d1a; }
+.period-comparison p { font-size: 12px; }
+.period-comparison summary { cursor: pointer; color: #9a441c; padding-block: 9px; font-weight: 600; }
+.period-comparison details { margin-top: 5px; border-top: 1px solid #f2e6dc; }
+.period-comparison table { width: 100%; table-layout: fixed; text-align: center; font-size: 12px; margin-block: 6px; }
+.period-comparison :is(th, td) { padding: 5px 1px; border-bottom: 1px solid #f3e6db; }
+.period-comparison thead th { background: #fff6ed; color: #883b1c; }
+.period-focus th:first-child { width: 15%; }
+.period-focus th:last-child { width: 21%; }
+.period-comparison td small { white-space: nowrap; color: #80614c; font-size: 11px; }

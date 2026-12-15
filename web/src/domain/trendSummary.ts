@@ -58,7 +58,10 @@ export function trendAnswer(query: TrendQuery, stats: TrendStats) {
   if (ball) return ballInfo(ball.color, (ball.color === 'red' ? reds : blues)[ball.number - 1])
   const sums = `红球和值 ${summary.minSum}–${summary.maxSum}，平均 ${summary.averageSum.toFixed(2)}。`
   if (kind === 'shape') {
+    const spans = draws.map(d => d.reds[5] - d.reds[0])
+    const average = spans.reduce((a, b) => a + b, 0) / spans.length
     const metrics = {
+      span: '跨度 ' + Math.min(...spans) + '–' + Math.max(...spans) + '，平均 ' + average.toFixed(2) + '。',
       sum: sums, odd: `奇偶比 ${summary.odd}∶${summary.even}。`,
       size: `小大比 ${summary.small}∶${summary.large}（01–16 为小）。`,
       zone: '三区比 ' + summary.zones.join('∶') + '。',

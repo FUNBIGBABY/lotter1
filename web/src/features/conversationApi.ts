@@ -107,7 +107,8 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   const asking = action === 'ask'
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
-    suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.message === '' &&
+    suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.analysis_consent == null &&
+    suggestion.message === '' &&
     suggestion.reference == null && suggestion.reference_consent == null && suggestion.edit == null &&
     suggestion.context_id == null && !(memory && result.reference) &&
     typeof result.simulated === 'boolean' && result.source === assistantSource && result.issue === issue &&
@@ -126,6 +127,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   return {
     instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
     archived: { issue, generation, version }, ticket, reference,
+    ...(asking && assistantSource === 'snapshot' && { bounds: { from: from_issue, to: to_issue } }),
     memory: memory ? memoryNote(memory, result.candidate) : undefined,
     simulated: result.simulated, answer: explanation,
     statistics: action === 'analyze' || asking ? result.statistics : undefined,

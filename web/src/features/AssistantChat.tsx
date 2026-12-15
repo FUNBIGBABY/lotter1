@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import type { components } from '../data/api.generated'
-import { personal } from '../trialModes'
+import { live, personal } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
 import { complete, digits } from '../domain/chart'
@@ -9,6 +9,10 @@ import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import type { Ticket } from '../domain/tickets'
 import type { TrendQuery } from '../domain/trendQuery'
+import type { Bounds } from '../domain/liveAnalysis'
+import type { PeriodComparison } from '../domain/periodComparison'
+import { PeriodComparisonCard } from './PeriodComparison'
+import { VerifiedAnalysis } from './VerifiedAnalysis'
 import { Numbers } from './Numbers'
 import { LocalTrendCard } from './TrendExplorer'
 import { StrategyCard } from './StrategyCard'
@@ -22,13 +26,14 @@ export type Turn = {
   instruction: Instruction
   version: number
   range: string
+  bounds?: Bounds
   answer: string
   ticket: Ticket | null
   statistics?: Frequencies
   reference?: Reference
 }
 
-export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery }
+export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery } | { label: string; periods: PeriodComparison }
 
 type Props = {
   mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
@@ -107,6 +112,8 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         {instruction.follow?.edit && <p className="chat-edit">{describeEdit(instruction.follow.edit)}</p>}
         {ticket && constraints(instruction) && <p>{constraints(instruction)}。</p>}
         <p className="chat-answer">{answer}</p>
+        {live && !outdated && turn.bounds && statistics && <VerifiedAnalysis rows={props.allHistory}
+          bounds={turn.bounds} verified={statistics.sample_size} />}
         {counts && <table className="chat-reference-counts">
           <caption>本次统计 · 引用号码</caption>
           <thead><tr>{counts.map(({ label }) => <th key={label} scope="col">{label}</th>)}</tr></thead>
@@ -147,7 +154,7 @@ export function AssistantChat(props: Props) {
   useLayoutEffect(() => {
     const viewport = list.current!
     const last = turns.at(-1)
-    if (!pending && last && 'strategy' in last) {
+    if (!pending && last && ('strategy' in last || 'periods' in last || (live && 'bounds' in last))) {
       const card = viewport.lastElementChild!
       viewport.scrollTop += card.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
     } else viewport.scrollTop = viewport.scrollHeight
@@ -161,7 +168,7 @@ export function AssistantChat(props: Props) {
   return <dialog className="assistant-chat" aria-label="拾彩选号助手" ref={dialog}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => { if (event.target === dialog.current) onClose() }}>
-    <div className="chat-sheet">
+    <div className={live ? 'chat-sheet live-chat' : 'chat-sheet'}>
       <header>
         <span className="chat-icon"><Sparkles size={20} /></span>
         <h2>拾彩助手</h2><span className="chat-badge">{personal && props.mode === 'DeepSeek 试用' ? 'DeepSeek' : props.mode}</span>
@@ -184,7 +191,22 @@ export function AssistantChat(props: Props) {
       <div ref={list} className="chat-log" role="log" aria-label="本页对话" tabIndex={0}>
         {props.earlier}
         {props.archived?.map(turn => <Reply key={'old-' + turn.archived!.version} turn={turn} props={replyProps} />)}
-        {!props.archived?.length && <div className="chat-welcome">
+        {live && !props.archived?.length && !turns.length && <div className="chat-welcome">
+          <h3>想从哪段走势开始？</h3>
+          <p>可直接指定近几期，不用先改图表。点一句填入输入框，编辑后再发送。</p>
+          <div className="chat-ideas">
+            {['对比近 10 期和前 10 期，哪些红球升温了？',
+              ...(props.mode === 'DeepSeek 试用' ? ['请解读近 30 期的和值、跨度和重号', '根据最近 20 期走势选一注，解释理由'] :
+                ['最近 20 期红球 08 出现多少次？'])].map(idea =>
+              <button type="button" key={idea} disabled={!!pending || !!props.text.trim()} onClick={() => {
+                props.input(idea)
+                field.current?.focus()
+              }}>{idea}</button>)}
+          </div>
+          <p>对比和统计在本机完成，不计次数。{props.mode === 'DeepSeek 试用' && 'AI 解读和选号按次计费。可接着问「那换成近 30 期呢？」'}</p>
+          <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和本机统计不存档。'}</p>
+        </div>}
+        {!live && !props.archived?.length && <div className="chat-welcome">
           <h3>想怎么选这一注？</h3>
           {props.mode === 'DeepSeek 试用'
             ? <p>试试「根据近 10 期走势选一注，并说明理由」。点「追问」可引用一条答复，也能直接说「把上一注的蓝球换成 07」。</p>
@@ -200,6 +222,8 @@ export function AssistantChat(props: Props) {
         </div>}
         {turns.map((turn, index) => 'strategy' in turn
           ? <StrategyCard key={index} turn={turn} actions={props.strategies} check={props.onCheck} />
+          : 'periods' in turn
+          ? <PeriodComparisonCard key={index} label={turn.label} comparison={turn.periods} />
           : 'local' in turn
           ? <LocalTrendCard key={index} label={turn.label} query={turn.local} history={history} all={props.allHistory} />
           : <Reply key={index} turn={turn} props={replyProps} />)}

@@ -1,5 +1,5 @@
 import type { components } from '../data/api.generated'
-import { assistantSource, personal } from '../trialModes'
+import { assistantSource, live, personal } from '../trialModes'
 import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { textProblem } from '../domain/assistantQuestion'
@@ -164,7 +164,8 @@ const providerErrors: Record<string, string> = {
   ASSISTANT_TIMEOUT: '助手响应超时，请先核实额度，避免重复发送。',
   ASSISTANT_BUSY: '助手正忙，请稍后再试。',
   ASSISTANT_UNAVAILABLE: '助手暂时不可用，仍可手选与存图。',
-  INVALID_SUGGESTION: '未能核实助手结果，请核对额度或继续手选。',
+  INVALID_SUGGESTION: live ? '回答未通过核验，已停止展示。可先用「走势统计」查看本机结果，本次尝试可能已计费。' :
+    '未能核实助手结果，请核对额度或继续手选。',
   INVALID_QUERY: '请刷新额度并重新确认发送范围。',
   REFERENCE_UNAVAILABLE: '引用已失效，请重新打开会话或发起新提问。',
   INPUT_LIMIT: '本次内容过长，请缩短问题后再试。',
@@ -219,6 +220,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
     ...(consent && { provider_consent: consent }),
     ...(asking && { question_consent: true }),
+    ...(live && asking && { analysis_consent: true }),
     ...(contextId && { context_id: contextId }),
     ...(follow && { reference: follow.reference, edit: follow.edit }),
     ...(referenceConsent && { reference_consent: referenceConsent }),

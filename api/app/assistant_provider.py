@@ -46,6 +46,8 @@ def _request(context: SuggestionContext) -> bytes:
                        excluded_blues=context.excluded_blues)
     if context.action == "ask":
         payload["question"] = context.question
+        if context.analysis is not None:
+            payload["analysis"] = context.analysis.model_dump()
         if context.previous is not None:
             payload["previous"] = context.previous.model_dump(include={"answer", "candidate"})
             payload["editing"] = context.editing

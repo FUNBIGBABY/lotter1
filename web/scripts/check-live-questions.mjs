@@ -1,0 +1,187 @@
+// Only the L05 launcher can mark a detached PostgreSQL + mock HTTP workspace.
+import { existsSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { chromium, expect, webkit } from '@playwright/test'
+
+const [engine, origin, ...extra] = process.argv.slice(2)
+const marker = process.env.SHICAI_L05_FIXTURE
+if (extra.length || !['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) ||
+    !/^[a-f0-9]{32}$/.test(marker)) throw new Error('Run tests.check_live_questions instead')
+
+const pick = '请根据最近20期中奖球预测最有可能的一注球'
+const expand = '那换成近30期呢？'
+const explain = '再详细解释一下'
+const button = (root, name) => root.getByRole('button', { name, exact: true })
+const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
+const system = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
+await mkdir('test-results', { recursive: true })
+const browser = engine === 'webkit' ? await webkit.launch() :
+  await chromium.launch({ channel: system ? 'chrome' : undefined })
+
+async function check(mobile) {
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 360, height: 800 } : { width: 1440, height: 900 },
+    hasTouch: mobile, isMobile: mobile, serviceWorkers: 'block',
+  })
+  context.setDefaultTimeout(12000)
+  const sent = [], errors = []
+  const path = '/api/v1/me/conversations/'
+  let fixture = false
+  context.on('weberror', () => errors.push('page error'))
+  await context.route('**/*', route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (url.origin !== origin || (req.method() !== 'GET' && !(fixture && url.pathname === path + 'suggest'))) {
+      errors.push('unexpected destination or mutation')
+      return route.abort()
+    }
+    if (url.pathname === path + 'suggest') {
+      const input = req.postDataJSON()
+      if (!fixture || input.suggestion?.message !== [pick, expand, explain, pick][sent.length]) {
+        errors.push('unexpected or repeated question')
+        return route.abort()
+      }
+      sent.push(input)
+    }
+    return route.continue()
+  })
+  const page = await context.newPage()
+  const tag = 'test-results/l05-' + engine + '-' + (mobile ? 'mobile' : 'desktop')
+  const chat = dialog(page, '拾彩选号助手')
+  const consent = dialog(page, '确认本次 DeepSeek 请求')
+  const field = chat.getByRole('textbox', { name: '输入选号指令' })
+  const cards = chat.locator('.chat-reply:has(.chat-answer)')
+  const comparisons = chat.getByTestId('period-comparison')
+  const remaining = () => '总余量 ' + (50 - (mobile ? 4 : 0) - sent.length) + ' 次'
+  const noOverflow = async locator => {
+    expect(await locator.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
+  const response = pathname => page.waitForResponse(r => new URL(r.url()).pathname === pathname)
+    .then(async r => {
+      const data = await r.json()
+      expect(r.status(), data.error?.code).toBe(200)
+      return data
+    })
+  async function submit(text) {
+    await field.fill(text)
+    await button(chat, '发送指令').click()
+  }
+  async function ask(question, size, previous, temporary = false) {
+    const before = sent.length
+    await submit(question)
+    await expect(consent.locator('.provider-question')).toHaveText(question)
+    await expect(consent).toContainText('和值')
+    await expect(consent).toContainText('跨度')
+    await noOverflow(consent)
+    if (previous) {
+      await expect(consent.locator('.provider-reference')).toContainText(previous.explanation)
+      await expect(consent.getByRole('checkbox')).toHaveCount(0)
+    } else await expect(consent.locator('.provider-reference')).toHaveCount(0)
+    expect(sent).toHaveLength(before)
+    const [reply] = await Promise.all([response(path + 'suggest'), button(consent, '确认发送').click()])
+    expect(sent).toHaveLength(before + 1)
+    const input = sent.at(-1)
+    expect(input.mode).toBe(temporary ? 'temporary' : 'ordinary')
+    expect(input.suggestion).toMatchObject({
+      message: question, action: 'ask', provider_consent: 'deepseek', question_consent: true,
+      analysis_consent: true,
+    })
+    if (previous) {
+      expect(input.suggestion.reference_consent).toBe(true)
+      expect(input.suggestion.reference).toEqual(previous.reference)
+      expect(input.suggestion.edit).toBeUndefined()
+    } else expect(input.suggestion.reference).toBeUndefined()
+    expect(reply.result).toMatchObject({
+      source: 'snapshot', action: 'ask', simulated: false, statistics: { sample_size: size },
+    })
+    if (temporary) expect(reply.conversation).toBeNull()
+    await expect(cards).toHaveCount(temporary ? 1 : sent.length)
+    const card = cards.last()
+    await expect(card.locator('.chat-answer')).toHaveText(reply.result.explanation)
+    await expect(card.locator('.numbers .ball')).toHaveCount(previous ? 0 : 7)
+    const stats = card.getByTestId('verified-analysis')
+    await expect(stats.locator('summary')).toContainText('本机核算')
+    await expect(stats).toContainText(String(size))
+    if (!(await stats.evaluate(el => el.open))) await stats.locator('summary').click()
+    for (const value of ['和值', '65', '跨度', '32']) await expect(stats).toContainText(value)
+    await noOverflow(stats)
+    await noOverflow(chat.locator('.chat-log'))
+    await expect(chat).toContainText(remaining())
+    await expect(chat.locator('.chat-context')).toContainText('当前 10 期')
+    return reply
+  }
+  try {
+    const landing = await page.goto(origin)
+    expect(await landing.headerValue('X-Shicai-Offline')).toBe(marker)
+    fixture = true
+    await expect(page.locator('.assistant-summary')).toContainText(remaining())
+    await button(page, '选号助手').click()
+    await expect(chat.locator('.chat-context')).toContainText('当前 10 期')
+    await submit('近101期帮我选一注')
+    await expect(chat.locator('.chat-notice')).toContainText(/99|100/)
+    await expect(field).toHaveValue('近101期帮我选一注')
+    await expect(consent).toHaveCount(0)
+    await submit(pick)
+    await expect(consent.locator('.provider-question')).toHaveText(pick)
+    await button(consent, '取消').click()
+    await expect(field).toHaveValue(pick)
+    expect(sent).toHaveLength(0)
+
+    const first = await ask(pick, 20)
+    const second = await ask(expand, 30, first.result)
+    const third = await ask(explain, 30, second.result)
+    expect(third.result.from_issue).toBe(second.result.from_issue)
+    expect(third.result.to_issue).toBe(second.result.to_issue)
+    await cards.last().getByTestId('verified-analysis').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: tag + '-answer.png' })
+
+    await submit('对比近10期和前10期，哪些红球升温了')
+    await expect(comparisons).toHaveCount(1)
+    await expect(comparisons.first().locator('.period-heading')).toContainText('前 10 期')
+    await expect(comparisons.first().locator('.period-focus')).toContainText('红球')
+    await submit('那蓝球呢')
+    await expect(comparisons).toHaveCount(2)
+    await expect(comparisons.last().locator('.period-focus')).toContainText('蓝球')
+    await expect(chat).toContainText(remaining())
+    await noOverflow(comparisons.last())
+    await noOverflow(chat.locator('.chat-log'))
+    await page.screenshot({ path: tag + '-comparison.png' })
+    expect(sent).toHaveLength(3)
+
+    await button(chat, '临时对话').click()
+    await expect(comparisons).toHaveCount(0)
+    await expect(cards).toHaveCount(0)
+    await ask(pick, 20, undefined, true)
+    await button(chat, '结束临时对话').click()
+    await expect(cards).toHaveCount(0)
+    await button(chat, '会话历史').click()
+    const history = dialog(page, '会话历史')
+    await expect(history.getByTestId('conversation-item')).toHaveCount(mobile ? 2 : 1)
+    const [archive] = await Promise.all([
+      response(path + first.conversation.id), button(history, '继续对话第1项').click(),
+    ])
+    expect(archive.turns).toHaveLength(3)
+    for (const { suggestion } of archive.turns) {
+      expect(suggestion.message).toBe('')
+      for (const key of ['analysis_consent', 'provider_consent', 'question_consent', 'reference_consent', 'reference']) {
+        expect(suggestion[key] == null).toBe(true)
+      }
+    }
+    await expect(comparisons).toHaveCount(0)
+    await expect(cards).toHaveCount(3)
+    await expect(cards.last().locator('.chat-answer')).toHaveText(third.result.explanation)
+    await noOverflow(chat)
+    expect(sent).toHaveLength(4)
+    expect(errors).toEqual([])
+  } finally {
+    await context.close()
+  }
+}
+
+try {
+  await check(false)
+  await check(true)
+  console.log(engine + ' L05 multi-turn questions, checked analysis, comparisons, archive and temporary mode passed')
+} finally {
+  await browser.close()
+}

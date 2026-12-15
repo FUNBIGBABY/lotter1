@@ -4,6 +4,8 @@ import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { followQuestion, type Reference } from '../domain/assistantFollow'
 import { questionHistory } from '../domain/assistantQuestion'
+import { asksForInterpretation, continueLocal, continuesAnalysis, liveQuestionRows } from '../domain/liveAnalysis'
+import { periodComparison } from '../domain/periodComparison'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -14,7 +16,7 @@ import type { PanelProps } from './PreferencePanel'
 import { toTicket, type Ticket } from '../domain/tickets'
 import { trendQuery, type TrendQuery } from '../domain/trendQuery'
 import { quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
-import { personal } from '../trialModes'
+import { live, personal } from '../trialModes'
 import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
 import { DeepSeekConsent } from './DeepSeekConsent'
 import { Numbers } from './Numbers'
@@ -64,6 +66,7 @@ type Confirmation = {
   version: number
   range: string
   verified: number
+  rows: readonly Draw[]
 }
 
 export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
@@ -99,7 +102,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       // next request's draft. Unrelated temporary turns remain available.
       sender.current?.abort('preference-revoked')
       setTurns(previous => previous.filter(turn => 'strategy' in turn ? !turn.readOnly :
-        'local' in turn ? !turn.local.ticket : !turn.memory))
+        'local' in turn ? !turn.local.ticket : 'periods' in turn || !turn.memory))
       props.clearReadOnlyRows()
     }
   }, [session?.temporary, authorized, props.clearReadOnlyRows])
@@ -212,18 +215,30 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const previous = thread.reduce<Ticket | null>((ticket, turn) =>
     turn.ticket && (!turn.archived || (turn.archived.issue === issue && turn.archived.generation === generation))
       ? turn.ticket : ticket, null)
-  // The full public window is only used in the browser. Provider calls below
-  // still use the chart range and never include stored tickets or query cards.
-  const lookup = strategy === undefined && text.trim() ? trendQuery(text, {
+  // Local queries remain local, even if a paid shortcut is active. A change of
+  // range on the most recent reply must never be parsed as a ball edit.
+  const recent = turns.at(-1) ?? session?.archived.at(-1)
+  const liveText = live && strategy === undefined && !intent && !!text.trim()
+  const comparison = liveText ? periodComparison(text, props.allHistory,
+    selected === undefined && recent && 'periods' in recent ? recent.periods : undefined) : undefined
+  const continuing = liveText && selected === undefined && continuesAnalysis(text)
+  const localFollow = continuing && recent && 'local' in recent
+    ? continueLocal(text, recent.local, props.allHistory) : undefined
+  const quoted = continuing && recent && 'instruction' in recent && recent.reference &&
+    available.includes(recent.reference) ? recent.reference : undefined
+  const interpretText = liveText && deepseek && (selected || quoted || asksForInterpretation(text))
+  const lookup = localFollow ?? (strategy === undefined && comparison === undefined && !interpretText && text.trim() ? trendQuery(text, {
     history, all: props.allHistory, current: toTicket(draft.pick), previous: selected === undefined ? previous : null,
     selected: selected?.candidate, saved,
-  }) : undefined
+  }) : undefined)
   const localCommand = !sending && !strategies.busy && ((!strategies.disabled && strategy !== undefined) ||
-    (!paused && lookup !== undefined) ||
+    (!paused && (lookup !== undefined || comparison !== undefined)) ||
     (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   // null is an explicit decision to omit context from the current question.
-  const follow = deepseek && !intent && !lookup && strategy === undefined && selected !== null
-    ? followQuestion(text.trim(), draft, available, selected) : undefined
+  const follow = deepseek && !intent && !lookup && comparison === undefined && strategy === undefined && selected !== null
+    ? quoted ? { reference: quoted } : continuing && recent
+      ? '请点要引用的答复旁的「追问」，或写明新问题和期数。'
+      : followQuestion(text.trim(), draft, available, selected) : undefined
   const quote = deepseek && strategy === undefined && (typeof follow === 'object' ? follow.reference : selected || undefined)
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
@@ -246,6 +261,15 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     let line = text
     let guestHint = ''
     if (!command && strategy !== undefined) return strategies.submit(strategy, line)
+    if (!command && comparison !== undefined) {
+      if (sending || paused || sender.current || strategies.busy) return
+      if (typeof comparison === 'string') return setNotice(comparison)
+      setTurns(items => [...items, { label: line.trim(), periods: comparison }])
+      setNotice('')
+      setSelected(undefined)
+      setText('')
+      return
+    }
     if (!command && lookup !== undefined) return localResult(line.trim(), lookup, true)
     if (!command && intent) {
       if (intent.kind === 'error') return setNotice(intent.message)
@@ -307,10 +331,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (follow && (!deepseek || !available.includes(follow.reference))) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
-    const rows = asking ? questionHistory(label, history, follow?.reference) : history
+    const rows = !asking ? history : live
+      ? liveQuestionRows(label, history, props.allHistory, follow?.reference)
+      : questionHistory(label, history, follow?.reference)
     if (typeof rows === 'string') return setNotice(rows)
     const first = rows[0].code, last = rows.at(-1)!.code
-    const context = { instruction, version, range: first + ' – ' + last }
+    const context = { instruction, version, range: first + ' – ' + last,
+      ...(live && asking && { bounds: { from: first, to: last } }) }
     if (action === 'compare') {
       if (typed) setText('')
       setNotice('')
@@ -322,7 +349,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (error) return setNotice(error)
     if (direct === action && allowDirect(instruction)) consent = 'deepseek'
     if (deepseek && !consent) {
-      setConfirmation({ instruction, typed, guestHint, quota, version, range: context.range,
+      setConfirmation({ instruction, typed, guestHint, quota, version, range: context.range, rows,
         verified: rows.filter(row => row.resultState === 'verified').length })
       return
     }
@@ -430,7 +457,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       })}
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
       strategies={strategies} strategyPreview={strategy !== undefined}
-      allHistory={props.allHistory} localPreview={typeof lookup === 'object'}
+      allHistory={props.allHistory} localPreview={typeof lookup === 'object' || typeof comparison === 'object'}
       onStats={() => localResult('查看当前范围的走势统计', { kind: 'overview', rows: history })}
       onCheck={ticket => localResult('这注号码在历史上出现过吗？', {
         kind: 'overlap', ticket, rows: props.allHistory, source: '所选候选',
@@ -451,7 +478,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }} />}
     {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={confirmation.range}
       allowDirect={allowDirect(confirmation.instruction)}
-      verified={confirmation.verified} ordinary={!!session && !session.temporary}
+      verified={confirmation.verified} rows={confirmation.rows} ordinary={!!session && !session.temporary}
       withPreferences={session?.memoryVersion != null && ['complete', 'suggest'].includes(confirmation.instruction.action)}
       onCancel={() => setConfirmation(null)}
       onConfirm={remember => {

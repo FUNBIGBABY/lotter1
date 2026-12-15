@@ -7,8 +7,9 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
+from .assistant_analysis import DrawAnalysis, summarize
 from .assistant_runtime import Declined
-from .assistant_text import validate_answer, validate_edit_description, validate_question
+from .assistant_text import validate_analysis, validate_answer, validate_edit_description, validate_question
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .sync_models import Exclusions, Reds, Selection, check_selection
@@ -87,6 +88,7 @@ class SuggestionInput(Model):
     message: str = Field(default="", max_length=256, repr=False)
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
+    analysis_consent: Literal[True] | None = Field(default=None, description="仅 ask 确认发送本次红球形态汇总时为 true")
     context_id: str | None = Field(default=None, repr=False, description="游客或临时对话在本页生成的随机编号",
                                    pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
     reference: ReplyReference | None = Field(default=None, repr=False)
@@ -102,6 +104,14 @@ class SuggestionInput(Model):
         text.encode("utf-8")
         return text.strip()
 
+    @field_validator("analysis_consent", mode="before")
+    @classmethod
+    def explicit_analysis_consent(cls, value):
+        # Literal[True] alone can compare equal to the JSON number 1.
+        if value is not None and value is not True:
+            raise ValueError("请明确确认本次统计范围")
+        return value
+
     @model_validator(mode="after")
     def check_question(self) -> Self:
         if self.context_id and self.provider_consent != "deepseek":
@@ -116,14 +126,14 @@ class SuggestionInput(Model):
         elif self.reference_consent is not None or self.edit:
             raise ValueError("请先选择要引用的答复")
         if self.action != "ask":
-            if self.question_consent:
+            if self.question_consent or self.analysis_consent:
                 raise ValueError("快捷指令不接受问题授权")
             return self
         if self.draft is None or self.draft.pick != self.draft.locked:
             raise ValueError("提问仅需提供锁定和排除号码")
         # Archived cards share this schema but never carry a question or consent.
         # Only live requests with both confirmations may enter prepare().
-        if self.message or self.provider_consent or self.question_consent:
+        if self.message or self.provider_consent or self.question_consent or self.analysis_consent:
             if not self.question_consent or self.provider_consent != "deepseek":
                 raise ValueError("请确认问题发送范围")
             validate_question(self.message)
@@ -174,6 +184,7 @@ class SuggestionContext:
     question: str = ""
     previous: PreviousReply | None = None
     editing: bool = False
+    analysis: DrawAnalysis | None = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -224,6 +235,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
         question=data.message if data.action == "ask" else "",
         previous=previous, editing=data.edit is not None,
+        analysis=summarize(rows) if data.action == "ask" and data.analysis_consent else None,
     )
 
 
@@ -239,6 +251,9 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
         if context.action == "ask":
             result = QuestionReply.model_validate(raw)
             validate_answer(result.answer, context.frequencies(), context.question)
+            if context.analysis:
+                validate_analysis(result.answer, context.frequencies(), context.analysis, result.candidate,
+                                  context.previous.candidate if context.previous else None)
         else:
             result = ModelReply.model_validate(raw)
     except (ValidationError, ValueError):

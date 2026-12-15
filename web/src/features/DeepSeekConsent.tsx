@@ -2,12 +2,15 @@ import { useLayoutEffect, useRef } from 'react'
 import { LockKeyhole } from 'lucide-react'
 import { constraints, describe, prompts, type Instruction } from '../domain/assistantCommands'
 import { describeEdit } from '../domain/assistantFollow'
-import { personal } from '../trialModes'
+import { live, personal } from '../trialModes'
+import type { Draw } from '../domain/draw'
+import { VerifiedAnalysis } from './VerifiedAnalysis'
 
 type Props = {
   instruction: Instruction
   range: string
   verified: number
+  rows: readonly Draw[]
   ordinary: boolean
   withPreferences: boolean
   allowDirect: boolean
@@ -21,7 +24,7 @@ export const cost = personal
   : '本次调用会产生 API 费用，成功后扣 1 次试用额度。开奖随机，选号建议不能预测开奖结果。'
 export const fields = '操作类型、汇总统计、生成序号和必要的选号条件'
 
-export function DeepSeekConsent({ instruction, range, verified, ordinary, withPreferences, allowDirect, onConfirm, onCancel }: Props) {
+export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, withPreferences, allowDirect, onConfirm, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const remember = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
@@ -52,6 +55,10 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
           {follow.edit && <p className="provider-edit">{describeEdit(follow.edit)}</p>}
         </div>}
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
+        {live && <>
+          <p>还会发送红球和值、跨度、奇偶、大小、三区、连号、重号和缺失情况的汇总，不发送逐期开奖。</p>
+          <VerifiedAnalysis rows={rows} verified={verified} preview />
+        </>}
         <p className="provider-rules">{rules ? '本次发送的选号条件为' + rules : '当前没有锁定或排除号码'}。未锁定的试选不发送。</p>
         <p>{follow ? '不发送其他对话、原提问、长期偏好或账号资料。' : '不发送历史对话、长期偏好或账号资料。'}
           {ordinary ? personal ? '本机保存提问标签、回复和选号条件，不存问题原文。' :
@@ -66,7 +73,7 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
       {personal && allowDirect && <label className="provider-direct">
         <input type="checkbox" ref={remember} />
         <span>本次对话中，后续「{prompts[instruction.action]}」直接发送给 DeepSeek，按次计费。
-          {asking && '会发送问题原文。'}关闭助手或切换对话后恢复确认。</span>
+          {asking && (live ? '会发送问题原文和对应范围的统计汇总。' : '会发送问题原文。')}关闭助手或切换对话后恢复确认。</span>
       </label>}
     </div>
     <div className="provider-actions">

@@ -2438,6 +2438,19 @@
             "title": "Action",
             "type": "string"
           },
+          "analysis_consent": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅 ask 确认发送本次红球形态汇总时为 true",
+            "title": "Analysis Consent"
+          },
           "context_id": {
             "anyOf": [
               {

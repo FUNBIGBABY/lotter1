@@ -5,6 +5,7 @@ import unicodedata
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .assistant_analysis import DrawAnalysis
     from .assistant_models import Candidate, DrawFrequencies
 
 
@@ -158,3 +159,151 @@ def validate_edit_description(text: str, original: "Candidate", updated: "Candid
         if ((source and source != colour) or (target and target != colour)
                 or (old and int(old) != before) or int(new) != after):
             raise ValueError("换球说明与候选不符")
+
+
+# Only a new, explicitly authorized analysis has enough facts for these
+# checks. Keep the persisted, question-free history readable as before.
+_SUMMARY_VALUE = r"(?:平均值?|均值|最高值?|最大值?|最低值?|最小值?)"
+_VALUE = r"(?:约为|大约|为|是|:|约|达|等于|为约)?"
+_DISTRIBUTION = re.compile(
+    rf"(?P<before>{_SUMMARY_VALUE})?(?:红球)?(?P<field>和值|跨度)(?:的)?"
+    rf"(?P<after>{_SUMMARY_VALUE})?{_VALUE}(?P<number>\d+(?:\.\d+)?)"
+)
+_RANGE = re.compile(rf"(和值|跨度)(?:的)?(?:范围|区间)?(?:在|介于|从)?{_VALUE}(\d+)(?:到|至|~|—|–|-|和)(\d+)")
+_RATIO = re.compile(
+    rf"(奇偶|单双|偶奇|大小|小大|三区|3区)(?:分布)?(?:比(?:例)?)?{_VALUE}(\d+)(?:比|:|/)(\d+)(?:(?:比|:|/)(\d+))?"
+)
+_EVENT = re.compile(
+    rf"(连号|重号)(?:的)?(?:期数|次数|期对数|出现|开出|共计|合计|有|共|为|:|了|的)*"
+    rf"(?P<count>{_COUNT})(?:/(?P<denominator>{_COUNT})|期|对|次)"
+)
+_EVENT_BEFORE = re.compile(rf"(?P<count>{_COUNT})(?:期|对)(?:含有|含|有|出现了?|开出)(连号|重号)")
+_SAMPLE_SIZE = re.compile(rf"(?:样本(?:数|量)?|(?<!未)(?:已)?核实)(?:了|为|有|共|只有|仅|:)*({_COUNT})期")
+_ADJACENT = re.compile(rf"(?:可比(?:较)?(?:的)?(?:相邻)?(?:期对数)?|可对比)(?:为|有|共|:)*({_COUNT})对")
+_HISTORY_FIELD = re.compile(
+    rf"(?:最近|近|过去|这)({_COUNT})期(?:内|中|的|里|,)*(?:红球)?(?:{_SUMMARY_VALUE})?"
+    r"(?:和值|跨度|奇偶|连号|重号|小大|大小|三区)"
+)
+_TARGET = re.compile(
+    rf"(?P<history>历史|样本|统计|({_COUNT})期)|(?P<old>原注|上一?[注组]|之前的号码|原号码|更换前|调整前)"
+    r"|(?P<new>这[一]?[注组]|本注|候选|新号码|新注|更换后|调整后)"
+)
+_ITEM = r"(?:红球|蓝球)?\d{1,2}号?"
+_GROUP = re.compile(rf"(?<!\d){_ITEM}(?:[、/,和与及]{_ITEM})*(?!\d)")
+_GROUP_COUNT = re.compile(
+    rf"(?:等)?\(?[各均皆都]?(?:(?:出现|开出|抽出|出过|频次|次数)(?:了|过|次数)?(?:为|是|:)?[各均]?)?"
+    rf"(?P<count>{_COUNT})次"
+)
+_ABSENT = re.compile(r"\(?[均皆都]?(?:从未|未曾|未|没有|没)(?:出现|开出|出|开)(?!连号|重号)")
+_RANK_BEFORE = re.compile(r"(最高|最多|最低|最少)(?:次数|频次|频率)?的?(?:红球|蓝球|号码)?(?:为|是|:)?$")
+_RANK_AFTER = re.compile(r"的?(?:出现|开出)?(?:次数|频次|频率)?(?:并列)?(最高|最多|最低|最少)")
+_OTHER_METRIC = re.compile(r"和值|跨度|连号|重号|奇偶|单双|大小|小大|三区|3区|比例|比值|期号|时间|时刻|均值")
+
+
+def _grouped_counts(compact: str, stats: "DrawFrequencies") -> None:
+    """A parenthesized or shared count must hold for every ball in its group."""
+    for sentence in re.split(r"[。!?;\n]", compact):
+        for group in _GROUP.finditer(sentence):
+            prefix, suffix = sentence[:group.start()], sentence[group.end():]
+            count, absent = _GROUP_COUNT.match(suffix), _ABSENT.match(suffix)
+            after = suffix[count.end():].removeprefix(")") if count else suffix
+            rank = _RANK_BEFORE.search(prefix) or _RANK_AFTER.match(after)
+            if not (count or absent or rank):
+                continue
+            # A nearby red-ball heading may also introduce sums, ratios
+            # or times. Never reinterpret those numbers as ball IDs.
+            if not group[0].startswith(("红球", "蓝球")):
+                clause = re.split(r"[,红蓝]", prefix)[-1]
+                if _OTHER_METRIC.search(clause) or re.search(r"\d[.:比~—–-]$", prefix):
+                    continue
+            colours = re.findall("红球|蓝球", prefix)
+            colour = colours[-1] if colours else None
+            for explicit, item in re.findall(r"(红球|蓝球)?(\d+)", group[0]):
+                colour = explicit or colour
+                if not colour:
+                    # Without a colour this may describe a different quantity.
+                    break
+                counts = stats.red_counts if colour == "红球" else stats.blue_counts
+                number = int(item)
+                extreme = max if rank and rank[1] in ("最高", "最多") else min
+                if rank and suffix.startswith("次"):
+                    # “频次最高为5次” describes the count itself.
+                    valid = number == extreme(counts)
+                else:
+                    valid = (1 <= number <= len(counts)
+                             and (not count or counts[number - 1] == _count(count["count"]))
+                             and (not absent or counts[number - 1] == 0)
+                             and (not rank or counts[number - 1] == extreme(counts)))
+                if not valid:
+                    raise ValueError("回答中的分组频次与核实数据不符")
+
+
+def validate_analysis(text: str, stats: "DrawFrequencies", data: "DrawAnalysis", candidate: "Candidate | None",
+                      previous: "Candidate | None") -> None:
+    """Verify common explicit claims, without treating candidate shapes as historical aggregates."""
+    compact = "".join(unicodedata.normalize("NFKC", text).split()).replace("∶", ":")
+    size = stats.sample_size
+    _grouped_counts(compact, stats)
+
+    def check(valid: bool) -> None:
+        if not valid:
+            raise ValueError("回答中的形态统计与本次核实数据不符")
+
+    def event(name: str, count: str, denominator: str | None = None) -> None:
+        expected, total = (data.consecutive, size) if name == "连号" else data.repeat
+        check(total > 0 and _count(count) == expected and (not denominator or _count(denominator) == total))
+
+    def ticket_at(start: int, *, six_balls: bool = False):
+        # A follow-up may describe the quoted pick, even when no new pick
+        # is requested. Explicit sample references always take precedence.
+        sentence = re.split("[。!?;]", compact[:start])[-1]
+        targets = list(_TARGET.finditer(sentence))
+        if not targets:
+            return (candidate or previous) if six_balls else None
+        if targets[-1]["history"]:
+            return None
+        return previous if targets[-1]["old"] else candidate or previous
+
+    check(not re.search(rf"遗漏(?:了|已|为|达|:)*{_COUNT}期", compact))
+    for count in _HISTORY_FIELD.findall(compact):
+        check(_count(count) in (size, size + data.skipped))
+    for count in _SAMPLE_SIZE.findall(compact):
+        check(_count(count) == size)
+    for count in re.findall(rf"(?:跳过|未核实)(?:了|有|共|:)*({_COUNT})期", compact):
+        check(_count(count) == data.skipped)
+    for count in re.findall(rf"断档(?:了|有|共|:)*({_COUNT})处", compact):
+        check(_count(count) == data.gaps)
+    for count in _ADJACENT.findall(compact):
+        check(_count(count) == data.repeat[1])
+    for match in _EVENT.finditer(compact):
+        event(match[1], match["count"], match["denominator"])
+    for match in _EVENT_BEFORE.finditer(compact):
+        if not _EVENT.match(compact, match.start(2)):
+            event(match[2], match["count"])
+    for field, low, high in _RANGE.findall(compact):
+        check((int(low), int(high)) == (data.sum if field == "和值" else data.span)[:2])
+    for match in _DISTRIBUTION.finditer(compact):
+        summary = data.sum if match["field"] == "和值" else data.span
+        which = match["before"] or match["after"]
+        if which:
+            index = 0 if which.startswith(("最低", "最小")) else 1 if which.startswith(("最高", "最大")) else 2
+            check(float(match["number"]) == summary[index])
+        elif ticket := ticket_at(match.start()):
+            check(float(match["number"]) == (sum(ticket.reds) if match["field"] == "和值"
+                                             else ticket.reds[-1] - ticket.reds[0]))
+    for match in _RATIO.finditer(compact):
+        name, a, b, c = match.groups()
+        values = (int(a), int(b), int(c)) if c else (int(a), int(b))
+        odd_even, small_large, zones = data.odd_even, data.small_large, data.zones
+        if ticket := ticket_at(match.start(), six_balls=sum(values) == 6):
+            reds = ticket.reds
+            odd = sum(ball % 2 for ball in reds)
+            small = sum(ball <= 16 for ball in reds)
+            odd_even, small_large = (odd, 6 - odd), (small, 6 - small)
+            zones = tuple(sum((ball - 1) // 11 == i for ball in reds) for i in range(3))
+        actual = {
+            "奇偶": odd_even, "单双": odd_even, "偶奇": odd_even[::-1],
+            "大小": small_large[::-1], "小大": small_large, "三区": zones, "3区": zones,
+        }[name]
+        check(len(actual) == len(values) and sum(values) > 0 and all(
+            a * sum(values) == b * sum(actual) for a, b in zip(actual, values)))
