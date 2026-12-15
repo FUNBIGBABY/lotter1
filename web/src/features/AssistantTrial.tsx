@@ -9,9 +9,10 @@ import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import { onceText, preferenceIntent, type Intent } from '../domain/preferences'
 import type { PanelProps } from './PreferencePanel'
-import type { Ticket } from '../domain/tickets'
+import { toTicket, type Ticket } from '../domain/tickets'
+import { trendQuery, type TrendQuery } from '../domain/trendQuery'
 import { quotaBlock, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
-import { AssistantChat, type Turn } from './AssistantChat'
+import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
 import { DeepSeekConsent } from './DeepSeekConsent'
 import { Numbers } from './Numbers'
 import './assistantTrial.css'
@@ -24,6 +25,7 @@ export type TrialProps = TrialContext & {
   clearReadOnlyRows: () => void
   paused: boolean
   history: readonly Draw[]
+  allHistory: readonly Draw[]
   saved: readonly Ticket[]
   rowLabel: string
   active: string | null
@@ -70,7 +72,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [open, setOpen] = useState(!!session?.startOpen)
   const [text, setText] = useState('')
   const [management, setManagement] = useState<Intent | null>(null)
-  const [turns, setTurns] = useState<Turn[]>([])
+  const [turns, setTurns] = useState<ChatEntry[]>([])
   // A new guest page or temporary thread must not inherit a previous signature.
   const [contextId] = useState(() => crypto.randomUUID())
   const [selected, setSelected] = useState<Reference | null>()
@@ -89,7 +91,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       // A revoked grant must not survive in quick results, editable rows or the
       // next request's draft. Unrelated temporary turns remain available.
       sender.current?.abort('preference-revoked')
-      setTurns(previous => previous.filter(turn => !turn.memory))
+      setTurns(previous => previous.filter(turn => 'local' in turn ? !turn.local.ticket : !turn.memory))
       props.clearReadOnlyRows()
     }
   }, [session?.temporary, authorized, props.clearReadOnlyRows])
@@ -163,7 +165,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       setNotice('试用状态或选号条件已变化，本次未发送。请重新核实。')
     }
   })
-  const last = turns.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
+  const messages = turns.filter((entry): entry is Turn => !('local' in entry))
+  const last = messages.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
   function place(turn: Turn) {
     if (paused || !turn.ticket) return
     const error = props.onPlace(turn.ticket, turn.instruction.draft, !!(session?.temporary && turn.memory))
@@ -172,14 +175,35 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   const intent = preferenceIntent(text, deepseek)
-  const localCommand = !sending && !!session?.preferences && !!intent &&
-    !['once', 'apply'].includes(intent.kind)
-  const available = [...session?.archived ?? [], ...turns].flatMap(({ reference }) =>
+  const thread = [...session?.archived ?? [], ...messages]
+  const available = thread.flatMap(({ reference }) =>
     reference?.issue === issue && reference.generation === generation ? [reference] : [])
+  const previous = thread.reduce<Ticket | null>((ticket, turn) =>
+    turn.ticket && (!turn.archived || (turn.archived.issue === issue && turn.archived.generation === generation))
+      ? turn.ticket : ticket, null)
+  // The full public window is only used in the browser. Provider calls below
+  // still use the chart range and never include stored tickets or query cards.
+  const lookup = text.trim() ? trendQuery(text, {
+    history, all: props.allHistory, current: toTicket(draft.pick), previous: selected === undefined ? previous : null,
+    selected: selected?.candidate, saved,
+  }) : undefined
+  const localCommand = !sending && ((!paused && lookup !== undefined) ||
+    (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   // null is an explicit decision to omit context from the current question.
-  const follow = deepseek && !intent && selected !== null
+  const follow = deepseek && !intent && !lookup && selected !== null
     ? followQuestion(text.trim(), draft, available, selected) : undefined
   const quote = deepseek && (typeof follow === 'object' ? follow.reference : selected || undefined)
+
+  function localResult(label: string, query: TrendQuery | string, typed = false) {
+    if (sending || paused || sender.current) return
+    if (typeof query === 'string') return setNotice(query)
+    setNotice('')
+    if (typed) {
+      setText('')
+      setSelected(undefined)
+    }
+    setTurns(items => [...items, { label, local: query }])
+  }
 
   function applyMemory(typed = false) {
     if (session?.memoryVersion == null) return setNotice(session?.temporary ? '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
@@ -189,6 +213,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
+    if (!command && lookup !== undefined) return localResult(line.trim(), lookup, true)
     if (!command && intent) {
       if (intent.kind === 'error') return setNotice(intent.message)
       if (intent.kind === 'once') line = intent.text
@@ -309,7 +334,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   const hint = reading ? '正在核实试用次数…' : sending ? '正在核实本次请求…'
-    : blocked ? blocked + '，仍可手选、随机补齐和存图。'
+    : blocked ? blocked + '，仍可手选、随机补齐、存图和查看本机统计。'
     : filled ? '已选齐六红一蓝。可加入号码单，或打开助手另选一组。'
     : '保留已选号码，避开排除球。成功补齐计 1 次。'
 
@@ -362,6 +387,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         },
       })}
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending)}
+      allHistory={props.allHistory} localPreview={typeof lookup === 'object'}
+      onStats={() => localResult('查看当前范围的走势统计', { kind: 'overview', rows: history })}
+      onCheck={ticket => localResult('这注号码在历史上出现过吗？', {
+        kind: 'overlap', ticket, rows: props.allHistory, source: '所选候选',
+      })}
       earlier={session?.earlier} temporary={session?.temporary}
       paused={paused} remaining={remaining} reload={reload} notice={notice} blocked={blocked}
       issue={issue} draft={draft} rowLabel={props.rowLabel} history={history} saved={saved}

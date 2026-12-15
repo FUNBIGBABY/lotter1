@@ -16,7 +16,7 @@ export function textProblem(text: string, limit = 256) {
   return ''
 }
 
-function periodCount(value: string) {
+export function periodCount(value: string) {
   if (/^\d+$/.test(value)) return Number(value)
   const digits = '零一二三四五六七八九'
   if (value === '一百' || value === '百') return 100

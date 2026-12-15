@@ -16,6 +16,8 @@
 
 **[I09 追问与换球](./ASSISTANT.md#followups)**　复用 `ask`。普通会话重新打开后可继续引用，游客和临时引用仅在本页有效。`tests.check_deepseek --case I09` 使用离线 HTTP 替身。`tests.check_questions --live follow` 使用固定演示数据，最多发起 3 次真实请求。
 
+**[I10 走势统计与历史查询](./ASSISTANT.md#trends)**　只用浏览器已加载的样本。查询不调 API，无新增服务、数据表或计次。复用 `--chat` 和 `--case I09` 离线联调，覆盖模拟与真实接口替身。
+
 **U03–U09 登录、选号、同步与导入**　[账号试用与验收](./ACCOUNT.md)使用单独的账号构建、模拟收件箱和隔离数据库。完整 OpenAPI 另外描述 `/auth/code`、`/auth/verify`、`/auth/register`、`/session` 及 `/me` 下的号码单、[历史查询与删除](./ACCOUNT.md#deletion)、变化游标、草稿、收藏、分析和[游客记录导入](./ACCOUNT.md#import)接口，包含[逐项结果与原请求重试](./ACCOUNT.md#retry)。账号路由仅在显式注入对应服务时开放。以下常规开发和游客服务不提供登录。
 
 **[U09 分阶段试用](./ACCOUNT.md#rollout)**　试用程序默认 `off`，在本机启动终端输入 `login`、`import` 或 `write`。`GET /api/v1/session` 返回当前阶段。暂停时隐藏身份和个人记录，保留退出能力。只有指定模拟邮箱可登录。运行 `--check-rollout` 和 `--check-boundaries` 可在临时数据库中核对恢复、回放和截止行为。

@@ -252,7 +252,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
             fromIssue={analysis.history[0].code} toIssue={analysis.history.at(-1)!.code}
             draft={picker.draft} paused={picker.blocked || !!session?.readonly || !!controls?.remote?.unavailable ||
               analysis.status === 'loading' || !!editor.tool}
-            history={analysis.history} saved={saved} rowLabel={rows.label} active={rows.active}
+            history={analysis.history} allHistory={history} saved={saved} rowLabel={rows.label} active={rows.active}
             changed={session?.assistantChanged} onRemove={() => {
               if (rows.active) rows.remove(rows.active)
               picker.changeMode('pick')

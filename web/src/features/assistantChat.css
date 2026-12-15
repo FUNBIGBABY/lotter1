@@ -33,7 +33,11 @@ dialog.assistant-chat {
   border-bottom: 1px solid #ede3da; color: #79665a; font-size: 12px;
 }
 .chat-context strong { color: #563e31; }
-.chat-context div { width: 100%; color: #9f461e; }
+.chat-context div { width: 100%; color: #9f461e; display: flex; align-items: center; gap: 6px; }
+.chat-context button {
+  background: #fff2e6; color: #93401a; border-radius: 9px; font-weight: 650;
+  gap: 4px; padding: 0 9px; min-height: 34px; margin-left: auto; flex-shrink: 0;
+}
 .chat-log {
   padding: 16px var(--chat-pad); overflow-y: auto; flex: 1; min-height: 136px;
   overflow-wrap: anywhere; overscroll-behavior: contain; scrollbar-width: thin;
@@ -140,6 +144,9 @@ dialog.assistant-chat {
   .assistant-summary h2 svg { display: block; }
   .assistant-result [role=img] { justify-content: center; }
   .assistant-current { font-size: 12px; }
+}
+@media (max-width: 394px) {
+  .chat-card-actions button { flex: 1 0 40%; }
 }
 @media (max-width: 360px) {
   dialog.assistant-chat { --chat-pad: 12px; }

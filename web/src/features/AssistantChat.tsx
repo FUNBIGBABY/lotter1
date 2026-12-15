@@ -7,7 +7,9 @@ import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import type { Ticket } from '../domain/tickets'
+import type { TrendQuery } from '../domain/trendQuery'
 import { Numbers } from './Numbers'
+import { LocalTrendCard } from './TrendExplorer'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
@@ -23,6 +25,8 @@ export type Turn = {
   reference?: Reference
 }
 
+export type ChatEntry = Turn | { label: string; local: TrendQuery }
+
 type Props = {
   mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
   generation: number
@@ -37,7 +41,11 @@ type Props = {
   draft: Draft
   history: readonly Draw[]
   saved: readonly Ticket[]
-  turns: readonly Turn[]
+  turns: readonly ChatEntry[]
+  allHistory: readonly Draw[]
+  localPreview: boolean
+  onStats: () => void
+  onCheck: (ticket: Ticket) => void
   pending: string
   remaining: string
   reload: ReactNode
@@ -106,6 +114,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
           <button className="primary" disabled={props.paused} onClick={() => props.onPlace(turn)}>放到图上</button>
           {!turn.archived && <button disabled={props.disabled} onClick={() => props.again(turn)}><RefreshCw size={13} />再生成</button>}
           <button aria-expanded={comparing} onClick={() => setComparing(!comparing)}>对比已存</button>
+          <button disabled={props.paused || !!props.pending} onClick={() => props.onCheck(ticket)}>查历史</button>
         </div>}
         {comparing && <p role="status">{compareTickets(props.saved, ticket)}</p>}
       </>}
@@ -153,7 +162,11 @@ export function AssistantChat(props: Props) {
       <div className="chat-context">
         <strong>第 {issue} 期</strong><span>当前 {history.length} 期</span>
         {!!history.length && <span>{history[0].code} – {history.at(-1)!.code}</span>}
-        <div>{rowLabel} · {summary}</div>
+        <div><span>{rowLabel} · {summary}</span>
+          <button type="button" disabled={props.paused || !!pending} onClick={props.onStats}>
+            <ChartNoAxesColumn size={15} />走势统计
+          </button>
+        </div>
       </div>
       <div ref={list} className="chat-log" role="log" aria-label="本页对话" tabIndex={0}>
         {props.earlier}
@@ -166,9 +179,12 @@ export function AssistantChat(props: Props) {
           <p>试试「保留红球 08、16，排除蓝球 05」。{props.navigation
             ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' : '账号保存选号指令和回复，本机比较不存档。'
             : '对话只在本页保留。'}</p>
+          <p>也可以问「近 30 期红球 08 遗漏了几期」。本机统计免费，不存档。</p>
           {props.mode === 'DeepSeek 试用' && <p>使用 DeepSeek 会产生 API 费用，每次发送前都会请你确认。比较只在本机完成。</p>}
         </div>}
-        {turns.map((turn, index) => <Reply key={index} turn={turn} props={replyProps} />)}
+        {turns.map((turn, index) => 'local' in turn
+          ? <LocalTrendCard key={index} label={turn.label} query={turn.local} history={history} all={props.allHistory} />
+          : <Reply key={index} turn={turn} props={replyProps} />)}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>
           <div className="chat-thinking" role="status">正在核实本次请求…</div>
         </article>}
@@ -176,7 +192,7 @@ export function AssistantChat(props: Props) {
       <form className="chat-compose" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
-          <span>成功请求计 1 次，比较免费</span>
+          <span>{props.localPreview ? '本机统计 · 不计次数' : '成功请求计 1 次，比较免费'}</span>
         </div>
         {(props.notice || props.blocked || props.paused) && <div className="chat-notice" role="status">
           {props.notice || props.blocked || '请先完成操作或核实当前期次。'}

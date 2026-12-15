@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
 import { questionPair, guestFollowUps } from './check-conversations.mjs'
+import { checkLocalTrends, checkPendingDraw } from './check-trend-queries.mjs'
 
 const [engine, origin, mode] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -134,6 +135,7 @@ async function exercise(mobile) {
   await expect(candidates(page)).toHaveCount(0)
   await expect(saved(page)).toHaveCount(0)
   await shot('chat')
+  await checkLocalTrends(page, shot)
   await button(cards(page).last(), '放到图上').click()
   await expect(chat(page)).toHaveCount(0)
   await expect(chosen(candidates(page))).toHaveText(second)
@@ -247,6 +249,9 @@ async function rollover(page) {
   await expect(chosen(row(page))).toHaveCount(7)
   const newDraft = await chosen(row(page)).allTextContents()
   await expect(page.getByTestId('forecast-line')).toHaveCount(0)
+  await open(page)
+  await checkPendingDraw(page, newDraft)
+  await button(chat(page), '关闭助手').click()
   await page.getByTestId('past-open').click()
   await expect(page.getByTestId('past-ticket')).toHaveCount(2)
   await expect(page.getByTestId('past-draft').locator('.ball')).toHaveText('02')

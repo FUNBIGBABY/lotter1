@@ -2,6 +2,7 @@
 import { expect } from '@playwright/test'
 import { replay } from './check-boundaries.mjs'
 import { synced } from './check-sync.mjs'
+import { checkLocalOverlap, checkLocalTrends } from './check-trend-queries.mjs'
 
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const chat = p => p.getByRole('dialog', { name: '拾彩选号助手', exact: true })
@@ -247,6 +248,8 @@ export async function guestFollowUps(page, shot) {
   const contextId = await pickAndFollow(page, 'guest')
   await shot('counts')
   await editPair(page, 'guest', shot, contextId)
+  await checkLocalTrends(page, shot)
+  await checkLocalOverlap(page, 3, shot)
 }
 
 export async function checkFollowUps({ device, login, logout, fixture, shot, refresh }) {
@@ -254,7 +257,9 @@ export async function checkFollowUps({ device, login, logout, fixture, shot, ref
   await login(desk, 'alice', true)
   await open(desk)
   await pickAndFollow(desk, 'ordinary')
+  await checkLocalOverlap(desk, 4)
   await button(chat(desk), '新建对话').click()
+  await expect(chat(desk).locator('.trend-local')).toHaveCount(0)
   await blockedEdit(desk, redQuestion, '没有可引用的候选号')
   await close(desk)
   await logout(desk)
@@ -265,11 +270,13 @@ export async function checkFollowUps({ device, login, logout, fixture, shot, ref
   await open(phone)
   await resume(phone, 1)
   await expect(chat(phone).locator('.chat-user')).toHaveText(['自然语言提问', '自然语言提问'])
+  await expect(chat(phone).locator('.trend-local')).toHaveCount(0)
   await editPair(phone, 'ordinary', name => shot(phone, 'phone-' + name))
   await button(chat(phone), '临时对话').click()
   await expect(button(chat(phone), '结束临时对话')).toBeVisible()
   await blockedEdit(phone, redQuestion, '没有可引用的候选号')
   await pickAndFollow(phone, 'temporary')
+  await checkLocalOverlap(phone, 4)
   // A follow-up on a plain answer must not smuggle in the older ticket.
   const dialog = phone.getByRole('dialog', { name: '确认本次 DeepSeek 请求' })
   await input(phone).fill('可以再详细解释一下吗？')
