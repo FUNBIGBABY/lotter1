@@ -3,8 +3,9 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
+import { questionPair } from './check-conversations.mjs'
 
-const [engine, origin] = process.argv.slice(2)
+const [engine, origin, mode] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
   throw new Error('Run through tests.check_assistant --chat')
 }
@@ -103,6 +104,16 @@ async function exercise(mobile) {
   await expect(chosen(row(page))).toHaveText(manual)
   await open(page)
   await expect(chat(page)).toContainText('当前 20 期')
+  if (mode === '--provider') {
+    await questionPair(page, 'guest', label => shot('question-' + label))
+    expect(requests).toHaveLength(2)
+    await button(cards(page), '放到图上').click()
+    await expect(chosen(candidates(page))).toHaveText(['01', '02', '03', '04', '05', '06', '01'])
+    await expect(chosen(row(page))).toHaveText(manual)
+    await expect(saved(page)).toHaveCount(0)
+    await page.close()
+    return
+  }
   await button(chat(page), '分析当前走势').click()
   await expect(chat(page)).toContainText('20 期已核实开奖')
   expect(requests[0]).toMatchObject({ action: 'analyze', draft: null, from_issue: '2026122', to_issue: '2026141' })

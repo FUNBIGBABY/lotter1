@@ -34,6 +34,123 @@ async function resume(p, count) {
   await expect(cards(p)).toHaveCount(count)
 }
 
+// I08. Only tests.check_deepseek --case I08 runs these fixed offline questions.
+const pickQuestion = '你可以根据过去10期中奖走势为我生成一期吗'
+const whyQuestion = '为什么最近5期的频次不能预测下一期？'
+const temporaryQuestion = '过去7期中出现次数多的球一定会再开吗？'
+const answers = ['这注红球的奇数和偶数各有三个', '每次开奖相互独立', '短期内出现较多']
+const sample = ['01', '02', '03', '04', '05', '06', '01']
+
+async function ask(p, mode, question, size, answer, shot) {
+  const requests = []
+  const watch = req => {
+    if (req.url().endsWith('/suggest')) requests.push(req.postDataJSON())
+  }
+  p.on('request', watch)
+  const dialog = p.getByRole('dialog', { name: '确认本次 DeepSeek 请求' })
+  const from = String(2026142 - size)
+  const range = from + ' – 2026141'
+  await input(p).fill(question)
+  await submit(p)
+  await expect(dialog.locator('.provider-question')).toHaveText(question)
+  await expect(dialog).toContainText('自然语言提问 · ' + range)
+  await expect(dialog).toContainText(size + ' 期已核实样本')
+  await expect(dialog).toContainText('不发送历史对话、长期偏好或账号资料')
+  await expect(dialog).toContainText(mode === 'ordinary' ? '不存问题原文' : '本次问答不存入账号历史')
+  await expect(dialog).toContainText('API 费用')
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth)).toBe(true)
+  if (shot) {
+    await shot('consent')
+    await button(dialog, '取消').click()
+    await expect(dialog).toHaveCount(0)
+    await expect(input(p)).toHaveValue(question)
+    await submit(p)
+    await expect(dialog.locator('.provider-question')).toHaveText(question)
+  }
+  expect(requests).toHaveLength(0)
+  await button(dialog, '确认发送').click()
+  const reply = chat(p).locator('.chat-reply').last()
+  await expect(reply.locator('.chat-answer')).toContainText(answer)
+  await expect(reply.locator('.chat-meta')).toHaveText('DeepSeek · 提问 · ' + range)
+  await expect(reply.locator('.chat-stats b')).toHaveCount(49)
+  await expect(input(p)).toHaveValue('')
+  await expect(chat(p).locator('.chat-user').last()).toHaveText(question)
+  await expect(button(chat(p), '刷新额度')).toBeEnabled()
+  expect(requests).toHaveLength(1)
+  p.off('request', watch)
+  const [sent] = requests
+  const data = mode === 'guest' ? sent : sent.suggestion
+  expect(data).toMatchObject({
+    action: 'ask', provider_consent: 'deepseek', question_consent: true,
+    from_issue: from, to_issue: '2026141', message: question,
+  })
+  expect(data.draft.pick).toEqual({ reds: [], blue: null })
+  if (mode !== 'guest') {
+    expect(sent.mode).toBe(mode)
+    expect(sent).not.toHaveProperty('memory_version')
+    expect(sent).not.toHaveProperty('temporary_grant')
+  }
+  if (question === pickQuestion) {
+    await expect(reply.locator('.ball')).toHaveText(sample)
+    await expect(button(reply, '放到图上')).toBeEnabled()
+  } else {
+    await expect(reply.locator('.numbers, .chat-card-actions')).toHaveCount(0)
+  }
+  if (shot) await shot('answer')
+}
+
+export async function questionPair(p, mode, shot) {
+  await expect(chat(p)).toContainText('今日剩余 20 次')
+  await input(p).fill('给 me@example.invalid 选号')
+  await submit(p)
+  await expect(chat(p)).toContainText('请移除个人信息')
+  await input(p).fill('帮我按最近30期生成一注')
+  await submit(p)
+  await expect(chat(p)).toContainText('请调整期数或扩大走势范围')
+  await ask(p, mode, pickQuestion, 10, answers[0], shot)
+  await expect(chat(p)).toContainText('今日剩余 19 次')
+  await button(cards(p), '再生成').click()
+  const dialog = p.getByRole('dialog', { name: '确认本次 DeepSeek 请求' })
+  await expect(dialog.locator('.provider-question')).toHaveText(pickQuestion)
+  await button(dialog, '取消').click()
+  await expect(dialog).toHaveCount(0)
+  await ask(p, mode, whyQuestion, 5, answers[1])
+  await expect(chat(p)).toContainText('今日剩余 18 次')
+  await expect(cards(p)).toHaveCount(1)
+  await shot('text')
+}
+
+export async function checkQuestions({ device, login, logout, fixture, shot }) {
+  const desk = await device(1366)
+  await login(desk, 'alice', true)
+  await open(desk)
+  await questionPair(desk, 'ordinary', name => shot(desk, 'desktop-' + name))
+  await close(desk)
+  await logout(desk)
+
+  await fixture('resend')
+  const phone = await device(360)
+  await login(phone, 'alice', false)
+  await open(phone)
+  await resume(phone, 1)
+  await expect(chat(phone).locator('.chat-user')).toHaveText(['自然语言提问', '自然语言提问'])
+  await expect(chat(phone).locator('.chat-answer')).toContainText(answers.slice(0, 2))
+  await expect(cards(phone).locator('.ball')).toHaveText(sample)
+  await expect(chat(phone)).not.toContainText(pickQuestion)
+  await expect(chat(phone)).not.toContainText(whyQuestion)
+  await shot(phone, 'phone-history')
+  await button(chat(phone), '临时对话').click()
+  await expect(button(chat(phone), '结束临时对话')).toBeVisible()
+  await ask(phone, 'temporary', temporaryQuestion, 7, answers[2], name => shot(phone, 'phone-' + name))
+  await expect(chat(phone)).toContainText('今日剩余 17 次')
+  await button(chat(phone), '结束临时对话').click()
+  await expect(button(chat(phone), '临时对话')).toBeVisible()
+  await expect(chat(phone)).not.toContainText(temporaryQuestion)
+  await expect(chat(phone)).not.toContainText(answers[2])
+  await close(phone)
+  await logout(phone)
+}
+
 // I07-B. Only the dedicated driver enables this scenario. One structured request.
 export async function checkProvider({ device, login, ready, shot, fixture, logout, refresh }) {
   const p = await device(375)

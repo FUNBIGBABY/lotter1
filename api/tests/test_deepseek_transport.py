@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -90,6 +91,60 @@ async def test_fixed_request_and_validated_reply_without_original_text(action, n
     budget.settle.assert_called_once_with(12, prompt_tokens=221, completion_tokens=116,
                                           cached_tokens=18, status="success")
     assert KEY not in repr(target) + caplog.text and PRIVATE not in str(reply) + caplog.text
+
+
+@pytest.mark.parametrize("question, candidate", [
+    ("你可以根据过去10期中奖走势为我生成一期吗", {"reds": [2, 5, 8, 14, 24, 32], "blue": 6}),
+    ("选号能从历史次数看出什么？", None),
+])
+async def test_question_uses_its_own_prompt_and_only_local_statistics(network, budget, caplog, question, candidate):
+    ctx = replace(context("suggest"), action="ask", question=question)
+    answer = "兼顾不同区间的号码。" if candidate else "历史次数仅描述所选范围。"
+    raw = dict(answer=answer, candidate=candidate)
+    network.return_value = httpx.Response(200, json=envelope(raw))
+    reply = await ProviderAdapter(DeepSeekTransport(KEY, budget)).generate(ctx)
+    assert reply == raw | {"statistics": ctx.frequencies().model_dump()}
+    network.assert_awaited_once()
+    system, user = json.loads(network.await_args.args[0].content)["messages"]
+    assert system == {"role": "system", "content": deepseek_transport.QUESTION_PROMPT}
+    assert "JSON" in system["content"] and question not in system["content"]
+    assert user == {"role": "user", "content": _request(ctx).decode()}
+    assert question not in caplog.text and answer not in caplog.text
+    budget.reserve.assert_called_once()
+    budget.settle.assert_called_once_with(12, prompt_tokens=221, completion_tokens=116,
+                                          cached_tokens=18, status="success")
+
+
+async def test_question_checks_before_reservation_even_if_adapter_is_bypassed(network, budget, monkeypatch):
+    ctx = replace(context("suggest"), action="ask", question="如何看待走势？")
+    data = json.loads(_request(ctx))
+    transport = DeepSeekTransport(KEY, budget)
+    for altered in ({"question": ""}, {"question": 42}, {"question": "我" * 257}, {"question": "test@example.org"},
+                    {"history": []}, {"action": "suggest"}, {"question": " 如何看待走势？"}):
+        with pytest.raises(Declined):
+            await transport(_encode(data | altered), max_output_tokens=512)
+    monkeypatch.setattr(deepseek_transport, "QUESTION_PROMPT", "问" * 670)
+    with pytest.raises(Declined):
+        await transport(_request(ctx), max_output_tokens=512)
+    network.assert_not_awaited()
+    budget.reserve.assert_not_called()
+
+
+@pytest.mark.parametrize("raw", [
+    {"answer": "不包含候选字段。"},
+    {"answer": "答复", "candidate": None, "statistics": {}},
+    {"answer": "红球05开出999次。", "candidate": None},
+    {"answer": "不含锁定号码", "candidate": {"reds": [2, 5, 7, 14, 24, 32], "blue": 6}},
+    {"answer": "包含排除号码", "candidate": {"reds": [2, 5, 8, 14, 24, 32], "blue": 4}},
+    {"answer": "https://example.org", "candidate": None},
+])
+async def test_question_rejects_untrusted_content_without_refunding_known_usage(network, budget, raw):
+    ctx = replace(context("suggest"), action="ask", question="帮我选号")
+    network.return_value = httpx.Response(200, json=envelope(raw))
+    reply = await ProviderAdapter(DeepSeekTransport(KEY, budget)).generate(ctx)
+    assert reply is None
+    budget.settle.assert_called_once_with(12, prompt_tokens=221, completion_tokens=116,
+                                          cached_tokens=18, status="failed")
 
 
 async def test_fail_closed_before_reservation(network, budget, monkeypatch):

@@ -91,10 +91,11 @@ class AssistantService:
         live = runtime.deepseek_budget is not None
         if live:
             # Browser consent is per request. A stale mock page must never spend a real trial slot.
-            if (data.provider_consent != "deepseek" or data.message or request.url.hostname != "127.0.0.1"
+            if (data.provider_consent != "deepseek" or (data.action == "ask") != bool(data.message)
+                    or (data.action == "ask") != bool(data.question_consent) or request.url.hostname != "127.0.0.1"
                     or request.headers.getlist("origin") != [f"http://{request.url.netloc}"]):
                 raise ApiError(422, "INVALID_QUERY", "请在本机页面核对并确认本次 DeepSeek 发送范围")
-        elif data.provider_consent is not None:
+        elif data.provider_consent is not None or data.action == "ask":
             raise ApiError(422, "INVALID_QUERY", "助手模式已变更，请刷新额度")
         epoch = runtime.epoch
 
@@ -127,7 +128,8 @@ class AssistantService:
                 request_id=request.state.request_id, source=self.source, generation=data.generation,
                 issue=data.issue, from_issue=data.from_issue, to_issue=data.to_issue,
                 draft_version=data.draft_version, action=data.action, simulated=not live,
-                statistics=context.frequencies(), candidate=candidate, explanation=explain(context, simulated=not live),
+                statistics=context.frequencies(), candidate=candidate,
+                explanation=raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live),
             )
             state = "success"
         except Unbilled:

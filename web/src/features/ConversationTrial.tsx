@@ -198,7 +198,7 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
       : <PreferencePanel {...panel} memory={memory} />,
     suggest: async (input, signal) => {
       if (thread.temporary) access.hideDetails()
-      const rules = input.action === 'analyze' ? undefined : saved
+      const rules = input.action === 'complete' || input.action === 'suggest' ? saved : undefined
       const submit = (confirmed = false) => sendTurn(csrf, thread, input, signal, rules, confirmed)
       const { conversation, result, note } = await submit()
         .catch(error => {

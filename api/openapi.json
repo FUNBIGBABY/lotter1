@@ -474,7 +474,7 @@
           },
           "suggestion": {
             "$ref": "#/components/schemas/SuggestionInput",
-            "description": "message 留空。仅 analyze 的 draft 为 null，suggest 的 pick 与 locked 必须相同"
+            "description": "仅 ask 双重确认后填写 message。仅 analyze 的 draft 为 null，suggest 和 ask 的 pick 与 locked 必须相同"
           },
           "temporary_grant": {
             "anyOf": [
@@ -2201,7 +2201,8 @@
             "enum": [
               "complete",
               "suggest",
-              "analyze"
+              "analyze",
+              "ask"
             ],
             "title": "Action",
             "type": "string"
@@ -2257,6 +2258,18 @@
             "description": "仅确认本次 DeepSeek 请求后填写",
             "title": "Provider Consent"
           },
+          "question_consent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅 ask 确认发送本次问题原文时为 true",
+            "title": "Question Consent"
+          },
           "to_issue": {
             "pattern": "^[0-9]+$",
             "title": "To Issue",
@@ -2289,7 +2302,8 @@
             "enum": [
               "complete",
               "suggest",
-              "analyze"
+              "analyze",
+              "ask"
             ],
             "title": "Action",
             "type": "string"

@@ -1,9 +1,11 @@
 import { AccountError, accountRequest } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
+import { prompts } from '../domain/assistantCommands'
+import { textProblem } from '../domain/assistantQuestion'
 import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
-import { checkedQuota, explain, providerError, verifyCandidate } from './assistantTrialApi'
+import { checkedCard, checkedQuota, providerError } from './assistantTrialApi'
 import type { Turn } from './AssistantChat'
 import { MemoryError, memoryNote, type Memory, type TemporaryMemory } from './preferenceApi'
 
@@ -45,17 +47,20 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
   memory?: Memory | TemporaryMemory, confirmLocked = false) {
   const { temporary, current } = target
   check(!temporary || !current)
+  const deepseek = input.provider_consent === 'deepseek'
+  const asking = input.action === 'ask'
+  check(asking ? deepseek && input.question_consent === true && !textProblem(input.message) &&
+    input.message === input.message.trim() : input.question_consent == null)
   const grant = memory && 'temporary_grant' in memory ? memory.temporary_grant : undefined
-  check(!memory || (memory.enabled && temporary === !!grant && input.action !== 'analyze'))
+  check(!memory || (memory.enabled && temporary === !!grant && input.action !== 'analyze' && !asking))
   check(!confirmLocked || memory)
   const body: Omit<Api['ConversationInput'], 'confirm_locked'> & { confirm_locked?: boolean } = {
     mode: temporary ? 'temporary' : 'ordinary', conversation_id: current?.id ?? null,
-    base_version: current?.version ?? 0, suggestion: { ...input, message: '' },
+    base_version: current?.version ?? 0, suggestion: asking ? input : { ...input, message: '' },
     ...(memory && { memory_version: memory.version }),
     ...(grant && { temporary_grant: grant }),
     ...(memory && confirmLocked && { confirm_locked: true }),
   }
-  const deepseek = input.provider_consent === 'deepseek'
   const turnError = (code?: string) => {
     if (code?.startsWith('MEMORY_') || (grant && (code === 'SESSION_CHANGED' || code === 'PREFERENCE_UNAVAILABLE'))) {
       return new MemoryError(code)
@@ -96,26 +101,29 @@ export async function deleteConversation(csrf: string, item: Conversation, signa
 // Old results are snapshots. Do not reinterpret them with today's range, draft or issue.
 function restoreTurn({ suggestion, result, label, version, memory }: Api['ConversationTurn']): Turn {
   const { issue, generation, from_issue, to_issue, action, draft } = suggestion
+  const asking = action === 'ask'
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
-    suggestion.provider_consent == null && suggestion.message === '' &&
+    suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.message === '' &&
     typeof result.simulated === 'boolean' && result.source === 'sample' && result.issue === issue &&
     result.generation === generation && result.from_issue === from_issue && result.to_issue === to_issue &&
     result.action === action && result.draft_version === suggestion.draft_version &&
-    ['analyze', 'suggest', 'complete'].includes(action) && (action === 'analyze') === (draft === null))
+    ['analyze', 'suggest', 'complete', 'ask'].includes(action) && (action === 'analyze') === (draft === null) &&
+    (!asking || (label === prompts.ask && !memory)))
   const rules = draft ? { ...draft, origin: 'manual' as const } : createHistory().present
   check(validDraft(rules))
   const { sample_size: size, red_counts: reds, blue_counts: blues } = result.statistics
   const counts = (values: number[], length: number, total: number) => Array.isArray(values) && values.length === length &&
     values.every(n => Number.isSafeInteger(n) && n >= 0 && n <= size) && values.reduce((a, b) => a + b, 0) === total
-  check(Number.isSafeInteger(size) && size >= (action === 'analyze' ? 1 : 0) && size <= 100 &&
+  check(Number.isSafeInteger(size) && size >= (action === 'analyze' || asking ? 1 : 0) && size <= 100 &&
     counts(reds, 33, size * 6) && counts(blues, 16, size))
+  const { ticket, explanation } = checkedCard(suggestion, result)
   return {
     instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
-    archived: { issue, generation, version }, ticket: verifyCandidate(result.candidate, draft),
+    archived: { issue, generation, version }, ticket,
     memory: memory ? memoryNote(memory, result.candidate) : undefined,
-    simulated: result.simulated, answer: explain(suggestion, result.statistics, result.simulated),
-    statistics: action === 'analyze' ? result.statistics : undefined,
+    simulated: result.simulated, answer: explanation,
+    statistics: action === 'analyze' || asking ? result.statistics : undefined,
   }
 }
 

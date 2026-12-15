@@ -4,10 +4,11 @@ import type { Draft } from './picker'
 import type { Ticket } from './tickets'
 
 export type Command = 'complete' | 'suggest' | 'analyze' | 'compare'
-export const prompts: Record<Command, string> = {
+export type Instruction = { action: Command | 'ask'; draft: Draft; label: string; birthday?: string }
+export const prompts: Record<Instruction['action'], string> = {
   complete: '保留已选并补齐', suggest: '另选一组', analyze: '分析当前走势', compare: '比较已存方案',
+  ask: '自然语言提问',
 }
-export type Instruction = { action: Command; draft: Draft; label: string; birthday?: string }
 
 const sorted = (values: readonly number[]) => [...new Set(values)].sort((a, b) => a - b)
 const list = (values: readonly number[]) => values.map(digits).join('、')
@@ -18,15 +19,15 @@ export function describe(pick: Selection) {
 
 export function constraints({ action, draft }: Instruction) {
   const { pick, locked, excluded } = draft
-  const keep = describe(action === 'suggest' ? locked : pick)
+  const keep = describe(action === 'complete' ? pick : locked)
   const skip = [excluded.reds.length ? '红球 ' + list(excluded.reds) : '',
     excluded.blues.length ? '蓝球 ' + list(excluded.blues) : ''].filter(Boolean).join('，')
   return [keep && '保留' + keep, skip && '排除' + skip].filter(Boolean).join('。')
 }
 
-// Local, deliberately narrow grammar. Never silently spend a turn on an
-// unrecognized instruction, and never forward a date or the original input.
-export function interpret(text: string, draft: Draft): Instruction | string {
+// Explicit commands and birthdays stay local. A free question still needs
+// a separate preview and consent before the original text can leave the page.
+export function interpret(text: string, draft: Draft, allowQuestions = false): Instruction | string {
   const line = text.normalize('NFKC').trim().replace(/^(请帮我|请|帮我)\s*/, '').replace(/[。!！?？]+$/, '')
   const direct: [Command, RegExp][] = [
     ['analyze', /^(分析|看看|统计)(当前|最近|这|这一|最近这一|所选)?(一段|段|走势|段走势|范围|开奖|次数|历史|开出次数)?$/],
@@ -59,7 +60,8 @@ export function interpret(text: string, draft: Draft): Instruction | string {
   let rest = cleaned
   while (rest) {
     const match = rest.match(/^(保留|带上|喜欢|排除|不要|避开)\s*(红球?|蓝球?)?\s*(\d{1,2}(?:[\s,、和]+[0-9]{1,2})*)(?=$|[\s,、])/)
-    if (!match) return '请使用下方快捷指令，也可输入「保留红球 08、16，排除蓝球 05」。'
+    if (!match) return allowQuestions ? { action: 'ask', draft, label: text.trim() }
+      : '请使用下方快捷指令，也可输入「保留红球 08、16，排除蓝球 05」。'
     const values = match[3].split(/[\s,、和]+/).map(Number)
     const red = !match[2]?.startsWith('蓝')
     if (values.some(n => n < 1 || n > (red ? 33 : 16))) return red ? '红球范围为 01–33。' : '蓝球范围为 01–16。'

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
+import { questionHistory } from '../domain/assistantQuestion'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -52,6 +53,8 @@ type Confirmation = {
   guestHint: string
   quota: Quota
   version: number
+  range: string
+  verified: number
 }
 
 export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
@@ -164,7 +167,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (!error) setOpen(false)
   }
 
-  const intent = preferenceIntent(text)
+  const intent = preferenceIntent(text, deepseek)
   const localCommand = !sending && !!session?.preferences && !!intent &&
     !['once', 'apply'].includes(intent.kind)
 
@@ -204,7 +207,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         return setNotice(session?.temporary ? '临时对话不读写长期偏好。可以开启「本次使用已有偏好」临时只读。' : '请先登录并开启偏好记忆。')
       }
     }
-    const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(line, draft)
+    const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(line, draft, deepseek)
     if (typeof instruction === 'string') return setNotice(instruction)
     if ('birthday' in instruction && instruction.birthday) {
       setText(instruction.label)
@@ -218,7 +221,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (sender.current || paused) return
     const { action, label } = instruction
     const version = revision.current
-    const context = { instruction, version, range: fromIssue + ' – ' + toIssue }
+    if (!history.length || history[0].code !== fromIssue || history.at(-1)?.code !== toIssue) {
+      return setNotice('走势范围已变化，请重新选择。')
+    }
+    const asking = action === 'ask'
+    const rows = asking ? questionHistory(label, history) : history
+    if (typeof rows === 'string') return setNotice(rows)
+    const first = rows[0].code, last = rows.at(-1)!.code
+    const context = { instruction, version, range: first + ' – ' + last }
     if (action === 'compare') {
       if (typed) setText('')
       setNotice('')
@@ -229,7 +239,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     const error = needsChange(instruction)
     if (error) return setNotice(error)
     if (deepseek && !consent) {
-      setConfirmation({ instruction, typed, guestHint, quota, version })
+      setConfirmation({ instruction, typed, guestHint, quota, version, range: context.range,
+        verified: rows.filter(row => row.resultState === 'verified').length })
       return
     }
     const controller = new AbortController()
@@ -239,8 +250,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     setNotice('')
     const timer = window.setTimeout(() => controller.abort(), deepseek ? 30000 : 15000)
     try {
-      const result = await requestSuggestion({ issue, generation, fromIssue, toIssue, draft: instruction.draft },
-        version, action, { quota, consent }, variant.current, history, controller.signal, session?.suggest)
+      const result = await requestSuggestion({ issue, generation, fromIssue: first, toIssue: last, draft: instruction.draft },
+        version, action, { quota, consent, question: asking ? label : undefined },
+        variant.current, rows, controller.signal, session?.suggest)
       if (sender.current !== controller || controller.signal.aborted) return
       if (revision.current !== version) {
         setNotice('试选或走势范围已变化，本次结果未展示。')
@@ -250,7 +262,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       if (typed) setText(current => current === text ? '' : current)
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated,
-        statistics: action === 'analyze' ? result.statistics : undefined }])
+        statistics: action === 'analyze' || asking ? result.statistics : undefined }])
     } catch (error) {
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
         setNotice(error instanceof TrialError || error instanceof AccountError
@@ -328,10 +340,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       onSubmit={submit} onPlace={place} onClose={() => { setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
-        void send({ ...turn.instruction, label: '按这组规则再生成' })
+        void send(turn.instruction.action === 'ask' ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
       }} />}
-    {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={fromIssue + ' – ' + toIssue}
-      withPreferences={session?.memoryVersion != null && confirmation.instruction.action !== 'analyze'}
+    {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={confirmation.range}
+      verified={confirmation.verified} ordinary={!!session && !session.temporary}
+      withPreferences={session?.memoryVersion != null && ['complete', 'suggest'].includes(confirmation.instruction.action)}
       onCancel={() => setConfirmation(null)}
       onConfirm={() => {
         setConfirmation(null)

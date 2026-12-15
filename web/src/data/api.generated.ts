@@ -648,7 +648,7 @@ export interface components {
              * @enum {string}
              */
             mode: "ordinary" | "temporary";
-            /** @description message 留空。仅 analyze 的 draft 为 null，suggest 的 pick 与 locked 必须相同 */
+            /** @description 仅 ask 双重确认后填写 message。仅 analyze 的 draft 为 null，suggest 和 ask 的 pick 与 locked 必须相同 */
             suggestion: components["schemas"]["SuggestionInput"];
             /**
              * Temporary Grant
@@ -1277,7 +1277,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "complete" | "suggest" | "analyze";
+            action: "complete" | "suggest" | "analyze" | "ask";
             draft: components["schemas"]["SuggestionDraft"] | null;
             /** Draft Version */
             draft_version: number;
@@ -1297,6 +1297,11 @@ export interface components {
              * @description 仅确认本次 DeepSeek 请求后填写
              */
             provider_consent?: "deepseek" | null;
+            /**
+             * Question Consent
+             * @description 仅 ask 确认发送本次问题原文时为 true
+             */
+            question_consent?: boolean | null;
             /** To Issue */
             to_issue: string;
             /**
@@ -1311,7 +1316,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "complete" | "suggest" | "analyze";
+            action: "complete" | "suggest" | "analyze" | "ask";
             candidate: components["schemas"]["Candidate"] | null;
             /** Draft Version */
             draft_version: number;

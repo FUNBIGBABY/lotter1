@@ -47,6 +47,8 @@ def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False
                     # the assistant. No control route is exposed to the page.
                     script = "check-chat.mjs" if chat else "check-assistant-operations.mjs"
                     phases = ("waiting", "published") if chat else ("pause", "resume") * 2
+                    if chat and provider:
+                        phases = ()  # I08 uses a fixed sample throughout.
                     with subprocess.Popen(["node", "scripts/" + script, browser, origin] + (["--provider"] if provider else []),
                                           cwd=API.parent / "web", text=True,
                                           stdout=subprocess.PIPE, stdin=subprocess.PIPE) as proc:
@@ -81,6 +83,11 @@ def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False
                 if totals != ((2, 2, 2, 2, 2, 0) if provider else (4, 2, 4, 8, 4, 0)):
                     raise RuntimeError(f"Unexpected pause/resume accounting totals: {totals}")
                 print(f"{browser} OK: A07, 2 guests, 2 five-ticket PNGs, {totals[0]} completed, 2 disabled, 0 messages")
+                return
+            if chat and provider:
+                if totals != (4, 2, 4, 4, 4, 0):
+                    raise RuntimeError(f"Unexpected question accounting totals: {totals}")
+                print(f"{browser} OK: I08, 2 guests, 4 offline questions, 0 stored messages")
                 return
             if chat:
                 n = totals[0]

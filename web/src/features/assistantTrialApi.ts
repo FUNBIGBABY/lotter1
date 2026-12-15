@@ -1,5 +1,6 @@
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
+import { textProblem } from '../domain/assistantQuestion'
 import { countHits, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -7,7 +8,7 @@ import { toTicket, type Ticket } from '../domain/tickets'
 
 type Api = components['schemas']
 export type Quota = Api['AssistantQuota']
-type Authorization = { quota: Quota; consent?: 'deepseek' }
+type Authorization = { quota: Quota; consent?: 'deepseek'; question?: string }
 export type AssistantAction = Api['SuggestionInput']['action']
 export type TrialContext = {
   issue: string; generation: number; fromIssue: string; toIssue: string; draft: Draft
@@ -65,7 +66,7 @@ function matchesNumbers(received: number[], expected: readonly number[]) {
     expected.every((n, i) => received[i] === n)
 }
 
-export function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['SuggestionDraft'] | null): Ticket | null {
+function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['SuggestionDraft'] | null): Ticket | null {
   if (!draft && candidate === null) return null
   const ticket = candidate && toTicket(candidate)
   if (!draft || !candidate || !ticket || Object.keys(candidate).length !== 2 ||
@@ -78,7 +79,7 @@ export function verifyCandidate(candidate: Api['Candidate'] | null, draft: Api['
   return ticket
 }
 
-export function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], simulated: boolean) {
+function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], simulated: boolean) {
   const caution = '开奖具有随机性，历史次数不代表未来概率。'
   if (!input.draft) {
     const top = (counts: number[]) => {
@@ -93,6 +94,21 @@ export function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequenci
   if (!kept) return simulated ? '其余号码按固定规则模拟生成。' : 'DeepSeek 按本次条件生成号码。' + caution
   const source = input.action === 'complete' ? '保留选中' : '保留锁定'
   return source + '的 ' + kept + ' 个号码，' + (simulated ? '模拟补齐 ' : '由 DeepSeek 补齐 ') + (7 - kept) + ' 个。'
+}
+
+// Archived and live cards share the same checks. Only an ask reply can
+// supply prose, and prose is never parsed into a ticket or an operation.
+export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult']) {
+  const { draft } = input
+  const { candidate, explanation, simulated } = result
+  if (input.action === 'ask') {
+    if (simulated || !draft || draft.pick.blue !== draft.locked.blue ||
+        !matchesNumbers(draft.pick.reds, draft.locked.reds) || textProblem(explanation, 320)) {
+      throw new TrialError('未能核实本次回答，已停止展示。')
+    }
+    return { ticket: candidate === null ? null : verifyCandidate(candidate, draft), explanation }
+  }
+  return { ticket: verifyCandidate(candidate, draft), explanation: explain(input, result.statistics, simulated) }
 }
 
 // Never echo an upstream error body in the trial UI.
@@ -134,23 +150,26 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
   authorization: Authorization, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
-  const { quota, consent } = authorization
+  const { quota, consent, question } = authorization
   const blocked = quotaBlock(checkedQuota(quota))
   if (blocked) throw new TrialError(blocked)
   const simulated = quota.provider !== 'deepseek'
-  if (simulated ? consent !== undefined : consent !== 'deepseek') {
+  const asking = action === 'ask'
+  if ((simulated ? consent !== undefined : consent !== 'deepseek') ||
+      (asking ? simulated || !question || question !== question.trim() || textProblem(question) : question !== undefined)) {
     throw new TrialError('请核实助手模式并重新确认发送范围。')
   }
   if (!history.length || ctx.fromIssue !== history[0].code || ctx.toIssue !== history.at(-1)?.code) {
     throw new TrialError('走势范围已变化，请重新选择。')
   }
   const { verified, counts } = countHits(history.filter(draw => draw.resultState === 'verified'))
-  if (!verified && action === 'analyze') throw new TrialError('所选范围暂无已核实的开奖，请调整范围。')
+  if (!verified && (action === 'analyze' || asking)) throw new TrialError('所选范围暂无已核实的开奖，请调整范围。')
   const statistics = { sample_size: verified, red_counts: counts.slice(0, 33), blue_counts: counts.slice(33) }
   const input: Api['SuggestionInput'] = {
     issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
-    draft_version: version, draft: constraints(ctx.draft, action), action, message: '', variant,
+    draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
     ...(consent && { provider_consent: consent }),
+    ...(asking && { question_consent: true }),
   }
   const { result, note } = suggest ? await suggest(input, signal) : { result: await guestSuggestion(input, signal) }
   signal.throwIfAborted()
@@ -162,7 +181,5 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     !matchesNumbers(result.statistics.blue_counts, statistics.blue_counts)) {
     throw new TrialError('未能核实本次期次或统计，已停止展示。')
   }
-  const ticket = verifyCandidate(result.candidate, input.draft)
-  // Build the visible summary from local facts. No arbitrary model text reaches the card.
-  return { ticket, statistics, simulated, explanation: explain(input, statistics, simulated), note }
+  return { ...checkedCard(input, result), statistics, simulated, note }
 }

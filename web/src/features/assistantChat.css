@@ -44,13 +44,15 @@ dialog.assistant-chat {
 .chat-turn { display: grid; gap: 11px; margin-top: 17px; }
 .chat-user {
   border-radius: 14px 14px 4px 14px; background: #ffdfca; color: #6d3218;
-  padding: 10px 14px; max-width: 90%; justify-self: end;
+  padding: 10px 14px; max-width: 90%; justify-self: end; white-space: pre-wrap;
 }
 .chat-reply {
   padding: 15px; border-radius: 5px 16px 16px; background: white; border: 1px solid #ede1d7;
   box-shadow: 0 3px 8px #5f301006;
 }
 .chat-meta { font-size: 12px; color: #996147; font-weight: 600; }
+.chat-reply .chat-answer { white-space: pre-wrap; font-size: 14px; color: #493123; }
+.chat-reply .chat-caution { font-size: 12px; color: #806655; }
 .chat-reply .numbers { margin: 12px 0 3px; --ball-size: 33px; --ball-font: 15px; gap: 7px; }
 .chat-card-actions { gap: 8px; margin-top: 13px; flex-wrap: wrap; }
 .chat-card-actions button { font-size: 13px; border-radius: 8px; height: 38px; gap: 4px; padding: 0 10px; }

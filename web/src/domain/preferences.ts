@@ -63,7 +63,7 @@ export function onceText(items: readonly Preference[]) {
 
 // Only an explicit memory instruction can propose a write. Unmarked picker
 // commands and birthdays stay with the existing local one-turn interpreter.
-export function preferenceIntent(text: string): Intent | null {
+export function preferenceIntent(text: string, allowQuestions = false): Intent | null {
   const line = text.normalize('NFKC').trim().replace(/^(请帮我|请|帮我)\s*/, '').replace(/[。!?]+$/, '').trim()
   if (/^(?:你记住了什么|你记住了哪些号码|(?:查看|查询)(?:我的)?(?:长期)?偏好)$/.test(line)) return { kind: 'query' }
   if (/^按(?:我的)?偏好(?:选号|选一注)?$/.test(line)) return { kind: 'apply' }
@@ -91,6 +91,10 @@ export function preferenceIntent(text: string): Intent | null {
   } else return null
 
   const match = rest.trim().match(/^(保留|带上|我?喜欢|排除|不要|避开)?\s*(红球?|蓝球?)?\s*(\d{1,2}(?:(?:\s*[,、和]\s*|\s+)\d{1,2})*)$/)
+  // Introductory phrases such as 这次 or 我喜欢 can also start a question.
+  // Keep memory management local even when mixed with an unsupported request.
+  if (allowQuestions && !match && (kind === 'once' || kind === 'ambiguous') &&
+      !/记住|忘记|清空|删除|移除|长期|以后|今后|偏好/.test(line)) return null
   if (!match || (!match[1] && (kind === 'once' || (kind === 'save' && !remember.test(line)))) ||
     (match[1] && (kind === 'remove' || kind === 'ambiguous'))) {
     return { kind: 'error', message: '请明确指定一组号码，例如「以后保留红球 08、16」或「忘记蓝球 05」。' }

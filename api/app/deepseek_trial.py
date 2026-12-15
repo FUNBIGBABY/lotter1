@@ -10,6 +10,7 @@ from .deepseek_budget import BudgetError, DeepSeekBudget
 
 KEY_FILE = Path(__file__).resolve().parents[1] / "var" / "deepseek.key"
 NOTICE = ("DeepSeek Flash · 本机有限试用 · 每次确认后会向 DeepSeek 发送动作、汇总统计和必要的号码约束。"
+          "自然语言提问另需确认发送本次问题原文。"
           "API 可能计费，当前工作区累计最多尝试 50 次，失败与超时也计入。")
 
 
@@ -36,7 +37,7 @@ def _key() -> str:
     return value
 
 
-def live_runtime(*, max_input_bytes: int = 1024, max_output_tokens: int = 512) -> AssistantRuntime:
+def live_runtime(*, max_input_bytes: int | None = None, max_output_tokens: int = 512) -> AssistantRuntime:
     from .deepseek_transport import DeepSeekTransport
 
     key = _key()

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from .assistant_models import SuggestionResult
+from .assistant_text import validate_answer
 from .conversation_models import ConversationInput, ConversationSummary, ConversationTurn
 from .preference_models import MemoryUse, apply_preferences
 from .preferences import check_memory
@@ -13,7 +14,7 @@ from .service import ApiError
 from .sheet_store import SheetError, SheetStore
 
 PAGE = 20
-LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势"}
+LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势", "ask": "自然语言提问"}
 
 
 def unavailable() -> ApiError:
@@ -37,13 +38,18 @@ def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
     # The stored pair is immutable. Never attach history to the current issue or relabel old cards.
     turn = ConversationTurn.model_validate_json(reply_row[4])
     data, result = turn.suggestion, turn.result
-    if (turn.version != version or data.message or data.provider_consent or turn.label != LABELS[data.action]
+    if (turn.version != version or data.message or data.provider_consent or data.question_consent
+            or turn.label != LABELS[data.action]
             or user_row[:4] != (2 * version - 1, "user", turn.label, data.issue)
             or reply_row[:4] != (2 * version, "assistant", result.explanation, data.issue)
             or any(getattr(data, key) != getattr(result, key) for key in
                    ("action", "issue", "generation", "from_issue", "to_issue", "draft_version"))
-            or (data.action == "analyze") != (result.candidate is None)):
+            or (data.action != "ask" and (data.action == "analyze") != (result.candidate is None))):
         raise unavailable()
+    if data.action == "ask":
+        if turn.memory or result.simulated or not result.statistics.sample_size:
+            raise unavailable()
+        validate_answer(result.explanation, result.statistics)
     if turn.memory:
         # Replay the frozen decision without consulting today's memory table.
         snapshot = turn.memory
@@ -124,8 +130,11 @@ class ConversationStore:
             raise ValueError("临时对话不能写入历史")
         if data.memory_version != (memory.version if memory else None):
             raise ValueError("会话偏好版本不一致")
-        turn = ConversationTurn(version=data.base_version + 1, label=LABELS[data.suggestion.action],
-                                suggestion=data.suggestion, result=result, memory=memory)
+        snapshot = data.suggestion.model_copy(update={
+            "message": "", "provider_consent": None, "question_consent": None,
+        })
+        turn = ConversationTurn(version=data.base_version + 1, label=LABELS[snapshot.action],
+                                suggestion=snapshot, result=result, memory=memory)
         with self._transaction() as conn:
             if data.conversation_id is None:
                 row = conn.execute("""
@@ -158,5 +167,5 @@ class ConversationStore:
                        (%s, %s, %s, 'assistant', %s, %s, %s, jsonb_build_array(%s::jsonb))
             """, (self.user, item.id, 2 * item.version - 1, turn.label, result.issue, item.updated_at,
                   self.user, item.id, 2 * item.version, result.explanation, result.issue, item.updated_at,
-                  turn.model_dump_json(exclude={"suggestion": {"provider_consent"}})))
+                  turn.model_dump_json(exclude={"suggestion": {"provider_consent", "question_consent"}})))
             return item

@@ -1,4 +1,4 @@
-"""Bounded JSON boundary for the loopback simulator. No external transport."""
+"""Bounded JSON boundary shared by the loopback simulator and the opt-in trial."""
 
 import json
 from dataclasses import dataclass
@@ -9,6 +9,7 @@ from .assistant_runtime import Declined
 
 SCENARIOS = MockAdapter.scenarios
 DEFAULT_INPUT_BYTES = 1024
+QUESTION_INPUT_BYTES = 1536
 DEFAULT_OUTPUT_TOKENS = 512
 MAX_REPLY_BYTES = 4096
 
@@ -43,6 +44,8 @@ def _request(context: SuggestionContext) -> bytes:
         payload.update(variant=context.variant, required_reds=context.required_reds,
                        required_blue=context.required_blue, excluded_reds=context.excluded_reds,
                        excluded_blues=context.excluded_blues)
+    if context.action == "ask":
+        payload["question"] = context.question
     return _encode(payload)
 
 
@@ -54,16 +57,17 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 
 class ProviderAdapter:
-    def __init__(self, transport: Transport, *, max_input_bytes: int = DEFAULT_INPUT_BYTES,
+    def __init__(self, transport: Transport, *, max_input_bytes: int | None = None,
                  max_output_tokens: int = DEFAULT_OUTPUT_TOKENS):
-        validate_limits(max_input_bytes, max_output_tokens)
+        self._input_limit = DEFAULT_INPUT_BYTES if max_input_bytes is None else max_input_bytes
+        self._question_limit = QUESTION_INPUT_BYTES if max_input_bytes is None else max_input_bytes
+        validate_limits(self._input_limit, max_output_tokens)
         self._send = transport
-        self._input_limit = max_input_bytes
         self._output_limit = max_output_tokens
 
     async def generate(self, context: SuggestionContext) -> object:
         body = _request(context)
-        if len(body) > self._input_limit:
+        if len(body) > (self._question_limit if context.action == "ask" else self._input_limit):
             raise Declined(report_reason="INPUT_LIMIT")
         reply = await self._send(body, max_output_tokens=self._output_limit)
         # A completed but invalid reply still incurs the fixture cost. Return
@@ -86,6 +90,8 @@ def local_adapter(scenario: str = "ok", *, max_input_bytes: int = DEFAULT_INPUT_
     async def simulate(body: bytes, *, max_output_tokens: int) -> ProviderReply:
         # Reconstruct the fixture input exclusively from the serialized request.
         data = json.loads(body)
+        if data["action"] == "ask":
+            raise Declined("Offline simulation does not support questions")
         stats = data["statistics"]
         context = SuggestionContext(
             action=data["action"], variant=data.get("variant", 0),

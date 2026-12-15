@@ -11,8 +11,10 @@ import httpx
 import pytest
 
 from app import assistant_report, deepseek_budget, deepseek_trial
+from app.assistant_models import SuggestionContext
 from app.assistant_report import as_text, export_html
-from app.assistant_trial import add_trial_options, operator_command, options, trial_app, validate_trial
+from app.assistant_runtime import Unbilled
+from app.assistant_trial import add_trial_options, operator_command, options, trial_app, trial_runtime, validate_trial
 from app.deepseek_budget import DeepSeekBudget
 from app.deepseek_transport import MODEL
 from tests.test_assistant_metering import QUOTA, REQUEST, SUGGEST, body, error, guest, send
@@ -79,6 +81,29 @@ def test_cli_separates_daily_admission_from_lifetime_budget_and_requires_write_s
     validate_trial(parser, args)
     assert args.policy.guest_limit == 20 and args.policy.budget_units == 50
     deepseek_trial._key.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_full_chinese_question_fits_default_caps_and_respects_explicit_reduction(offline):
+    # Maximum lock and exclusion lists, 100 verified draws, 256 Chinese characters.
+    ctx = SuggestionContext("ask", 99, tuple(range(28, 34)), 16, tuple(range(1, 28)), tuple(range(1, 16)),
+                            100, (18,) * 32 + (24,), (6,) * 15 + (10,), question="走势" * 128)
+    runtime = trial_runtime(options([*LIVE, "--max-input-bytes", "1024"]), enabled=True)
+    with pytest.raises(Unbilled) as caught:
+        await runtime.generate(ctx)
+    assert caught.value.report_reason == "INPUT_LIMIT"
+    offline.assert_not_called()
+    assert runtime.deepseek_budget.snapshot()["attempts"] == 0
+
+    raw = {"answer": "本次按所选范围统计。", "candidate": None}
+    offline.side_effect = lambda _: httpx.Response(200, json={
+        "model": MODEL, "usage": {"prompt_tokens": 500, "completion_tokens": 50},
+        "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(raw)}}],
+    })
+    runtime = trial_runtime(options(LIVE), enabled=True)
+    assert await runtime.generate(ctx) == raw | {"statistics": ctx.frequencies().model_dump()}
+    offline.assert_called_once()
+    assert runtime.deepseek_budget.snapshot()["success"] == 1
 
 
 def test_startup_fails_before_transport_on_missing_key_or_broken_database(offline):

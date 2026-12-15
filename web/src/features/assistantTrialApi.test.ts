@@ -185,7 +185,7 @@ it('DeepSeek 仅接受本次额度匹配的授权，关闭、总额度耗尽或�
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it('真实模式只发送规范化指令，本次授权不能重复使用，不展示自由说明或模拟响应', async () => {
+it('真实模式的快捷操作只发送规范化指令，本次授权不能重复使用，不展示自由说明或模拟响应', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json(live))
     .mockResolvedValueOnce(Response.json({ ...reply, simulated: false }))
@@ -205,6 +205,44 @@ it('真实模式只发送规范化指令，本次授权不能重复使用，不�
   expect(fetch).toHaveBeenCalledTimes(2)
   await expect(requestSuggestion(ctx, 5, 'complete', approved, 4, history, signal)).rejects.toThrow(TrialError)
   expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+const question = '根据这段走势，生成一注并解释理由。'
+const asked = { ...approved, question }
+const answer = { ...reply, action: 'ask', simulated: false, explanation: '这组号码包含了你锁定的号码。' }
+
+it.each([candidate, null])('自由提问显示模型原文，可带已核实号码或只返回文字 %#', async selected => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ ...answer, candidate: selected }))
+  vi.stubGlobal('fetch', fetch)
+  const result = await requestSuggestion(ctx, 5, 'ask', asked, 3, history, signal)
+  expect(result).toEqual({ ticket: selected, statistics, simulated: false, explanation: answer.explanation })
+  expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toStrictEqual({
+    issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
+    action: 'ask', draft_version: 5, message: question, variant: 3, provider_consent: 'deepseek', question_consent: true,
+    draft: { pick: draft.locked, locked: draft.locked, excluded: draft.excluded },
+  })
+})
+
+it('离线、无确认、问题有隐私风险或无样本时不发送，普通指令禁止携带原文', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  for (const attempt of [approved, { quota: live, question }, { quota, question },
+    { ...approved, question: '密码' }, { ...approved, question: ' ' }]) {
+    await expect(requestSuggestion(ctx, 5, 'ask', attempt, 0, history, signal)).rejects.toThrow(TrialError)
+  }
+  await expect(requestSuggestion(ctx, 5, 'suggest', asked, 0, history, signal)).rejects.toThrow(TrialError)
+  const pending = history.map(row => ({ ...row, resultState: 'pending' as const }))
+  await expect(requestSuggestion(ctx, 5, 'ask', asked, 0, pending, signal)).rejects.toThrow(/暂无/)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  { explanation: '' }, { explanation: '<a>提示</a>' }, { explanation: '答'.repeat(321) },
+  { explanation: null }, { simulated: true }, { candidate: { ...candidate, blue: 2 } },
+  { candidate: { reds: [1, 2, 3, 5, 7, 8], blue: 7 } }, { statistics: { ...statistics, sample_size: 4 } },
+])('拒绝缺失或非法的回答、号码和统计 %#', async invalid => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...answer, ...invalid })))
+  await expect(requestSuggestion(ctx, 5, 'ask', asked, 0, history, signal)).rejects.toThrow(TrialError)
 })
 
 it.each([

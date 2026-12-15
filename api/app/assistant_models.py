@@ -1,4 +1,4 @@
-"""Structured local suggestions. Only server-computed facts reach the client."""
+"""Structured suggestions and opt-in single-turn questions."""
 
 import asyncio
 from dataclasses import dataclass
@@ -8,11 +8,12 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from .assistant_runtime import Declined
+from .assistant_text import validate_answer, validate_question
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .sync_models import Exclusions, Reds, Selection, check_selection
 
-Action = Literal["complete", "suggest", "analyze"]
+Action = Literal["complete", "suggest", "analyze", "ask"]
 Count = Annotated[int, Field(ge=0, le=MAX_HISTORY)]
 
 
@@ -37,6 +38,7 @@ class SuggestionInput(Model):
     draft: SuggestionDraft | None
     message: str = Field(default="", max_length=256, repr=False)
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
+    question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
     variant: int = Field(default=0, ge=0, le=99)
 
     @field_validator("message")
@@ -46,6 +48,22 @@ class SuggestionInput(Model):
             raise ValueError("指令包含无效字符")
         text.encode("utf-8")
         return text.strip()
+
+    @model_validator(mode="after")
+    def check_question(self) -> Self:
+        if self.action != "ask":
+            if self.question_consent:
+                raise ValueError("快捷指令不接受问题授权")
+            return self
+        if self.draft is None or self.draft.pick != self.draft.locked:
+            raise ValueError("提问仅需提供锁定和排除号码")
+        # Archived cards share this schema but never carry a question or consent.
+        # Only live requests with both confirmations may enter prepare().
+        if self.message or self.provider_consent or self.question_consent:
+            if not self.question_consent or self.provider_consent != "deepseek":
+                raise ValueError("请确认问题发送范围")
+            validate_question(self.message)
+        return self
 
 
 class DrawFrequencies(Model):
@@ -64,6 +82,10 @@ class ModelReply(Model):
     candidate: Candidate | None
 
 
+class QuestionReply(ModelReply):
+    answer: str = Field(min_length=1, max_length=320, repr=False)
+
+
 class SuggestionResult(ResponseBase):
     issue: Code
     from_issue: Code
@@ -78,11 +100,7 @@ class SuggestionResult(ResponseBase):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SuggestionContext:
-    """Only the constraints and aggregate counts needed by the adapter.
-
-    No message text or references to the draft, request, session, feed or database.
-    The adapter receives its own copy of statistics for serialization.
-    """
+    """Only ask may carry the confirmed question. Never attach history or identity."""
 
     action: Action
     variant: int
@@ -93,6 +111,7 @@ class SuggestionContext:
     sample_size: int
     red_counts: tuple[int, ...]
     blue_counts: tuple[int, ...]
+    question: str = ""
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -119,8 +138,10 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
             red_counts[red - 1] += 1
         blue_counts[row.blue - 1] += 1
 
-    if not sample_size and data.action == "analyze":
+    if not sample_size and data.action in ("analyze", "ask"):
         raise ApiError(409, "NO_VERIFIED_DRAWS", "所选范围暂无已核实的开奖，请调整范围")
+    if data.action == "ask" and not (data.question_consent and data.provider_consent and data.message):
+        raise ApiError(422, "INVALID_QUERY", "请确认本次问题和发送范围")
     draft = data.draft if data.action != "analyze" else None
     required = None
     if draft:
@@ -132,12 +153,12 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         excluded_reds=tuple(draft.excluded.reds) if draft else (),
         excluded_blues=tuple(draft.excluded.blues) if draft else (),
         sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
+        question=data.message if data.action == "ask" else "",
     )
 
 
 def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | None:
-    # Validate the complete answer before exposing any of it. Never accept
-    # model prose, links, instructions or model-supplied operation metadata.
+    # Only ask permits a bounded text field. Reject model-supplied operations.
     invalid = ApiError(502, "INVALID_SUGGESTION", "未能核实助手结果，请核对额度或继续手选", True)
     # Pydantic instances can be constructed without validation. Accept
     # only the decoded JSON objects here, including the nested objects.
@@ -145,12 +166,18 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
             (raw.get("candidate") is not None and type(raw["candidate"]) is not dict)):
         raise invalid
     try:
-        result = ModelReply.model_validate(raw)
-    except ValidationError:
+        if context.action == "ask":
+            result = QuestionReply.model_validate(raw)
+            validate_answer(result.answer, context.frequencies(), context.question)
+        else:
+            result = ModelReply.model_validate(raw)
+    except (ValidationError, ValueError):
         raise invalid from None
     if result.statistics != context.frequencies():
         raise invalid
     candidate = result.candidate
+    if context.action == "ask" and candidate is None:
+        return None
     if context.action == "analyze":
         if candidate is not None:
             raise invalid

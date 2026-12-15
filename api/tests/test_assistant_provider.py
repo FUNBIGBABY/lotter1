@@ -1,12 +1,13 @@
 """I07-A offline request minimization, limits and accounting at the adapter boundary."""
 
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.assistant_models import MockAdapter, SuggestionInput, checked_candidate, prepare
-from app.assistant_provider import ProviderAdapter, ProviderReply, local_adapter, validate_limits
+from app.assistant_provider import ProviderAdapter, ProviderReply, _request, local_adapter, validate_limits
 from app.assistant_quota import Policy
 from app.assistant_runtime import AssistantRuntime, Declined, Unbilled
 from app.service import View
@@ -58,6 +59,17 @@ async def test_only_operation_required_constraints_and_aggregates_cross_the_boun
     assert actual == result
     checked_candidate(ctx, actual)
     assert await local_adapter(max_output_tokens=len(reply) - 1).generate(ctx) is None
+
+
+async def test_only_ask_can_send_a_question_and_offline_simulation_cannot_answer():
+    ctx = context("suggest")
+    question = "你可以根据过去10期中奖走势为我生成一期吗"
+    for action in ("analyze", "complete", "suggest"):
+        assert _request(replace(ctx, action=action, question=question)) == _request(replace(ctx, action=action))
+    ask = replace(ctx, action="ask", question=question)
+    assert json.loads(_request(ask)) == json.loads(_request(ctx)) | dict(action="ask", question=question)
+    with pytest.raises(Declined):
+        await local_adapter().generate(ask)
 
 
 async def test_invalid_or_overlong_responses_never_produce_a_partial_candidate():

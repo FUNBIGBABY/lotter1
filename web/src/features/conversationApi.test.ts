@@ -236,6 +236,49 @@ it('混合会话从各轮存档恢复来源，查看 DeepSeek 历史不会发起
   expect(mock).toHaveBeenCalledTimes(1)
 })
 
+const ask = {
+  ...turn.suggestion, action: 'ask' as const, draft: { ...input.draft, pick: input.draft.locked },
+}
+const confirmed = {
+  ...ask, message: '红球 01 的开出次数是多少？', provider_consent: 'deepseek' as const, question_consent: true,
+}
+const answer = { ...result, action: 'ask', simulated: false, candidate: null, explanation: '红球 01 开出 1 次。' }
+const recorded = { ...turn, label: '自然语言提问', suggestion: ask, result: answer }
+
+it.each([ordinary, temporary])('仅明确确认的本次提问允许上传原文，拒绝附加偏好或临时授权 %#', async target => {
+  mock.mockResolvedValueOnce(reply({ conversation: target.temporary ? null : item, result: answer }))
+  const disabled = target.temporary ? grant : memory
+  await expect(sendTurn(csrf, target, confirmed, signal, disabled)).rejects.toThrow()
+  for (const change of [{ question_consent: null }, { provider_consent: null }, { message: '' }, { message: '验证码' }]) {
+    await expect(sendTurn(csrf, target, { ...confirmed, ...change }, signal)).rejects.toThrow()
+  }
+  await sendTurn(csrf, target, confirmed, signal)
+  expect(mock).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(String(mock.mock.calls[0][1]?.body))).toStrictEqual({
+    mode: target.temporary ? 'temporary' : 'ordinary', conversation_id: null, base_version: 0, suggestion: confirmed,
+  })
+})
+
+it.each([candidate, null])('恢复提问标签、已核实样本和纯文本，不重发原文或复用授权 %#', async selected => {
+  const snapshot = { ...recorded, result: { ...answer, candidate: selected } }
+  mock.mockResolvedValueOnce(reply({ ...detail, turns: [snapshot] }))
+  const { archived } = await openConversation(csrf, item, signal)
+  expect(archived[0]).toMatchObject({
+    instruction: { label: '自然语言提问', action: 'ask' },
+    answer: answer.explanation, simulated: false, statistics, ticket: selected,
+  })
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  { label: confirmed.message }, { memory: usage }, { suggestion: confirmed }, { suggestion: { ...ask, question_consent: true } },
+  { result: { ...answer, simulated: true } }, { result: { ...answer, explanation: 'https://example.com' } },
+  { suggestion: { ...ask, draft: input.draft } },
+])('拒绝历史中泄露问题、夹带偏好、未锁定号码或非法回复 %#', async change => {
+  mock.mockResolvedValueOnce(reply({ ...detail, turns: [{ ...recorded, ...change }] }))
+  await expect(openConversation(csrf, item, signal)).rejects.toThrow()
+})
+
 it.each([
   { conversation: { ...item, id: crypto.randomUUID() } }, { turns: [] }, { next_before: 1 },
   { turns: [{ ...turn, version: 2 }] },

@@ -5,6 +5,8 @@ import { constraints, prompts, type Instruction } from '../domain/assistantComma
 type Props = {
   instruction: Instruction
   range: string
+  verified: number
+  ordinary: boolean
   withPreferences: boolean
   onConfirm: () => void
   onCancel: () => void
@@ -14,7 +16,7 @@ export const privacy = '不会向 DeepSeek 发送聊天原文、账号信息、�
 export const cost = '本次调用会产生 API 费用，成功后扣 1 次试用额度。开奖随机，选号建议不能预测开奖结果。'
 export const fields = '操作类型、汇总统计、生成序号和必要的选号条件'
 
-export function DeepSeekConsent({ instruction, range, withPreferences, onConfirm, onCancel }: Props) {
+export function DeepSeekConsent({ instruction, range, verified, ordinary, withPreferences, onConfirm, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -22,6 +24,7 @@ export function DeepSeekConsent({ instruction, range, withPreferences, onConfirm
     return () => element.close()
   }, [])
   const analysis = instruction.action === 'analyze'
+  const asking = instruction.action === 'ask'
   const rules = !analysis && constraints(instruction)
 
   return <dialog className="provider-consent" ref={dialog} aria-labelledby="provider-title"
@@ -32,10 +35,19 @@ export function DeepSeekConsent({ instruction, range, withPreferences, onConfirm
     </div>
     <div id="provider-details">
       <strong>{prompts[instruction.action]} · {range}</strong>
-      <p>DeepSeek 将处理{analysis ? '操作类型和所选范围的汇总统计' : fields}。
-        {withPreferences && '选号条件可能包含合并后的偏好号码。'}</p>
-      {rules && <p className="provider-rules">本次指定的条件为{rules}。</p>}
-      <p>{privacy}</p>
+      {asking ? <>
+        <p>将向 DeepSeek 发送下方问题原文，请先移除个人信息。</p>
+        <p className="provider-question">{instruction.label}</p>
+        <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
+        <p className="provider-rules">{rules ? '本次发送的选号条件为' + rules : '当前没有锁定或排除号码'}。未锁定的试选不发送。</p>
+        <p>不发送历史对话、长期偏好或账号资料。
+          {ordinary ? '账号仅存提问标签、回复和选号条件，不存问题原文。' : '本次问答不存入账号历史。'}</p>
+      </> : <>
+        <p>DeepSeek 将处理{analysis ? '操作类型和所选范围的汇总统计' : fields}。
+          {withPreferences && '选号条件可能包含合并后的偏好号码。'}</p>
+        {rules && <p className="provider-rules">本次指定的条件为{rules}。</p>}
+        <p>{privacy}</p>
+      </>}
       <p className="provider-cost">{cost}</p>
     </div>
     <div className="provider-actions">

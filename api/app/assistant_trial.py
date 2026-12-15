@@ -29,7 +29,7 @@ def add_trial_options(parser: argparse.ArgumentParser, *, account: bool = False)
     parser.add_argument("--scenario", choices=SCENARIOS, default="ok")
     parser.add_argument("--max-concurrency", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--timeout-seconds", type=float, default=3.0)
-    parser.add_argument("--max-input-bytes", type=int, default=DEFAULT_INPUT_BYTES)
+    parser.add_argument("--max-input-bytes", type=int, help="Override input limit for all actions")
     parser.add_argument("--max-output-tokens", type=int, default=DEFAULT_OUTPUT_TOKENS)
     defaults = Policy()
     if account:
@@ -42,6 +42,8 @@ def add_trial_options(parser: argparse.ArgumentParser, *, account: bool = False)
 
 
 def validate_trial(parser: argparse.ArgumentParser, args: argparse.Namespace):
+    # Distinguish an explicit cap (also applies to free text) from per-action defaults.
+    input_limit = DEFAULT_INPUT_BYTES if args.max_input_bytes is None else args.max_input_bytes
     if args.deepseek:
         if hasattr(args, "enable"):
             if not args.enable:
@@ -50,16 +52,18 @@ def validate_trial(parser: argparse.ArgumentParser, args: argparse.Namespace):
         elif not getattr(args, "conversations", False) or getattr(args, "stage", None) != "write":
             parser.error("--deepseek requires --conversations --stage write, outside browser checks")
         if (args.scenario != "ok" or args.max_concurrency != 1 or args.timeout_seconds != 3.0
-                or args.max_input_bytes > DEFAULT_INPUT_BYTES or args.max_output_tokens > DEFAULT_OUTPUT_TOKENS
+                or input_limit > DEFAULT_INPUT_BYTES or args.max_output_tokens > DEFAULT_OUTPUT_TOKENS
                 or (args.budget_units, args.reserve_units, args.charge_units) != (100, 2, 1)):
             parser.error("DeepSeek 试用固定并发 1、超时 20 秒及独立预算，只允许调低输入和输出上限")
         args.timeout_seconds = 20
         # Daily admission uses integer slots. Monetary estimates live only in the lifetime ledger.
         args.budget_units, args.reserve_units, args.charge_units = 50, 1, 1
-    elif not 0.05 <= args.timeout_seconds <= 10:
-        parser.error("timeout must be between 0.05 and 10 seconds")
+    else:
+        args.max_input_bytes = input_limit
+        if not 0.05 <= args.timeout_seconds <= 10:
+            parser.error("timeout must be between 0.05 and 10 seconds")
     try:
-        validate_limits(args.max_input_bytes, args.max_output_tokens)
+        validate_limits(input_limit, args.max_output_tokens)
         args.policy = Policy(args.daily_limit, args.budget_units, args.reserve_units, args.charge_units)
     except ValueError as exc:
         parser.error(str(exc))

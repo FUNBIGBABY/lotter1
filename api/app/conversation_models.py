@@ -1,4 +1,4 @@
-"""Server-authored, issue-scoped conversation turns. No free text or identity in requests."""
+"""Issue-scoped conversation turns. Only an explicit ask can carry a question."""
 
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -17,7 +17,7 @@ class ConversationInput(Model):
     conversation_id: UUID | None = Field(strict=False, description="新建普通会话或临时对话时传 null")
     base_version: int = Field(ge=0, le=2**53 - 2, description="新建普通会话或临时对话时传 0")
     suggestion: SuggestionInput = Field(
-        description="message 留空。仅 analyze 的 draft 为 null，suggest 的 pick 与 locked 必须相同"
+        description="仅 ask 双重确认后填写 message。仅 analyze 的 draft 为 null，suggest 和 ask 的 pick 与 locked 必须相同"
     )
     memory_version: Version | None = Field(default=None, description="选号按此版本读取偏好，留空不读取")
     temporary_grant: GrantId | None = Field(default=None, description="仅临时选号读取偏好时提供，须匹配本次授权版本")
@@ -31,11 +31,11 @@ class ConversationInput(Model):
             raise ValueError("临时对话不能引用普通会话")
         if (self.temporary_grant is not None) != (self.mode == "temporary" and self.memory_version is not None):
             raise ValueError("临时对话使用偏好时需要配对的授权和版本，普通对话不能携带临时授权")
-        if self.memory_version is not None and self.suggestion.action == "analyze":
-            raise ValueError("分析走势不能使用长期偏好")
+        if self.memory_version is not None and self.suggestion.action in ("analyze", "ask"):
+            raise ValueError("分析走势和自由提问不能读取长期偏好")
         if self.confirm_locked and self.memory_version is None:
             raise ValueError("确认锁定冲突时必须指明偏好版本")
-        if self.suggestion.message:
+        if self.suggestion.action != "ask" and self.suggestion.message:
             raise ValueError("仅支持结构化指令，请勿上传原文")
         draft = self.suggestion.draft
         if (self.suggestion.action == "analyze") != (draft is None):
