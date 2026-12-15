@@ -85,6 +85,32 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     return ''
   }
 
+  // Keep the main draft intact. Validate the entire group before adding any
+  // rows, then focus the first new one (or its existing copy on a repeat).
+  function placeBatch(tickets: readonly Ticket[], rules: Draft, usedTemporaryMemory: boolean): string {
+    if (blocked || !scope) return '请先核实当前期次和保存状态。'
+    const existing = new Map(rows.map(row => [ticketKey(row.history.present.pick), row.id]))
+    const added: Row[] = []
+    let first: string | undefined
+    const mainKey = current.ordinary ? null : ticketKey(main.present.pick)
+    for (const ticket of tickets) {
+      const key = ticketKey(ticket)
+      const present: Draft = { pick: ticket, origin: 'ai', locked: rules.locked, excluded: rules.excluded }
+      if (!key || !validDraft(present)) return '组合与本次规则冲突，请重新生成。'
+      if (key === mainKey) continue
+      const match = existing.get(key)
+      if (match) {
+        first ??= match
+        continue
+      }
+      const id = newId()
+      added.push({ id, history: { ...createHistory(), present }, usedTemporaryMemory })
+      existing.set(key, id)
+    }
+    setStack({ ...current, selected: added[0]?.id ?? first ?? null, rows: [...rows, ...added] })
+    return ''
+  }
+
   // Temporary cards must never become a synced main draft, even on an empty sheet.
   function switchTemporary(enabled: boolean) {
     if (enabled && !current.ordinary) setStack({ ...emptyStack(scope), ordinary: current })
@@ -104,7 +130,7 @@ export function useCandidateRows(scope: string, main: History, saveMain: (next: 
     main: main.present, history: selected?.history ?? main, switchTemporary, clearReadOnlyRows,
     candidates: rows.map(row => ({ id: row.id, draft: row.history.present })),
     label: active ? 'AI 选号 ' + (index + 1) : main.present.origin === 'ai' ? '本期选号 · AI' : '本期选号',
-    change: (history: History) => update(active, history), choose, focus, remove, place,
+    change: (history: History) => update(active, history), choose, focus, remove, place, placeBatch,
   }
 }
 

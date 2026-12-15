@@ -4,6 +4,8 @@
 
 默认服务只读，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
 
+**[L06 多注与偏好](./ASSISTANT.md#batch)**　使用真实版构建，在 `api/` 下运行 `.venv/Scripts/python.exe -m tests.check_live_batch --pg-bin $pgBin --browser chrome`，再换为 `webkit`。测试在临时目录完成，只使用模拟数据和离线模型传输，不占真实额度。
+
 **[L05 自由提问与核算](./ASSISTANT.md#live-analysis)**　5199 使用相同的构建和启动入口。问答支持已授权的红球形态统计和换范围追问，兼容未传新字段的旧入口。离线联调在 `api/` 中执行 `.venv/Scripts/python.exe -m tests.check_live_questions --pg-bin $pgBin --browser chrome` 或将引擎换成 `webkit`。使用临时数据库、合成开奖和本机模拟传输，不读取真实密钥。
 
 **[L04 真实开奖个人版](../docs/PERSONAL.md)**　先执行 `npm --prefix web run build:live`，从 `api/` 执行 `.venv/Scripts/python.exe -m tests.serve_live --pg-bin $pgBin`，只监听 `127.0.0.1:5199`。独立库 `api/var/live/`，启动和定时检查[两处公开页面](../docs/DRAW_SOURCES.md)。带 `--check chrome` 或 `--check webkit` 时使用临时库、合成数据与模拟助手。无参数的 `GET /api/v1/draw-update` 仅在此入口提供，返回状态、来源、本机发布版本、已核实期数、检查时间和待处理提示。接口只读。尚无结果时状态版本为 0，期次接口返回 503。已发布版本始终为 `snapshot`。

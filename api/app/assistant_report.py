@@ -20,6 +20,7 @@ REASONS = {
     "PROVIDER_BALANCE": ("服务余额不足", "暂停助手并核实服务余额"),
     "INPUT_LIMIT": ("输入超限", "检查结构化输入的字节上限"),
     "INVALID_SUGGESTION": ("结果校验失败", "复核格式、球号、统计和输出上限"),
+    "INSUFFICIENT_COMBINATIONS": ("可选组合不足", "减少注数或放宽选号条件和偏好"),
     "BUDGET_EXHAUSTED": ("预算不足", "核对试用上限、已结算和预占"),
     "QUOTA_EXHAUSTED": ("个人次数用尽", "核实当前次数与待核实请求"),
     "QUOTA_UNAVAILABLE": ("计次服务异常", "检查计次库和迁移版本"),

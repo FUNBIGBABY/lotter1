@@ -88,15 +88,18 @@ export async function writeMemory(csrf: string, previous: Memory, change: Change
 }
 
 // Check historical explanations against their snapshot, never against the user's current choices.
-export function memoryNote(use: Api['MemoryUse'], candidate: Api['Candidate'] | null, expected?: Memory) {
+export function memoryNote(use: Api['MemoryUse'], candidate: Api['Candidate'] | Api['Candidate'][] | null, expected?: Memory) {
   check(use && Number.isSafeInteger(use.version) && use.version > 0 && Array.isArray(use.applied) && Array.isArray(use.skipped))
   const all = [...use.applied, ...use.skipped]
   validItems(all)
   if (expected) check(expected.enabled && expected.version === use.version && samePreferences(all, expected.items))
-  const ticket = candidate && toTicket(candidate)
-  check(ticket && use.applied.every(item => {
-    const chosen = item.color === 'red' ? ticket.reds.includes(item.num) : ticket.blue === item.num
-    return item.choice === 'exclude' ? !chosen : chosen
+  const batch = Array.isArray(candidate) ? candidate : [candidate]
+  check(batch.length > 0 && batch.length <= 5 && batch.every(value => {
+    const ticket = value && toTicket(value)
+    return ticket && use.applied.every(item => {
+      const chosen = item.color === 'red' ? ticket.reds.includes(item.num) : ticket.blue === item.num
+      return item.choice === 'exclude' ? !chosen : chosen
+    })
   }))
   const kept = use.applied.length ? '本次沿用「' + describePreferences(use.applied) + '」。' : ''
   const skipped = use.skipped.length ? '本次未采用「' + describePreferences(use.skipped) + '」。' : ''

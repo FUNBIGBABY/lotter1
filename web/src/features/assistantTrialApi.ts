@@ -3,16 +3,17 @@ import { assistantSource, live, personal } from '../trialModes'
 import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { textProblem } from '../domain/assistantQuestion'
+import { batchSizes, insufficient } from '../domain/assistantBatch'
 import { countHits, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
-import { toTicket, type Ticket } from '../domain/tickets'
+import { ticketKey, toTicket, type Ticket } from '../domain/tickets'
 
 type Api = components['schemas']
 export type Quota = Api['AssistantQuota']
 type Authorization = {
   quota: Quota; consent?: 'deepseek'; question?: string; contextId?: string
-  follow?: Follow; referenceConsent?: true
+  follow?: Follow; referenceConsent?: true; count?: number
 }
 export type AssistantAction = Api['SuggestionInput']['action']
 export type TrialContext = {
@@ -123,6 +124,7 @@ function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], s
 
 export function validFollow(input: Api['SuggestionInput']) {
   const { reference, edit, reference_consent, draft } = input
+  if (input.count != null && (!batchSizes.includes(input.count) || input.action === 'analyze' || reference != null)) return false
   if (input.context_id != null && (input.provider_consent !== 'deepseek' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.context_id))) return false
   if (reference == null) return reference_consent == null && edit == null
@@ -135,8 +137,19 @@ export function validFollow(input: Api['SuggestionInput']) {
 // supply prose, and prose is never parsed into a ticket or an operation.
 export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult']) {
   const { draft, edit } = input
-  const { candidate, explanation, simulated, reference } = result
+  const { candidate, candidates, explanation, simulated, reference } = result
   const answer = input.action === 'ask' ? explanation : explain(input, result.statistics, simulated)
+  if (input.count != null || candidates != null) {
+    const invalid = new TrialError('未能核实整组号码、注数或去重结果，已停止展示。')
+    if (!draft || input.action === 'analyze' || !input.count || !batchSizes.includes(input.count) ||
+        !Array.isArray(candidates) || candidates.length !== input.count || candidate !== null ||
+        reference != null || input.reference != null || edit != null || input.reference_consent != null ||
+        (input.action !== 'complete' && (draft.pick.blue !== draft.locked.blue || !matchesNumbers(draft.pick.reds, draft.locked.reds))) ||
+        (input.action === 'ask' && (simulated || textProblem(explanation, 320)))) throw invalid
+    const tickets = candidates.map(value => verifyCandidate(value, draft)!)
+    if (new Set(tickets.map(ticketKey)).size !== input.count) throw invalid
+    return { tickets, ticket: null, explanation: answer, reference: undefined }
+  }
   if (reference != null && (simulated || !validReference(reference, input.issue, input.generation) ||
       input.from_issue !== reference.from_issue || input.to_issue !== reference.to_issue ||
       typeof answer !== 'string' || reference.answer !== [...answer].slice(0, 96).join('').trimEnd() ||
@@ -160,6 +173,7 @@ export function checkedCard(input: Api['SuggestionInput'], result: Api['Suggesti
 
 // Never echo an upstream error body in the trial UI.
 const providerErrors: Record<string, string> = {
+  INSUFFICIENT_COMBINATIONS: insufficient,
   ASSISTANT_DISABLED: '助手已暂停，仍可手选与存图。',
   ASSISTANT_TIMEOUT: '助手响应超时，请先核实额度，避免重复发送。',
   ASSISTANT_BUSY: '助手正忙，请稍后再试。',
@@ -200,12 +214,13 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
   authorization: Authorization, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
-  const { quota, consent, question, follow, referenceConsent, contextId } = authorization
+  const { quota, consent, question, follow, referenceConsent, contextId, count } = authorization
   const blocked = quotaBlock(checkedQuota(quota))
   if (blocked) throw new TrialError(blocked)
   const simulated = quota.provider !== 'deepseek'
   const asking = action === 'ask'
-  if ((simulated ? consent !== undefined || contextId !== undefined : consent !== 'deepseek') ||
+  if ((count != null && (!live || !suggest)) ||
+      (simulated ? consent !== undefined || contextId !== undefined : consent !== 'deepseek') ||
       (asking ? simulated || !question || question !== question.trim() || textProblem(question) : question !== undefined)) {
     throw new TrialError('请核实助手模式并重新确认发送范围。')
   }
@@ -218,6 +233,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   const input: Api['SuggestionInput'] = {
     issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
     draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
+    ...(count != null && { count }),
     ...(consent && { provider_consent: consent }),
     ...(asking && { question_consent: true }),
     ...(live && asking && { analysis_consent: true }),

@@ -266,7 +266,8 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
               picker.changeMode('pick')
             }} onPlace={(ticket, draft, usedTemporaryMemory) => {
               try { session?.guard(next.code) } catch { return '当前期次已变化，请重新核实。' }
-              const error = rows.place(ticket, draft, usedTemporaryMemory)
+              const error = Array.isArray(ticket) ? rows.placeBatch(ticket, draft, usedTemporaryMemory)
+                : rows.place(ticket, draft, usedTemporaryMemory)
               if (!error) {
                 picker.changeMode('pick')
                 requestAnimationFrame(() => document.querySelector('.picker[data-active=true]')?.scrollIntoView({

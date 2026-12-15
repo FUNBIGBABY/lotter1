@@ -45,10 +45,24 @@ dialog.preference-panel[open] { display: flex; flex-direction: column; }
   padding: 5px 9px 5px 6px; min-height: 38px; gap: 6px; border: 1px solid #efe2d7;
   background: white; border-radius: 22px; font-size: 12px; color: #4f3121;
 }
-.pref-items b { display: grid; place-items: center; color: white; width: 25px; height: 25px; border-radius: 50%; }
-.pref-items .red b { background: #db4039; }
-.pref-items .blue b { background: #296ed3; }
+.pref-items b, .pref-choices b { display: grid; place-items: center; color: white; width: 25px; height: 25px; border-radius: 50%; }
+.pref-items .red b, .pref-choices .red b { background: #db4039; }
+.pref-items .blue b, .pref-choices .blue b { background: #296ed3; }
 .pref-items svg { color: #87583c; }
+.pref-learn { margin-top: 12px; padding: 0 12px; border: 1px solid #efd9c6; border-radius: 12px; }
+.pref-learn > button[aria-expanded] { width: 100%; min-height: 44px; color: #923511; font-weight: 650; gap: 6px; }
+.pref-learn > button span { margin-left: auto; font-size: 12px; font-weight: 400; color: #86533c; }
+.pref-learn > button[aria-expanded=true] svg { transform: rotate(180deg); }
+.pref-learn p { margin: 0 0 10px; }
+.pref-learn .primary { width: 100%; margin: 10px 0 12px; }
+.pref-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 6px; }
+.pref-choices label {
+  display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 4px 8px; font-size: 12px;
+  border-radius: 9px; border: 1px solid #efe2d7; background: white; cursor: pointer;
+}
+.pref-choices label:has(:checked) { border-color: #dd754e; background: #fff1e6; }
+.pref-choices input { width: 16px; height: 16px; accent-color: #ae421b; }
+.pref-choices span { color: #86533c; margin-left: auto; }
 .pref-edit { margin-top: 17px; padding-top: 16px; border-top: 1px solid #efdfd1; }
 .pref-edit > div { margin-top: 10px; }
 .pref-edit select, .pref-edit input {

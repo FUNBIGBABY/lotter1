@@ -12,6 +12,7 @@ export type Instruction = {
   birthday?: string
   follow?: Follow
   fromPreference?: boolean
+  count?: number
 }
 export const prompts: Record<Instruction['action'], string> = {
   complete: '保留已选并补齐', suggest: '另选一组', analyze: '分析当前走势', compare: '比较已存方案',

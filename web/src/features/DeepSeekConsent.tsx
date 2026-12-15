@@ -44,7 +44,8 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
       <LockKeyhole size={18} aria-hidden />
     </div>
     <div id="provider-details">
-      <strong>{follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>
+      <strong>{instruction.count ? '多注选号 · ' + instruction.count + ' 注' : follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>
+      {instruction.count && <p className="provider-rules">发送注数，整组只请求 1 次。缺注、重复或不符合选号条件时整组不展示，不自动重试。</p>}
       {asking ? <>
         <p>将向 DeepSeek 发送下方问题原文，请先移除个人信息。</p>
         <p className="provider-question">{instruction.label}</p>

@@ -1132,7 +1132,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "INSUFFICIENT_COMBINATIONS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
             /** Message */
             message: string;
             /** Retryable */
@@ -1374,6 +1374,11 @@ export interface components {
              * @description 游客或临时对话在本页生成的随机编号
              */
             context_id?: string | null;
+            /**
+             * Count
+             * @description 真实个人版一次生成 2–5 注。单注省略，不与引用或换球合用
+             */
+            count?: number | null;
             draft: components["schemas"]["SuggestionDraft"] | null;
             /** Draft Version */
             draft_version: number;
@@ -1421,6 +1426,11 @@ export interface components {
              */
             action: "complete" | "suggest" | "analyze" | "ask";
             candidate: components["schemas"]["Candidate"] | null;
+            /**
+             * Candidates
+             * @description 仅多注时返回，按建议顺序排列。此时 candidate 和 reference 为空
+             */
+            candidates?: components["schemas"]["Candidate"][] | null;
             /** Draft Version */
             draft_version: number;
             /** Explanation */

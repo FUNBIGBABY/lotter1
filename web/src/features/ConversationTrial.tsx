@@ -203,7 +203,7 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
     }),
     viewTemporary: thread.temporary && access.current ? access.view : undefined,
     preferences: panel => thread.temporary ? <TemporaryPreferences {...panel} access={access} />
-      : <PreferencePanel {...panel} memory={memory} />,
+      : <PreferencePanel {...panel} memory={memory} saved={props.paused ? undefined : props.saved} />,
     suggest: async (input, signal) => {
       if (thread.temporary) access.hideDetails()
       const rules = input.action === 'complete' || input.action === 'suggest' ? saved : undefined

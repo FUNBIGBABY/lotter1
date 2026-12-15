@@ -1,0 +1,51 @@
+.live-chat .chat-commands {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.live-chat .chat-commands button { grid-column: span 2; }
+.live-chat .chat-commands button:nth-child(n+3):not(.batch-open) { grid-column: span 3; }
+.live-chat .chat-commands .batch-open { grid-column: 5 / 7; grid-row: 1; background: #fff0df; }
+.live-chat .short-command { display: none; }
+dialog.batch-options {
+  width: min(380px, calc(100vw - 24px)); max-height: 92dvh;
+  background: white; color: #493123; font-size: 14px;
+}
+.batch-options .dialog-header { background: #fff8f0; color: #8a361a; }
+.batch-options .dialog-header h2 { font-size: 17px; }
+.batch-body { padding: 16px 20px 0; }
+.batch-body [role=group] { display: flex; gap: 8px; margin-block: 10px 14px; }
+.batch-body [role=group] button {
+  flex: 1; min-height: 42px; color: #904322; border: 1px solid #f0dbca; border-radius: 10px;
+}
+.batch-body [role=group] button[aria-pressed=true] {
+  color: #9f3717; font-weight: 700; border-color: #d16a37; background: #ffecdd;
+}
+.batch-body label { display: flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 600; }
+.batch-body input { accent-color: var(--accent); width: 17px; height: 17px; }
+.batch-summary { padding: 12px 14px; border-radius: 12px; background: #fff7ee; margin-top: 12px; }
+.batch-meta, .batch-actions, .batch-ticket { display: flex; align-items: center; gap: 8px; }
+.batch-actions { margin-top: 12px; }
+.batch-options .batch-actions { padding: 0 20px 18px; }
+.batch-actions button { flex: 1; min-height: 40px; font-size: 13px; gap: 5px; }
+.batch-results { margin-top: 12px; font-variant-numeric: tabular-nums; }
+.batch-meta { justify-content: space-between; font-size: 12px; padding-bottom: 8px; color: #7f6151; }
+.batch-meta strong { font-size: 14px; color: #543627; }
+.batch-ticket { min-height: 48px; border-block-start: 1px solid #f4ebe3; }
+.batch-index { font-size: 11px; font-weight: 600; color: #896d5b; }
+.batch-results .batch-ticket .numbers { --ball-size: 28px; --ball-font: 13px; gap: 5px; margin: 0; }
+.batch-ticket button {
+  gap: 3px; color: #903a18; font-size: 12px; font-weight: 650; border-radius: 8px; margin-left: auto;
+  background: #fff2e6; min-height: 36px; min-width: 40px; padding: 0 7px;
+}
+.batch-ticket button:disabled { background: #f4eee7; color: #654834; }
+.batch-results > p { font-size: 12px; }
+@media (max-width: 640px) {
+  .live-chat .long-command { display: none; }
+  .live-chat .short-command { display: inline; }
+  .live-chat .chat-commands .batch-open { order: -1; }
+}
+@media (max-width: 414px) {
+  .batch-ticket { gap: 5px; min-height: 46px; }
+  .batch-results .batch-ticket .numbers { --ball-size: clamp(21px, 7.35vw, 28px); --ball-font: 12px; gap: 3px; }
+  .batch-ticket button { padding: 0 4px; }
+  .batch-ticket button svg { display: none; }
+}

@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, Heart, RefreshCw, Sparkles, Undo2, X } from 'lucide-react'
 import { digits } from '../domain/chart'
-import { personal, profileLabel } from '../trialModes'
+import { live, personal, profileLabel } from '../trialModes'
+import type { Ticket } from '../domain/tickets'
+import { LearnPreferences } from './LearnPreferences'
 import { describePreferences, onceText, updatePreferences, type Intent, type Preference } from '../domain/preferences'
 import { samePreferences, type Change } from './preferenceApi'
 import type { usePreferenceMemory } from './usePreferenceMemory'
@@ -15,11 +17,11 @@ export type PanelProps = {
   once: (value: string) => void
   apply: () => void
 }
-type Props = PanelProps & { memory: ReturnType<typeof usePreferenceMemory> }
+type Props = PanelProps & { memory: ReturnType<typeof usePreferenceMemory>; saved?: readonly Ticket[] }
 const choices = { keep: '保留', like: '喜欢', exclude: '排除' } as const
 const colors = { red: '红球', blue: '蓝球' } as const
 
-function Editor({ memory, request, show, once, disabled }: Props) {
+function Editor({ memory, request, show, once, disabled, saved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const { current, busy, error, refresh, change } = memory
   const [proposal, setProposal] = useState(request?.kind === 'query' ? null : request)
@@ -109,6 +111,8 @@ function Editor({ memory, request, show, once, disabled }: Props) {
         </div>
       </div>}
       {enabled && <>
+        {live && saved && !proposal && <LearnPreferences key={current?.version} saved={saved}
+          items={items} blocked={blocked} save={modify} />}
         <div className="pref-heading">
           <h3>已保存 · {items.length}</h3>
           {undo && <button disabled={blocked} onClick={() => void write({ items: undo }, '已撤销上次变更。', true)}>
@@ -150,7 +154,8 @@ function Editor({ memory, request, show, once, disabled }: Props) {
           <button className="primary" disabled={blocked || !numbers.trim()}>保存偏好</button>
         </form>
       </>}
-      {!enabled && !error && !busy && <p>{personal ? '开启后，个人偏好保存在这台电脑上。' : '开启后可以跨设备查看和修改。'}历史消息、生日和号码单不会自动导入。</p>}
+      {!enabled && !error && !busy && <p>{personal ? '开启后，个人偏好保存在这台电脑上。' : '开启后可以跨设备查看和修改。'}
+        {live && '你也可以点「从号码单学习」挑选本期常用号码。'}历史消息、生日和号码单不会自动导入。</p>}
     </div>
   </dialog>
 }

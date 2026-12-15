@@ -36,18 +36,14 @@ def require_version(row, version: int) -> ConversationSummary:
     return item
 
 
-def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
-    # The stored pair is immutable. Never attach history to the current issue or relabel old cards.
-    turn = ConversationTurn.model_validate_json(reply_row[4])
+def _verify_cards(turn: ConversationTurn) -> None:
     data, result = turn.suggestion, turn.result
-    if (turn.version != version or data.message or result.reference is not None
-            or any(getattr(data, key) is not None for key in REQUEST_ONLY)
-            or turn.label != LABELS[data.action]
-            or user_row[:4] != (2 * version - 1, "user", turn.label, data.issue)
-            or reply_row[:4] != (2 * version, "assistant", result.explanation, data.issue)
-            or any(getattr(data, key) != getattr(result, key) for key in
-                   ("action", "issue", "generation", "from_issue", "to_issue", "draft_version"))
-            or (data.action != "ask" and (data.action == "analyze") != (result.candidate is None))):
+    if data.count is not None:
+        if (result.source != "snapshot" or result.candidate or result.reference
+                or not result.candidates or len(result.candidates) != data.count):
+            raise unavailable()
+    elif result.candidates is not None or (
+            data.action != "ask" and (data.action == "analyze") != (result.candidate is None)):
         raise unavailable()
     if data.action == "ask":
         if turn.memory or result.simulated or not result.statistics.sample_size:
@@ -59,12 +55,27 @@ def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
         data, usage = apply_preferences(data, snapshot.version, snapshot.applied + snapshot.skipped, True)
         if usage != snapshot:
             raise unavailable()
-    if result.candidate:
-        pick, draft = result.candidate, data.draft
+    draft = data.draft
+    for pick in result.candidates or ([result.candidate] if result.candidate else []):
         if (not draft or not set(draft.pick.reds).issubset(pick.reds)
                 or draft.pick.blue not in (None, pick.blue)
                 or set(draft.excluded.reds).intersection(pick.reds) or pick.blue in draft.excluded.blues):
             raise unavailable()
+
+
+def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
+    # The stored pair is immutable. Never attach history to the current issue or relabel old cards.
+    turn = ConversationTurn.model_validate_json(reply_row[4])
+    data, result = turn.suggestion, turn.result
+    if (turn.version != version or data.message or result.reference is not None
+            or any(getattr(data, key) is not None for key in REQUEST_ONLY)
+            or turn.label != LABELS[data.action]
+            or user_row[:4] != (2 * version - 1, "user", turn.label, data.issue)
+            or reply_row[:4] != (2 * version, "assistant", result.explanation, data.issue)
+            or any(getattr(data, key) != getattr(result, key) for key in
+                   ("action", "issue", "generation", "from_issue", "to_issue", "draft_version"))):
+        raise unavailable()
+    _verify_cards(turn)
     return turn
 
 
@@ -136,6 +147,7 @@ class ConversationStore:
         snapshot = data.suggestion.model_copy(update={"message": "", **dict.fromkeys(REQUEST_ONLY)})
         turn = ConversationTurn(version=data.base_version + 1, label=LABELS[snapshot.action],
                                 suggestion=snapshot, result=result, memory=memory)
+        _verify_cards(turn)
         with self._transaction() as conn:
             if data.conversation_id is None:
                 row = conn.execute("""

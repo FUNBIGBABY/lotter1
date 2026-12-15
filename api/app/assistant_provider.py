@@ -44,6 +44,8 @@ def _request(context: SuggestionContext) -> bytes:
         payload.update(variant=context.variant, required_reds=context.required_reds,
                        required_blue=context.required_blue, excluded_reds=context.excluded_reds,
                        excluded_blues=context.excluded_blues)
+        if context.count is not None:
+            payload["count"] = context.count
     if context.action == "ask":
         payload["question"] = context.question
         if context.analysis is not None:
@@ -103,7 +105,7 @@ def local_adapter(scenario: str = "ok", *, max_input_bytes: int = DEFAULT_INPUT_
             required_reds=tuple(data.get("required_reds", ())), required_blue=data.get("required_blue"),
             excluded_reds=tuple(data.get("excluded_reds", ())), excluded_blues=tuple(data.get("excluded_blues", ())),
             sample_size=stats["sample_size"], red_counts=tuple(stats["red_counts"]),
-            blue_counts=tuple(stats["blue_counts"]),
+            blue_counts=tuple(stats["blue_counts"]), count=data.get("count"),
         )
         # Offline convention only: one synthetic token per UTF-8 byte.
         encoded = _encode(await fixture.generate(context))[:max_output_tokens]

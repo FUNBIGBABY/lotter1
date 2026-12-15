@@ -41,6 +41,40 @@ const memory: Memory = { enabled: true, version: 4, items: [keep, avoid] }
 const usage = { version: 4, applied: [keep], skipped: [avoid] }
 const ordinary = { temporary: false, current: null }
 const temporary = { temporary: true, current: null }
+
+const two = [candidate, { ...candidate, blue: 2 }]
+const pair = {
+  ...turn, suggestion: { ...turn.suggestion, count: 2 },
+  result: { ...result, candidate: null, candidates: two },
+}
+
+it('整组按原顺序恢复，约束与偏好逐注复查，允许相同红球搭配不同蓝球', async () => {
+  mock.mockResolvedValueOnce(reply({ ...detail, turns: [{ ...pair, memory: usage }] }))
+  const { archived } = await openConversation(csrf, item, signal)
+  expect(archived[0]).toMatchObject({ ticket: null, tickets: two, instruction: { count: 2 } })
+  expect(archived[0].memory).toContain('保留红球 02')
+})
+
+it.each([
+  { candidate }, { candidates: null }, { candidates: two.slice(1) }, { candidates: [...two, { ...candidate, blue: 3 }] },
+  { candidates: [candidate, candidate] }, { candidates: [candidate, { ...candidate, blue: 8 }] },
+  { candidates: [candidate, { reds: [1, 3, 4, 5, 6, 7], blue: 3 }] },
+  { candidates: [candidate, { ...candidate, save: true }] }, { reference: {} },
+])('多注历史存在缺注、重复、违规或额外操作时拒绝整组 %j', async changes => {
+  mock.mockResolvedValueOnce(reply({ ...detail, turns: [{ ...pair, result: { ...pair.result, ...changes } }] }))
+  await expect(openConversation(csrf, item, signal)).rejects.toThrow()
+})
+
+it('单注历史不得附带多注，偏好冲突即使只在最后一注也不可使用', async () => {
+  const excludesSecond = { ...usage, skipped: [], applied: [{ ...avoid, num: 2 }] }
+  for (const row of [{ ...pair, suggestion: turn.suggestion }, { ...pair, memory: excludesSecond }]) {
+    mock.mockResolvedValueOnce(reply({ ...detail, turns: [row] }))
+    await expect(openConversation(csrf, item, signal)).rejects.toThrow()
+  }
+  mock.mockResolvedValueOnce(reply({ conversation: item, result: pair.result, memory: excludesSecond }))
+  await expect(sendTurn(csrf, ordinary, pair.suggestion, signal, { ...memory, items: excludesSecond.applied }))
+    .rejects.toThrow(MemoryError)
+})
 const grant = { ...memory, temporary_grant: crypto.randomUUID(), expires_in: 1800 }
 
 it('临时授权的开启、复核与撤销始终绑定登录，查询不重新申请，编号不进网址', async () => {

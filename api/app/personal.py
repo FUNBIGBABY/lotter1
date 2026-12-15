@@ -55,6 +55,7 @@ def personal_app(*, origin: str, feed: Feed, auth_store: AuthStore, sheets: Shee
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
         if live and request.url.path.rstrip("/") == "/api/v1/me/imports":
             return Response(status_code=403, headers={"Cache-Control": "no-store"})
+        request.state.live_personal = live
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'"
         response.headers["Referrer-Policy"] = "no-referrer"

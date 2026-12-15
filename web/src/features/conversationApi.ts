@@ -3,6 +3,7 @@ import { AccountError, accountRequest } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
 import { prompts } from '../domain/assistantCommands'
+import { insufficient } from '../domain/assistantBatch'
 import { textProblem } from '../domain/assistantQuestion'
 import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
@@ -16,6 +17,7 @@ export type Destination = { temporary: boolean; current: Conversation | null }
 
 const root = 'me/conversations'
 const errors: Record<string, string> = {
+  INSUFFICIENT_COMBINATIONS: insufficient,
   VERSION_CONFLICT: '会话已在其他设备更新，请重新打开会话历史。',
   CONVERSATION_NOT_FOUND: '会话已被删除，请打开会话历史或新建对话。',
   SESSION_CHANGED: personal ? '个人会话已变化，请重新连接。' : '登录状态已变化，请重新登录。',
@@ -82,7 +84,7 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
     check((!current || conversation.id === current.id) && conversation.version === (current?.version ?? 0) + 1)
   }
   check(!!reply.memory === !!memory && !(memory && reply.result.reference))
-  const note = reply.memory ? memoryNote(reply.memory, reply.result.candidate, memory) : undefined
+  const note = reply.memory ? memoryNote(reply.memory, reply.result.candidates ?? reply.result.candidate, memory) : undefined
   return { ...reply, note }
 }
 
@@ -123,12 +125,13 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     values.every(n => Number.isSafeInteger(n) && n >= 0 && n <= size) && values.reduce((a, b) => a + b, 0) === total
   check(Number.isSafeInteger(size) && size >= (action === 'analyze' || asking ? 1 : 0) && size <= 100 &&
     counts(reds, 33, size * 6) && counts(blues, 16, size))
-  const { ticket, explanation, reference } = checkedCard(suggestion, result)
+  const { ticket, tickets, explanation, reference } = checkedCard(suggestion, result)
   return {
-    instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
+    instruction: { action, draft: rules, label, count: suggestion.count ?? undefined }, version: -1, range: from_issue + ' – ' + to_issue,
     archived: { issue, generation, version }, ticket, reference,
+    ...(tickets && { tickets }),
     ...(asking && assistantSource === 'snapshot' && { bounds: { from: from_issue, to: to_issue } }),
-    memory: memory ? memoryNote(memory, result.candidate) : undefined,
+    memory: memory ? memoryNote(memory, result.candidates ?? result.candidate) : undefined,
     simulated: result.simulated, answer: explanation,
     statistics: action === 'analyze' || asking ? result.statistics : undefined,
   }

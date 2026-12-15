@@ -1803,6 +1803,7 @@
               "NO_VERIFIED_DRAWS",
               "REFERENCE_UNAVAILABLE",
               "INPUT_LIMIT",
+              "INSUFFICIENT_COMBINATIONS",
               "CONVERSATION_UNAVAILABLE",
               "CONVERSATION_NOT_FOUND",
               "VERSION_CONFLICT",
@@ -2464,6 +2465,20 @@
             "description": "游客或临时对话在本页生成的随机编号",
             "title": "Context Id"
           },
+          "count": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "真实个人版一次生成 2–5 注。单注省略，不与引用或换球合用",
+            "title": "Count"
+          },
           "draft": {
             "anyOf": [
               {
@@ -2606,6 +2621,23 @@
                 "type": "null"
               }
             ]
+          },
+          "candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Candidate"
+                },
+                "maxItems": 5,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅多注时返回，按建议顺序排列。此时 candidate 和 reference 为空",
+            "title": "Candidates"
           },
           "draft_version": {
             "title": "Draft Version",

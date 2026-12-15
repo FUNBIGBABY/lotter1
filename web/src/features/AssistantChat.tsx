@@ -14,6 +14,7 @@ import type { PeriodComparison } from '../domain/periodComparison'
 import { PeriodComparisonCard } from './PeriodComparison'
 import { VerifiedAnalysis } from './VerifiedAnalysis'
 import { Numbers } from './Numbers'
+import { BatchOptions, BatchResults } from './BatchPicks'
 import { LocalTrendCard } from './TrendExplorer'
 import { StrategyCard } from './StrategyCard'
 import type { StrategyTurn, useStrategies } from './useStrategies'
@@ -29,6 +30,7 @@ export type Turn = {
   bounds?: Bounds
   answer: string
   ticket: Ticket | null
+  tickets?: Ticket[]
   statistics?: Frequencies
   reference?: Reference
 }
@@ -54,6 +56,7 @@ type Props = {
   localPreview: boolean
   strategies: ReturnType<typeof useStrategies>
   strategyPreview: boolean
+  batchPreview?: number
   onStats: () => void
   onCheck: (ticket: Ticket) => void
   pending: string
@@ -70,7 +73,9 @@ type Props = {
   input: (text: string) => void
   onClose: () => void
   onSubmit: (command?: Command) => void
-  onPlace: (turn: Turn) => void
+  onPlace: (turn: Turn, choice?: Ticket | Ticket[]) => void
+  onBatch: (count: number, keep: boolean) => void
+  withPreferences: boolean
   again: (turn: Turn) => void
 }
 
@@ -86,7 +91,7 @@ function FrequenciesTable({ stats }: { stats: Frequencies }) {
 }
 
 function Reply({ turn, props }: { turn: Turn; props: Props }) {
-  const { instruction, ticket, statistics, answer, reference } = turn
+  const { instruction, ticket, tickets, statistics, answer, reference } = turn
   const asking = instruction.action === 'ask'
   const original = instruction.follow?.reference.candidate
   const counts = asking && !ticket && original && statistics && referenceCounts(original, statistics)
@@ -108,6 +113,13 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
           </button>}
       </div>
       {ticket && <Numbers pick={ticket} />}
+      {tickets && <>
+        <BatchResults tickets={tickets} saved={props.saved} outdated={!!outdated} paused={props.paused || !!props.pending}
+          disabled={props.disabled} place={choice => props.onPlace(turn, choice)}
+          again={turn.archived ? undefined : () => props.again(turn)} />
+        {turn.memory && <p className="memory-used">{turn.memory}</p>}
+        {constraints(instruction) && <p>{constraints(instruction)}。</p>}
+      </>}
       {asking ? <>
         {instruction.follow?.edit && <p className="chat-edit">{describeEdit(instruction.follow.edit)}</p>}
         {ticket && constraints(instruction) && <p>{constraints(instruction)}。</p>}
@@ -145,6 +157,7 @@ export function AssistantChat(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  const [batchOpen, setBatchOpen] = useState(false)
   const filled = complete(draft.pick)
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -154,7 +167,7 @@ export function AssistantChat(props: Props) {
   useLayoutEffect(() => {
     const viewport = list.current!
     const last = turns.at(-1)
-    if (!pending && last && ('strategy' in last || 'periods' in last || (live && 'bounds' in last))) {
+    if (!pending && last && ('strategy' in last || 'periods' in last || (live && ('bounds' in last || 'tickets' in last && last.tickets)))) {
       const card = viewport.lastElementChild!
       viewport.scrollTop += card.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
     } else viewport.scrollTop = viewport.scrollHeight
@@ -234,7 +247,8 @@ export function AssistantChat(props: Props) {
       <form className="chat-compose" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
-          <span>{props.strategyPreview ? '本机策略 · 不计次数' :
+          <span>{props.batchPreview ? props.batchPreview + ' 注 · ' + (props.mode === 'DeepSeek 试用' ? '确认后计 1 次' : '本机模拟') :
+            props.strategyPreview ? '本机策略 · 不计次数' :
             props.localPreview ? '本机统计 · 不计次数' : personal
               ? props.mode === 'DeepSeek 试用' ? '累计上限 50 次 · 跨日不重置' : '本机模拟 · 不计费'
               : '成功请求计 1 次，比较免费'}</span>
@@ -245,10 +259,13 @@ export function AssistantChat(props: Props) {
         </div>}
         <div className="chat-commands" role="group" aria-label="快捷指令">
           {shortcuts.map(([action, Icon]) => <button type="button" key={action}
-            disabled={action === 'compare' ? props.paused || !!pending : disabled || (action === 'complete' && filled)}
+            aria-label={prompts[action]} disabled={action === 'compare' ? props.paused || !!pending : disabled || (action === 'complete' && filled)}
             onClick={() => props.onSubmit(action)}>
-            <Icon size={14} />{prompts[action]}
+            <Icon size={14} /><span className="long-command">{prompts[action]}</span>
+            {live && <span className="short-command">{{ complete: '补齐', suggest: '换一注', analyze: '分析', compare: '比较' }[action]}</span>}
           </button>)}
+          {live && <button type="button" className="batch-open" disabled={disabled}
+            onClick={() => setBatchOpen(true)}><Layers size={14} />多注选号</button>}
         </div>
         {props.quote && <div className="chat-quote">
           <ReplyIcon size={15} /><strong>引用</strong>
@@ -269,6 +286,8 @@ export function AssistantChat(props: Props) {
         <small>开奖具有随机性，历史统计不代表未来概率。</small>
       </form>
       {props.strategies.panel}
+      {batchOpen && <BatchOptions draft={draft} paid={props.mode === 'DeepSeek 试用'} disabled={disabled}
+        withPreferences={props.withPreferences} close={() => setBatchOpen(false)} submit={props.onBatch} />}
     </div>
   </dialog>
 }

@@ -95,6 +95,8 @@ class AssistantService:
         if request.query_params or request.headers.getlist("idempotency-key") != [idempotency_key]:
             raise ApiError(422, "INVALID_QUERY", "请仅提供一个请求编号且不要携带查询参数")
         runtime, meter, load = self.runtime, self.meter, self.load
+        if data.count is not None and (self.source != "snapshot" or not getattr(request.state, "live_personal", False)):
+            raise ApiError(422, "INVALID_QUERY", "多注选号仅适用于真实开奖个人版")
         live = runtime.deepseek_budget is not None
         if live:
             # Browser consent is per request. A stale mock page must never spend a real trial slot.
@@ -128,7 +130,7 @@ class AssistantService:
             state, charge = "uncertain", None
             raw = await runtime.generate(context)
             state, charge = "failed", meter.policy.charge_units
-            candidate = checked_candidate(context, raw)
+            picks = checked_candidate(context, raw)
             # A cutoff can move the active issue without a generation change.
             await run_in_threadpool(lambda: check_current(load()[0], data))
             require_enabled()
@@ -136,7 +138,8 @@ class AssistantService:
                 request_id=request.state.request_id, source=self.source, generation=data.generation,
                 issue=data.issue, from_issue=data.from_issue, to_issue=data.to_issue,
                 draft_version=data.draft_version, action=data.action, simulated=not live,
-                statistics=context.frequencies(), candidate=candidate,
+                statistics=context.frequencies(), candidate=None if isinstance(picks, list) else picks,
+                candidates=picks if isinstance(picks, list) else None,
                 explanation=raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live),
             )
             state = "success"

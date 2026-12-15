@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import comb
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
 from .assistant_analysis import DrawAnalysis, summarize
 from .assistant_runtime import Declined
@@ -16,6 +16,7 @@ from .sync_models import Exclusions, Reds, Selection, check_selection
 
 Action = Literal["complete", "suggest", "analyze", "ask"]
 Count = Annotated[int, Field(ge=0, le=MAX_HISTORY)]
+BatchSize = Annotated[int, Field(ge=2, le=5)]
 
 
 class SuggestionDraft(Model):
@@ -32,6 +33,15 @@ class SuggestionDraft(Model):
 class Candidate(Model):
     reds: Reds = Field(min_length=6, max_length=6)
     blue: Blue
+
+
+def distinct(candidates: list[Candidate]) -> list[Candidate]:
+    if len({(*item.reds, item.blue) for item in candidates}) != len(candidates):
+        raise ValueError("同一组建议中不能有重复的整注号码")
+    return candidates
+
+
+Batch = Annotated[list[Candidate], Field(min_length=2, max_length=5), AfterValidator(distinct)]
 
 
 class PreviousReply(Model):
@@ -95,6 +105,8 @@ class SuggestionInput(Model):
     reference_consent: bool | None = Field(default=None, description="仅确认引用预览中的答复及号码时为 true")
     edit: BallEdit | None = None
     variant: int = Field(default=0, ge=0, le=99)
+    count: BatchSize | None = Field(default=None, exclude_if=lambda n: n is None,
+                                    description="真实个人版一次生成 2–5 注。单注省略，不与引用或换球合用")
 
     @field_validator("message")
     @classmethod
@@ -114,6 +126,8 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.count is not None and (self.action == "analyze" or self.draft is None or self.reference):
+            raise ValueError("多注需要单独发起选号请求")
         if self.context_id and self.provider_consent != "deepseek":
             raise ValueError("仅真实试用可传本页对话编号")
         if self.reference is not None:
@@ -149,6 +163,7 @@ class DrawFrequencies(Model):
 class ModelReply(Model):
     statistics: DrawFrequencies
     candidate: Candidate | None
+    candidates: Batch | None = None
 
 
 class QuestionReply(ModelReply):
@@ -164,6 +179,8 @@ class SuggestionResult(ResponseBase):
     simulated: bool
     statistics: DrawFrequencies
     candidate: Candidate | None
+    candidates: Batch | None = Field(default=None, exclude_if=lambda rows: rows is None,
+                                     description="仅多注时返回，按建议顺序排列。此时 candidate 和 reference 为空")
     explanation: str
     reference: ReplyReference | None = Field(default=None, repr=False)
 
@@ -185,10 +202,16 @@ class SuggestionContext:
     previous: PreviousReply | None = None
     editing: bool = False
     analysis: DrawAnalysis | None = None
+    count: int | None = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
                                red_counts=list(self.red_counts), blue_counts=list(self.blue_counts))
+
+    def combinations(self) -> int:
+        locked = len(self.required_reds)
+        reds = comb(33 - locked - len(self.excluded_reds), 6 - locked)
+        return reds * (1 if self.required_blue else 16 - len(self.excluded_blues))
 
 
 def check_current(view: View, data: SuggestionInput) -> None:
@@ -226,7 +249,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
     required = None
     if draft:
         required = draft.pick if data.action == "complete" else draft.locked
-    return SuggestionContext(
+    context = SuggestionContext(
         action=data.action, variant=data.variant,
         required_reds=tuple(required.reds) if required else (),
         required_blue=required.blue if required else None,
@@ -235,17 +258,28 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
         question=data.message if data.action == "ask" else "",
         previous=previous, editing=data.edit is not None,
-        analysis=summarize(rows) if data.action == "ask" and data.analysis_consent else None,
+        analysis=summarize(rows) if data.action == "ask" and data.analysis_consent else None, count=data.count,
     )
+    # Preferences have already been merged. Never reserve quota or loosen a
+    # binding rule just to satisfy a requested batch size.
+    if data.count and data.count > context.combinations():
+        raise ApiError(409, "INSUFFICIENT_COMBINATIONS", "可选组合不足，请减少注数或放宽选号条件和偏好")
+    return context
 
 
-def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | None:
+def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | list[Candidate] | None:
     # Only ask permits a bounded text field. Reject model-supplied operations.
     invalid = ApiError(502, "INVALID_SUGGESTION", "未能核实助手结果，请核对额度或继续手选", True)
     # Pydantic instances can be constructed without validation. Accept
     # only the decoded JSON objects here, including the nested objects.
     if (type(raw) is not dict or type(raw.get("statistics")) is not dict or
             (raw.get("candidate") is not None and type(raw["candidate"]) is not dict)):
+        raise invalid
+    if context.count is None:
+        if "candidates" in raw:
+            raise invalid
+    elif (raw.get("candidate") is not None or type(raw.get("candidates")) is not list
+          or len(raw["candidates"]) != context.count or any(type(pick) is not dict for pick in raw["candidates"])):
         raise invalid
     try:
         if context.action == "ask":
@@ -260,6 +294,17 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
         raise invalid from None
     if result.statistics != context.frequencies():
         raise invalid
+
+    def allowed(pick: Candidate) -> bool:
+        return (set(context.required_reds).issubset(pick.reds)
+                and context.required_blue in (None, pick.blue)
+                and not set(context.excluded_reds).intersection(pick.reds)
+                and pick.blue not in context.excluded_blues)
+
+    if result.candidates is not None:
+        if context.action == "analyze" or context.previous or context.editing or not all(map(allowed, result.candidates)):
+            raise invalid
+        return result.candidates
     candidate = result.candidate
     if context.action == "ask" and candidate is None and not context.editing:
         return None
@@ -267,10 +312,7 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
         if candidate is not None:
             raise invalid
         return None
-    if (candidate is None or not set(context.required_reds).issubset(candidate.reds)
-            or (context.required_blue is not None and candidate.blue != context.required_blue)
-            or set(context.excluded_reds).intersection(candidate.reds)
-            or candidate.blue in context.excluded_blues):
+    if candidate is None or not allowed(candidate):
         raise invalid
     if context.editing:
         if not context.previous or not context.previous.candidate or context.action != "ask":
@@ -332,7 +374,7 @@ class MockAdapter:
             raise Declined(report_reason="PROVIDER_BALANCE")
 
         counts = context.frequencies().model_dump()
-        candidate = None
+        picks = []
         if context.action != "analyze":
             # Keep the original fixture order for variant 0.
             red_pool = [n for n in dict.fromkeys((*range(3, 34, 5), *range(1, 34)))
@@ -342,16 +384,19 @@ class MockAdapter:
             ]
             needed = 6 - len(context.required_reds)
             total = comb(len(red_pool), needed)
-            cycle, index = divmod(context.variant, total)
             # Spread successive samples across the legal combinations. A
             # power of 37 is coprime to every C(n,k) here because n <= 33.
-            extra = _red_combination(red_pool, needed, (index * 37**4) % total)
             # Change both colours where possible, then use the next blue
             # on each pass through the reds before repeating a full ticket.
-            candidate = {"reds": sorted((*context.required_reds, *extra)),
-                         "blue": blues[(index + cycle) % len(blues)]}
+            for offset in range(context.count or 1):
+                cycle, index = divmod(context.variant + offset, total)
+                extra = _red_combination(red_pool, needed, (index * 37**4) % total)
+                picks.append({"reds": sorted((*context.required_reds, *extra)),
+                              "blue": blues[(index + cycle) % len(blues)]})
         if self.scenario == "invalid":
-            candidate = {"reds": [1, 1, 3, 4, 5, 6], "blue": 17}
+            picks[-1:] = [{"reds": [1, 1, 3, 4, 5, 6], "blue": 17}]
         if self.scenario == "miscount":
             counts["red_counts"][0] += 1
-        return {"statistics": counts, "candidate": candidate}
+        if context.count:
+            return {"statistics": counts, "candidate": None, "candidates": picks}
+        return {"statistics": counts, "candidate": picks[0] if picks else None}

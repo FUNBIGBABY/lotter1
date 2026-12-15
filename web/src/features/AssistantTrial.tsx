@@ -4,6 +4,7 @@ import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { followQuestion, type Reference } from '../domain/assistantFollow'
 import { questionHistory } from '../domain/assistantQuestion'
+import { batchInstruction, enoughCombinations, insufficient } from '../domain/assistantBatch'
 import { asksForInterpretation, continueLocal, continuesAnalysis, liveQuestionRows } from '../domain/liveAnalysis'
 import { periodComparison } from '../domain/periodComparison'
 import { complete, digits } from '../domain/chart'
@@ -37,7 +38,7 @@ export type TrialProps = TrialContext & {
   active: string | null
   changed?: boolean
   onRemove: () => void
-  onPlace: (ticket: Ticket, rules: Draft, usedTemporaryMemory: boolean) => string
+  onPlace: (ticket: Ticket | Ticket[], rules: Draft, usedTemporaryMemory: boolean) => string
 }
 
 export type Session = {
@@ -173,7 +174,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   ])
   useLayoutEffect(() => { if (blocked) setDirect(null) }, [blocked])
   function allowDirect(instruction: Instruction) {
-    return personal && open && deepseek && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
+    return personal && open && deepseek && !instruction.count && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
       session?.memoryVersion == null && !authorized && !session?.memoryUnavailable
   }
   const filled = complete(draft.pick)
@@ -199,26 +200,31 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     }
   })
   const messages = turns.filter((entry): entry is Turn => 'instruction' in entry)
-  const last = messages.reduce<Turn | undefined>((previous, next) => next.ticket ? next : previous, undefined)
-  function place(turn: Turn) {
-    if (paused || !turn.ticket) return
-    const error = props.onPlace(turn.ticket, turn.instruction.draft, !!(session?.temporary && turn.memory))
+  const last = messages.reduce<Turn | undefined>((previous, next) => next.ticket || next.tickets ? next : previous, undefined)
+  function place(turn: Turn, choice: Ticket | Ticket[] | null = turn.ticket) {
+    if (paused || !choice) return
+    const error = props.onPlace(choice, turn.instruction.draft, !!(session?.temporary && turn.memory))
     setNotice(error)
     if (!error) setOpen(false)
   }
 
-  const strategy = text.trim() ? strategyIntent(text) : undefined
-  const intent = strategy === undefined ? preferenceIntent(text, deepseek) : null
+  const batch = live && text.trim() ? batchInstruction(text, draft, deepseek) : undefined
+  const strategy = batch === undefined && text.trim() ? strategyIntent(text) : undefined
+  const intent = batch === undefined && strategy === undefined ? preferenceIntent(text, deepseek) : null
   const thread = [...session?.archived ?? [], ...messages]
-  const available = thread.flatMap(({ reference }) =>
-    reference?.issue === issue && reference.generation === generation ? [reference] : [])
-  const previous = thread.reduce<Ticket | null>((ticket, turn) =>
+  const eligible = ({ reference }: Turn) =>
+    reference?.issue === issue && reference.generation === generation ? [reference] : []
+  const available = thread.flatMap(eligible)
+  // Never let “上一注” silently refer to a different ticket before a batch.
+  const afterBatch = thread.slice(thread.reduce((start, turn, i) => turn.tickets ? i + 1 : start, 0))
+  const implicit = afterBatch.flatMap(eligible)
+  const previous = afterBatch.reduce<Ticket | null>((ticket, turn) =>
     turn.ticket && (!turn.archived || (turn.archived.issue === issue && turn.archived.generation === generation))
       ? turn.ticket : ticket, null)
   // Local queries remain local, even if a paid shortcut is active. A change of
   // range on the most recent reply must never be parsed as a ball edit.
   const recent = turns.at(-1) ?? session?.archived.at(-1)
-  const liveText = live && strategy === undefined && !intent && !!text.trim()
+  const liveText = live && batch === undefined && strategy === undefined && !intent && !!text.trim()
   const comparison = liveText ? periodComparison(text, props.allHistory,
     selected === undefined && recent && 'periods' in recent ? recent.periods : undefined) : undefined
   const continuing = liveText && selected === undefined && continuesAnalysis(text)
@@ -227,7 +233,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const quoted = continuing && recent && 'instruction' in recent && recent.reference &&
     available.includes(recent.reference) ? recent.reference : undefined
   const interpretText = liveText && deepseek && (selected || quoted || asksForInterpretation(text))
-  const lookup = localFollow ?? (strategy === undefined && comparison === undefined && !interpretText && text.trim() ? trendQuery(text, {
+  const lookup = localFollow ?? (batch === undefined && strategy === undefined && comparison === undefined && !interpretText && text.trim() ? trendQuery(text, {
     history, all: props.allHistory, current: toTicket(draft.pick), previous: selected === undefined ? previous : null,
     selected: selected?.candidate, saved,
   }) : undefined)
@@ -235,10 +241,10 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     (!paused && (lookup !== undefined || comparison !== undefined)) ||
     (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   // null is an explicit decision to omit context from the current question.
-  const follow = deepseek && !intent && !lookup && comparison === undefined && strategy === undefined && selected !== null
+  const follow = deepseek && batch === undefined && !intent && !lookup && comparison === undefined && strategy === undefined && selected !== null
     ? quoted ? { reference: quoted } : continuing && recent
       ? '请点要引用的答复旁的「追问」，或写明新问题和期数。'
-      : followQuestion(text.trim(), draft, available, selected) : undefined
+      : followQuestion(text.trim(), draft, implicit, selected) : undefined
   const quote = deepseek && strategy === undefined && (typeof follow === 'object' ? follow.reference : selected || undefined)
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
@@ -260,6 +266,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
+    if (!command && batch !== undefined) {
+      if (typeof batch === 'string') return setNotice(batch)
+      if (selected) return setNotice('多注选号不引用单注答复，请先取消引用。')
+      if (batch.fromPreference && session?.memoryVersion == null) {
+        return setNotice(session?.temporary ? '请先授权本次使用已有偏好。' : '请先开启偏好记忆并保存号码。')
+      }
+      return void send(batch, true)
+    }
     if (!command && strategy !== undefined) return strategies.submit(strategy, line)
     if (!command && comparison !== undefined) {
       if (sending || paused || sender.current || strategies.busy) return
@@ -331,7 +345,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (follow && (!deepseek || !available.includes(follow.reference))) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
-    const rows = !asking ? history : live
+    const rows = !asking && !instruction.count ? history : live
       ? liveQuestionRows(label, history, props.allHistory, follow?.reference)
       : questionHistory(label, history, follow?.reference)
     if (typeof rows === 'string') return setNotice(rows)
@@ -345,6 +359,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       return
     }
     if (disabled || reader.current || !quota) return
+    if (instruction.count && !enoughCombinations(instruction)) return setNotice(insufficient)
     const error = needsChange(instruction)
     if (error) return setNotice(error)
     if (direct === action && allowDirect(instruction)) consent = 'deepseek'
@@ -362,7 +377,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue: first, toIssue: last, draft: instruction.draft },
         version, action, {
-          quota, consent, question: asking ? label : undefined,
+          quota, consent, count: instruction.count, question: asking ? label : undefined,
           contextId: deepseek && (!session || session.temporary) ? contextId : undefined,
           follow, referenceConsent: follow && consent ? true : undefined,
         },
@@ -372,12 +387,12 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         setNotice('试选或走势范围已变化，本次结果未展示。')
         return
       }
-      if (result.ticket) variant.current = (variant.current + 1) % 100
+      if (result.ticket || result.tickets) variant.current = (variant.current + (result.tickets?.length ?? 1)) % 100
       if (typed) {
         setText(current => current === text ? '' : current)
         setSelected(undefined)
       }
-      setTurns(previous => [...previous, { ...context, ticket: result.ticket, answer: result.explanation + guestHint,
+      setTurns(previous => [...previous, { ...context, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
         statistics: action === 'analyze' || asking ? result.statistics : undefined }])
     } catch (error) {
@@ -439,6 +454,10 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       </span>
       <button type="button" disabled={paused} onClick={() => place(last)}>放到图上</button>
     </div>}
+    {last?.tickets && <div className="assistant-result" aria-live="polite">
+      <span>{last.simulated ? '上次模拟' : 'DeepSeek'} · {last.tickets.length} 注候选</span>
+      <button type="button" onClick={() => setOpen(true)}>查看整组号码</button>
+    </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
       direct={direct && <div className="chat-direct">
         <span>「{prompts[direct]}」直接发送 · 按次计费</span>
@@ -457,6 +476,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       })}
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
       strategies={strategies} strategyPreview={strategy !== undefined}
+      batchPreview={typeof batch === 'object' ? batch.count : undefined}
       allHistory={props.allHistory} localPreview={typeof lookup === 'object' || typeof comparison === 'object'}
       onStats={() => localResult('查看当前范围的走势统计', { kind: 'overview', rows: history })}
       onCheck={ticket => localResult('这注号码在历史上出现过吗？', {
@@ -471,10 +491,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         setText(value)
         setNotice('')
       }}
-      onSubmit={submit} onPlace={place} onClose={() => { strategies.dismiss(); setOpen(false); setManagement(null) }}
+      onSubmit={submit} onPlace={place} withPreferences={session?.memoryVersion != null}
+      onBatch={(count, keep) => void send({ action: keep ? 'complete' : 'suggest', draft, count,
+        label: (keep ? '保留本行已选号码，补齐 ' : '另选 ') + count + ' 注' })}
+      onClose={() => { strategies.dismiss(); setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
-        void send(turn.instruction.action === 'ask' ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
+        void send(turn.instruction.action === 'ask' || turn.instruction.count ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
       }} />}
     {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={confirmation.range}
       allowDirect={allowDirect(confirmation.instruction)}

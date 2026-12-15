@@ -18,7 +18,7 @@ class ReplySigner:
         return hmac.digest(self._key, payload, "sha256").hex()
 
     def attach(self, result: SuggestionResult, scope: str | None, subject: bytes, epoch: int) -> None:
-        if result.simulated or not scope:
+        if result.simulated or result.candidates is not None or not scope:
             return
         fields = dict(issue=result.issue, generation=result.generation, from_issue=result.from_issue,
                       to_issue=result.to_issue, answer=result.explanation[:96].rstrip(),
