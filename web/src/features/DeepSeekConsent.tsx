@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { LockKeyhole } from 'lucide-react'
-import { constraints, prompts, type Instruction } from '../domain/assistantCommands'
+import { constraints, describe, prompts, type Instruction } from '../domain/assistantCommands'
+import { describeEdit } from '../domain/assistantFollow'
 
 type Props = {
   instruction: Instruction
@@ -25,6 +26,7 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
   }, [])
   const analysis = instruction.action === 'analyze'
   const asking = instruction.action === 'ask'
+  const follow = instruction.follow
   const rules = !analysis && constraints(instruction)
 
   return <dialog className="provider-consent" ref={dialog} aria-labelledby="provider-title"
@@ -34,13 +36,19 @@ export function DeepSeekConsent({ instruction, range, verified, ordinary, withPr
       <LockKeyhole size={18} aria-hidden />
     </div>
     <div id="provider-details">
-      <strong>{prompts[instruction.action]} · {range}</strong>
+      <strong>{follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>
       {asking ? <>
         <p>将向 DeepSeek 发送下方问题原文，请先移除个人信息。</p>
         <p className="provider-question">{instruction.label}</p>
+        {follow && <div className="provider-reference">
+          <strong>一并发送这条答复的摘录{follow.reference.candidate && '和号码'}</strong>
+          <p>{follow.reference.answer}</p>
+          {follow.reference.candidate && <p>{describe(follow.reference.candidate)}</p>}
+          {follow.edit && <p className="provider-edit">{describeEdit(follow.edit)}</p>}
+        </div>}
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
         <p className="provider-rules">{rules ? '本次发送的选号条件为' + rules : '当前没有锁定或排除号码'}。未锁定的试选不发送。</p>
-        <p>不发送历史对话、长期偏好或账号资料。
+        <p>{follow ? '不发送其他对话、原提问、长期偏好或账号资料。' : '不发送历史对话、长期偏好或账号资料。'}
           {ordinary ? '账号仅存提问标签、回复和选号条件，不存问题原文。' : '本次问答不存入账号历史。'}</p>
       </> : <>
         <p>DeepSeek 将处理{analysis ? '操作类型和所选范围的汇总统计' : fields}。

@@ -15,6 +15,7 @@ from .sheet_store import SheetError, SheetStore
 
 PAGE = 20
 LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势", "ask": "自然语言提问"}
+REQUEST_ONLY = {"provider_consent", "question_consent", "context_id", "reference", "reference_consent", "edit"}
 
 
 def unavailable() -> ApiError:
@@ -38,7 +39,8 @@ def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
     # The stored pair is immutable. Never attach history to the current issue or relabel old cards.
     turn = ConversationTurn.model_validate_json(reply_row[4])
     data, result = turn.suggestion, turn.result
-    if (turn.version != version or data.message or data.provider_consent or data.question_consent
+    if (turn.version != version or data.message or result.reference is not None
+            or any(getattr(data, key) is not None for key in REQUEST_ONLY)
             or turn.label != LABELS[data.action]
             or user_row[:4] != (2 * version - 1, "user", turn.label, data.issue)
             or reply_row[:4] != (2 * version, "assistant", result.explanation, data.issue)
@@ -130,9 +132,7 @@ class ConversationStore:
             raise ValueError("临时对话不能写入历史")
         if data.memory_version != (memory.version if memory else None):
             raise ValueError("会话偏好版本不一致")
-        snapshot = data.suggestion.model_copy(update={
-            "message": "", "provider_consent": None, "question_consent": None,
-        })
+        snapshot = data.suggestion.model_copy(update={"message": "", **dict.fromkeys(REQUEST_ONLY)})
         turn = ConversationTurn(version=data.base_version + 1, label=LABELS[snapshot.action],
                                 suggestion=snapshot, result=result, memory=memory)
         with self._transaction() as conn:
@@ -167,5 +167,5 @@ class ConversationStore:
                        (%s, %s, %s, 'assistant', %s, %s, %s, jsonb_build_array(%s::jsonb))
             """, (self.user, item.id, 2 * item.version - 1, turn.label, result.issue, item.updated_at,
                   self.user, item.id, 2 * item.version, result.explanation, result.issue, item.updated_at,
-                  turn.model_dump_json(exclude={"suggestion": {"provider_consent", "question_consent"}})))
+                  turn.model_dump_json(exclude={"suggestion": REQUEST_ONLY, "result": {"reference"}})))
             return item

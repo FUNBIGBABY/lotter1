@@ -102,6 +102,9 @@ class AssistantRuntime:
                 error = Unbilled(429, "BUDGET_EXHAUSTED", "DeepSeek 试用总额度不足，仍可手选与存图")
             elif reason == "QUOTA_UNAVAILABLE":
                 error = Unbilled(503, "QUOTA_UNAVAILABLE", "无法核实试用总额度，已暂停发送", True)
+            elif reason == "INPUT_LIMIT" and context.action == "ask":
+                error = Unbilled(422, "INPUT_LIMIT", "本次提问内容较长，请缩短问题或取消引用后再试")
+                error.report_reason = reason
             elif type(reason) is str and reason in ("PROVIDER_AUTH", "PROVIDER_BALANCE", "INPUT_LIMIT"):
                 error.report_reason = reason
         except TimeoutError:

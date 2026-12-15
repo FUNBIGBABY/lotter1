@@ -51,6 +51,29 @@ dialog.assistant-chat {
   box-shadow: 0 3px 8px #5f301006;
 }
 .chat-meta { font-size: 12px; color: #996147; font-weight: 600; }
+.chat-reply-header, .chat-quote { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.chat-follow {
+  flex-shrink: 0; margin: -5px -3px -5px auto; padding: 0 7px; border-radius: 8px; min-height: 34px;
+  color: #99401e; background: #fff7ef; font-size: 12px; gap: 4px;
+}
+.chat-follow[aria-pressed=true] { background: #ffe4cd; box-shadow: inset 0 0 0 1px #edbda0; }
+.chat-quote {
+  background: #fff7ef; color: #834425; border-left: 3px solid #d27949; border-radius: 0 9px 9px 0;
+  padding-left: 8px; font-size: 12px; margin-bottom: 7px;
+}
+.chat-quote span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-quote button { width: 36px; height: 36px; border-radius: 8px; }
+.chat-reply .chat-edit { color: #934020; font-weight: 600; }
+.chat-reference-counts {
+  width: 100%; table-layout: fixed; margin-top: 10px; background: #fff8f1; color: #654532;
+  font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; border-radius: 0 0 9px 9px;
+}
+.chat-reference-counts caption {
+  padding: 7px 9px 4px; background: #fff8f1; text-align: left; font-weight: 600; border-radius: 9px 9px 0 0;
+}
+.chat-reference-counts th { color: #b83527; font-weight: 600; }
+.chat-reference-counts th:last-child { color: #255eaa; }
+.chat-reference-counts td { padding: 2px 0 7px; font-size: 11px; }
 .chat-reply .chat-answer { white-space: pre-wrap; font-size: 14px; color: #493123; }
 .chat-reply .chat-caution { font-size: 12px; color: #806655; }
 .chat-reply .numbers { margin: 12px 0 3px; --ball-size: 33px; --ball-font: 15px; gap: 7px; }

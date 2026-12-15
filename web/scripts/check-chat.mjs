@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { chromium, expect, webkit } from '@playwright/test'
-import { questionPair } from './check-conversations.mjs'
+import { questionPair, guestFollowUps } from './check-conversations.mjs'
 
 const [engine, origin, mode] = process.argv.slice(2)
 if (!['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
@@ -104,11 +104,14 @@ async function exercise(mobile) {
   await expect(chosen(row(page))).toHaveText(manual)
   await open(page)
   await expect(chat(page)).toContainText('当前 20 期')
-  if (mode === '--provider') {
-    await questionPair(page, 'guest', label => shot('question-' + label))
-    expect(requests).toHaveLength(2)
-    await button(cards(page), '放到图上').click()
-    await expect(chosen(candidates(page))).toHaveText(['01', '02', '03', '04', '05', '06', '01'])
+  if (mode === '--provider' || mode === '--follow-ups') {
+    const follows = mode === '--follow-ups'
+    if (follows) await guestFollowUps(page, label => shot('follow-' + label))
+    else await questionPair(page, 'guest', label => shot('question-' + label))
+    expect(requests).toHaveLength(follows ? 4 : 2)
+    await button(cards(page).last(), '放到图上').click()
+    await expect(chosen(candidates(page))).toHaveText(follows
+      ? ['01', '02', '04', '05', '06', '09', '07'] : ['01', '02', '03', '04', '05', '06', '01'])
     await expect(chosen(row(page))).toHaveText(manual)
     await expect(saved(page)).toHaveCount(0)
     await page.close()

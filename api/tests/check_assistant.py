@@ -20,7 +20,8 @@ from app.source import Feed, sample_feed
 from tests.native_postgres import API, temporary_postgres
 
 
-def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False, *, provider: bool = False):
+def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False, *,
+        provider: bool = False, follow_ups: bool = False):
     with temporary_postgres(pg_bin) as cluster, socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
@@ -47,9 +48,12 @@ def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False
                     # the assistant. No control route is exposed to the page.
                     script = "check-chat.mjs" if chat else "check-assistant-operations.mjs"
                     phases = ("waiting", "published") if chat else ("pause", "resume") * 2
-                    if chat and provider:
-                        phases = ()  # I08 uses a fixed sample throughout.
-                    with subprocess.Popen(["node", "scripts/" + script, browser, origin] + (["--provider"] if provider else []),
+                    flags = []
+                    if provider:
+                        flags.append("--follow-ups" if follow_ups else "--provider")
+                        if chat:
+                            phases = ()  # I08 and I09 use a fixed sample throughout.
+                    with subprocess.Popen(["node", "scripts/" + script, browser, origin, *flags],
                                           cwd=API.parent / "web", text=True,
                                           stdout=subprocess.PIPE, stdin=subprocess.PIPE) as proc:
                         try:
@@ -85,9 +89,10 @@ def run(pg_bin: Path, browser: str, chat: bool = False, operations: bool = False
                 print(f"{browser} OK: A07, 2 guests, 2 five-ticket PNGs, {totals[0]} completed, 2 disabled, 0 messages")
                 return
             if chat and provider:
-                if totals != (4, 2, 4, 4, 4, 0):
+                count, label = (8, "I09") if follow_ups else (4, "I08")
+                if totals != (count, 2, count, count, count, 0):
                     raise RuntimeError(f"Unexpected question accounting totals: {totals}")
-                print(f"{browser} OK: I08, 2 guests, 4 offline questions, 0 stored messages")
+                print(f"{browser} OK: {label}, 2 guests, {count} offline questions, 0 stored messages")
                 return
             if chat:
                 n = totals[0]

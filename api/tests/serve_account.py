@@ -167,6 +167,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             "conversations": (1, 0, 1, 0, 0, 0, 1),
             "provider": (1, 0, 0, 0, 0, 0, 0),
             "questions": (1, 0, 0, 0, 0, 0, 0),
+            "follow-ups": (1, 0, 0, 0, 0, 0, 0),
             "preferences": (1, 0, 0, 0, 0, 0, 0),
             "temporary-memory": (2, 0, 0, 0, 0, 0, 0),
         }[suite]
@@ -210,7 +211,7 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
             """).fetchone()
             if totals != (2, 1, 1):
                 raise RuntimeError("Unexpected assistant source, consent retention or accounting")
-        if suite == "questions":
+        if suite in ("questions", "follow-ups"):
             totals = conn.execute("""
                 SELECT (SELECT count(*) FROM shicai.conversation), (SELECT count(*) FROM shicai.message),
                        (SELECT count(*) FROM shicai.ai_request WHERE state='success'),
@@ -218,11 +219,15 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
                        count(*) FILTER (WHERE role='assistant' AND cards->0->'result'->>'action'='ask'
                            AND cards->0->'result'->>'simulated'='false'
                            AND cards->0->'suggestion'->>'message'=''
-                           AND NOT (cards->0->'suggestion' ?| ARRAY['provider_consent','question_consent'])),
-                       count(*) FILTER (WHERE (body || cards::text) ~ '中奖走势|最近5期|过去7期|短期内出现')
+                           AND NOT (cards->0->'suggestion' ?| ARRAY['provider_consent','question_consent',
+                               'reference_consent','reference','edit','context_id'])
+                           AND NOT (cards->0->'result' ? 'reference')),
+                       count(*) FILTER (WHERE (body || cards::text) ~
+                           '中奖走势|最近5期|过去7期|短期内出现|为什么刚才|把上一注|把刚才的')
                   FROM shicai.message
             """).fetchone()
-            if totals != (1, 4, 3, 2, 2, 0):
+            expected = (1, 4, 3, 2, 2, 0) if suite == "questions" else (1, 8, 6, 4, 4, 0)
+            if totals != expected:
                 raise RuntimeError(f"Unexpected question or consent retention: {totals}")
         if suite == "conversations":
             totals = conn.execute("""
@@ -272,6 +277,8 @@ def browser_check(browser: str, cluster: Cluster, origin: str, inbox: Path, *, s
         print(f"{browser} OK: A13, consent, isolated replay, 1 stored card, no saved consent")
     elif suite == "questions":
         print(f"{browser} OK: I08, 2 ordinary answers, 1 temporary answer, no stored questions or consents")
+    elif suite == "follow-ups":
+        print(f"{browser} OK: I09, 4 ordinary answers, 2 temporary answers, no stored references or consents")
     elif suite == "boundaries":
         print(f"{browser} OK: A13/A18, 2 sheets, 6 picks, 1 draft, 2 analyses, 2 marks")
     elif suite == "rollout":
@@ -293,13 +300,14 @@ def run(pg_bin: Path, port: int, check: str | None, check_sheets: str | None = N
         check_rollout: str | None = None, check_boundaries: str | None = None, stage: Stage = "off",
         conversations: bool = False, check_conversations: str | None = None, check_preferences: str | None = None,
         check_temporary_memory: str | None = None, provider_check: str | None = None,
-        question_check: str | None = None, **trial_flags):
+        question_check: str | None = None, follow_up_check: str | None = None, **trial_flags):
     suites = {"account": check, "sheets": check_sheets, "imports": check_imports,
               "retry": check_retry, "deletion": check_deletion, "rollout": check_rollout,
               "boundaries": check_boundaries, "conversations": check_conversations, "preferences": check_preferences,
-              "temporary-memory": check_temporary_memory, "provider": provider_check, "questions": question_check}
+              "temporary-memory": check_temporary_memory, "provider": provider_check, "questions": question_check,
+              "follow-ups": follow_up_check}
     suite, browser = next(((name, engine) for name, engine in suites.items() if engine), (None, None))
-    if suite in ("conversations", "preferences", "temporary-memory", "provider", "questions"):
+    if suite in ("conversations", "preferences", "temporary-memory", "provider", "questions", "follow-ups"):
         conversations = True
     elif browser and conversations:
         raise ValueError("Use --check-conversations, --check-preferences or --check-temporary-memory for this trial")

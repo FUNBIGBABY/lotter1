@@ -5,7 +5,7 @@ import re
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .assistant_models import SuggestionInput, SuggestionResult, check_current, checked_candidate, explain, prepare
 from .assistant_quota import QuotaService, unavailable
+from .assistant_references import ReplySigner
 from .assistant_runtime import AssistantRuntime, Unbilled
 from .models import Failure, Model, Source
 from .service import ApiError, View
@@ -67,6 +68,7 @@ class AssistantService:
     load: Callable[[], tuple[View, bool]]
     source: Source
     meter: QuotaService
+    references: ReplySigner = field(default_factory=ReplySigner, repr=False)
 
     def remaining(self, request: Request, subject: bytes) -> AssistantQuota:
         usage = asdict(self.meter.usage(subject))
@@ -82,7 +84,8 @@ class AssistantService:
 
     @asynccontextmanager
     async def suggest(self, request: Request, data: SuggestionInput, subject: bytes,
-                      idempotency_key: str, *, before_generate: Callable[[], None] | None = None
+                      idempotency_key: str, *, before_generate: Callable[[], None] | None = None,
+                      scope: str | None = None
                       ) -> AsyncIterator[SuggestionResult]:
         """An error during delivery (including a failed history write) restores the slot."""
         if request.query_params or request.headers.getlist("idempotency-key") != [idempotency_key]:
@@ -104,6 +107,7 @@ class AssistantService:
                 raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
 
         require_enabled()
+        self.references.verify(data, scope, subject, epoch)
         key = UUID(idempotency_key)
         # Each synchronous read finishes (and releases its connection) before
         # the next step. No account store, replay reader or draft write here.
@@ -160,8 +164,12 @@ def add_assistant_routes(api: FastAPI, service: AssistantService, guest_secret: 
             raise ApiError(422, "INVALID_QUERY", "额度查询不接受查询参数")
         return service.remaining(request, guests.subject(request, response))
 
-    @api.post(SUGGEST_PATH, operation_id="suggestNumbers", summary="按当前期次和公开历史生成试用建议",
+    @api.post(SUGGEST_PATH, operation_id="suggestNumbers", response_model_exclude_unset=True,
+              summary="按当前期次和公开历史生成试用建议",
               responses={status: {"model": Failure} for status in (400, 404, 409, 422, 429, 500, 502, 503, 504)})
     async def suggest(request: Request, data: SuggestionInput, idempotency_key: Key) -> SuggestionResult:
-        async with service.suggest(request, data, guests.subject(request), idempotency_key) as result:
+        subject = guests.subject(request)
+        scope = "guest:" + data.context_id if data.context_id else None
+        async with service.suggest(request, data, subject, idempotency_key, scope=scope) as result:
+            service.references.attach(result, scope, subject, service.runtime.epoch)
             return result

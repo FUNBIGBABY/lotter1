@@ -61,6 +61,13 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         preferences = PreferenceStore(history.store, history.user)
         key = body.temporary_grant
         owner = owner_digest(history.user, x_csrf_token) if key else None
+        subject = history.subject()
+        scope = None
+        if body.mode == "ordinary" and body.conversation_id:
+            scope = f"ordinary:{body.conversation_id}"
+        elif body.mode == "temporary" and body.suggestion.context_id:
+            login = owner_digest(history.user, x_csrf_token).hex()
+            scope = f"temporary:{login}:{body.suggestion.context_id}"
 
         def guard():
             # Recheck after generation and any write-lock wait. A session may have been revoked.
@@ -81,13 +88,18 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             snapshot = await run_in_threadpool(preferences.state, request.state.request_id, guard,
                                                expected=body.memory_version)
             suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
-        async with service.suggest(request, suggestion, history.subject(), idempotency_key,
-                                   before_generate=recheck if key else None) as result:
+        async with service.suggest(request, suggestion, subject, idempotency_key,
+                                   before_generate=recheck if key else None, scope=scope) as result:
             if body.mode == "ordinary":
                 summary = await run_in_threadpool(history.append, body, result, guard, memory=memory)
+                scope = f"ordinary:{summary.id}"
             else:
                 await run_in_threadpool(recheck if key else guard)
                 summary = None
+            # Preference grants and any result derived from them cannot be
+            # replayed as a follow-up after the user revokes access.
+            if memory is None:
+                service.references.attach(result, scope, subject, epoch)
             return ConversationReply(request_id=request.state.request_id, conversation=summary, result=result,
                                      memory=memory)
 
@@ -95,7 +107,13 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
     def detail(id: UUID, request: Request, x_csrf_token: CsrfHeader,
                before: Annotated[int | None, Query(ge=1, le=2**53 - 1)] = None) -> ConversationDetail:
         history = identity(request, x_csrf_token, before=before)
-        return ConversationDetail(request_id=request.state.request_id, **history.detail(id, before))
+        page = ConversationDetail(request_id=request.state.request_id, **history.detail(id, before))
+        if service.runtime.deepseek_budget is not None and service.runtime.enabled:
+            subject = history.subject()
+            for turn in page.turns:
+                if turn.memory is None:
+                    service.references.attach(turn.result, f"ordinary:{id}", subject, service.runtime.epoch)
+        return page
 
     @router.delete("/{id}", operation_id="deleteConversation", summary="按版本删除普通会话及其消息，保留选注和偏好")
     def remove(id: UUID, request: Request, x_csrf_token: CsrfHeader,

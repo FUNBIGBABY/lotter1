@@ -245,6 +245,45 @@ const confirmed = {
 const answer = { ...result, action: 'ask', simulated: false, candidate: null, explanation: '红球 01 开出 1 次。' }
 const recorded = { ...turn, label: '自然语言提问', suggestion: ask, result: answer }
 
+const reference = {
+  issue: context.issue, generation: context.generation, from_issue: context.from_issue, to_issue: context.to_issue,
+  candidate: null, answer: answer.explanation, token: 'c'.repeat(64),
+}
+const follow = { ...confirmed, message: '再详细解释一下。', reference, reference_consent: true }
+const sessionId = crypto.randomUUID()
+it('普通历史只使用后端重新签发的答复摘录，客户端不会恢复旧的引用或授权', async () => {
+  mock.mockResolvedValueOnce(reply({ ...detail, turns: [{ ...recorded, result: { ...answer, reference } }] }))
+  const { archived } = await openConversation(csrf, item, signal)
+  expect(archived[0].reference).toEqual(reference)
+  expect(archived[0].instruction.follow).toBeUndefined()
+  for (const change of [{ reference }, { reference_consent: true }, { context_id: sessionId },
+    { edit: { color: 'red', remove: 1 } }]) {
+    const stored = { ...recorded, suggestion: { ...ask, ...change } }
+    mock.mockResolvedValueOnce(reply({ ...detail, turns: [stored] }))
+    await expect(openConversation(csrf, item, signal)).rejects.toThrow()
+  }
+})
+
+it('普通续聊绑定原会话，临时追问使用本页标识，两者都要确认引用', async () => {
+  const active = { ...ordinary, current: item }
+  const temp = { ...follow, context_id: sessionId }
+  await expect(sendTurn(csrf, ordinary, follow, signal)).rejects.toThrow()
+  await expect(sendTurn(csrf, active, temp, signal)).rejects.toThrow()
+  await expect(sendTurn(csrf, temporary, follow, signal)).rejects.toThrow()
+  await expect(sendTurn(csrf, active, { ...follow, reference_consent: null }, signal)).rejects.toThrow()
+  expect(mock).not.toHaveBeenCalled()
+  mock.mockResolvedValueOnce(reply({ conversation: { ...item, version: 2 }, result: answer }))
+    .mockResolvedValueOnce(reply({ conversation: null, result: answer }))
+  await sendTurn(csrf, active, follow, signal)
+  await sendTurn(csrf, temporary, temp, signal)
+  expect(JSON.parse(String(mock.mock.calls[0][1]?.body))).toEqual({
+    mode: 'ordinary', conversation_id: item.id, base_version: 1, suggestion: follow,
+  })
+  expect(JSON.parse(String(mock.mock.calls[1][1]?.body))).toEqual({
+    mode: 'temporary', conversation_id: null, base_version: 0, suggestion: temp,
+  })
+})
+
 it.each([ordinary, temporary])('仅明确确认的本次提问允许上传原文，拒绝附加偏好或临时授权 %#', async target => {
   mock.mockResolvedValueOnce(reply({ conversation: target.temporary ? null : item, result: answer }))
   const disabled = target.temporary ? grant : memory

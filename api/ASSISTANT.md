@@ -1,6 +1,6 @@
 # 拾彩本机助手试用
 
-2026-12-15 · I01–I03、I07-A/B、I08 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-15 · I01–I03、I07-A/B、I08–I09 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
 默认使用[本机模拟器](#operations)，不会读取模型密钥或产生真实费用。单独启用的 [DeepSeek 试用](#deepseek)有外部请求和费用，须逐次确认。两者都只使用固定开奖样本，不能预测开奖。普通游客、回放和默认账号版不挂载助手。
 
@@ -62,7 +62,7 @@ Invoke-RestMethod -Uri "$api/assistant/quota" -WebSession $guest
 3. 卡片不会自动落到走势图。点「放到图上」，主行有号码时新增独立候选，主行为空时填入带 AI 标识的本机草稿。点行首切换，虚线只跟随当前行。每行可单独修改、撤销。点「加入号码单」只确认当前一注，重复保存会提示。独立候选可移除。
 4. 「比较已存方案」统计本期号码覆盖情况，卡片上的「对比已存」查找最相近的一注。两者均在本机进行，不上传号码单，不占额度。
 
-模拟模式只识别[有限中文指令](../web/src/domain/assistantCommands.ts)，例如「分析最近这一段」「保留红球 08、16，排除蓝球 05」。输入「生日 8月16日」时仅在浏览器提取月、日，改写成号码指令，须核对后再次发送。页面只提交结构化动作及必要的号码和范围，不上传原文。未识别或有冲突时先提示，不消耗次数。 DeepSeek 模式另支持[单轮自由提问](#questions)。
+模拟模式只识别[有限中文指令](../web/src/domain/assistantCommands.ts)，例如「分析最近这一段」「保留红球 08、16，排除蓝球 05」。输入「生日 8月16日」时仅在浏览器提取月、日，改写成号码指令，须核对后再次发送。页面只提交结构化动作及必要的号码和范围，不上传原文。未识别或有冲突时先提示，不消耗次数。 DeepSeek 模式另支持[自由提问](#questions)和[引用追问](#followups)。
 
 改稿、切换焦点或范围时丢弃在途旧结果。切期或开奖版本变更后清空本页对话和独立候选。已主动填入主行的草稿与确认过的选注仍按原期管理，不会自动带到下一期。
 
@@ -153,7 +153,7 @@ $pgBin = (Resolve-Path ../test-results/u01-tools/pgserver/pginstall/bin).Path
 
 - 页面按额度响应的 `provider` 确认模式。首次发送、补齐、分析、再生成和锁定冲突重新提交前均需确认，取消不产生外部请求。比较已存方案在浏览器完成。普通会话的旧卡显示当时的来源，不可沿用旧授权。历史回放不加载助手。
 - 发送体仅在本次确认后包含 `provider_consent: "deepseek"`，账号版放在 `suggestion` 内。服务端核对本机同源、当前模式、额度和期次，快捷指令拒绝自由文本。授权字段不写入会话，也不发往模型。只有自由提问可展示经检查的模型文字。服务端逐项核对统计和组合，页面复核后才显示。候选仅在用户确认加入号码单后成为正式注。
-- [传输层](./app/deepseek_transport.py)只向固定的 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 发送固定提示、动作及汇总统计。选号还包含生成序号和所需的保留、排除号码，可能包含经授权合并的偏好号码。请求头使用服务端密钥。仅自由提问额外包含本次确认的问题。页面不附带会话历史、邮箱、账号、Cookie、逐期开奖、回放答案或整份号码单。关闭思考模式，要求 JSON，不启用工具、代理、重定向或重试。
+- [传输层](./app/deepseek_transport.py)只向固定的 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 发送固定提示、动作及汇总统计。选号还包含生成序号和所需的保留、排除号码，可能包含经授权合并的偏好号码。请求头使用服务端密钥。仅自由提问额外包含本次确认的问题。追问可选一条已预览答复的摘录和号码。页面不附带其他会话历史、邮箱、账号、Cookie、逐期开奖、回放答案或整份号码单。关闭思考模式，要求 JSON，不启用工具、代理、重定向或重试。
 - 普通会话使用临时账号库，只保留原规则与校验后的快照，结束试用清除。临时对话不入历史。以上仅适用于拾彩本机数据，外部处理依 [DeepSeek 开放平台服务协议](https://cdn.deepseek.com/policies/zh-CN/deepseek-open-platform-terms-of-service.html)及实际账号设置，不承诺供应商零留存。试用只使用测试号码，正式开放前另行核实公示、留存和清理政策。
 
 ### 次数和费用
@@ -187,7 +187,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 
 1. 输入「你可以根据过去10期中奖走势为我生成一期吗」。[页面](../web/src/domain/assistantQuestion.ts)从当前可见范围末端取 10 期已核实记录。支持「近十期」「最近 5 期」等表达。未指定期数时使用所选范围。已核实记录不足或识别出多个不同窗口时先提示，不缩短后发送。
 2. 核对发送预览。只发送本次问题、操作、生成序号、49 个号码的出现次数、样本数和锁定及排除条件。未锁定的试选、会话历史和长期偏好不附带。取消保留输入，不扣次数。问题上限 256 字符，还受上述字节上限约束。请勿输入联系方式、密钥或其他个人资料。[文本检查](./app/assistant_text.py)只能拦截部分明显敏感内容。
-3. 同意后发起一次请求。选号答复可以附带一注可编辑候选。问「最近10期红球02开出几次」可只返回文字。模型看不到逐期开奖顺序和上文，无法据此计算遗漏或引用上一注。历史次数由程序计算，模型说明可能有误。展开「查看各球次数」可以核对。
+3. 同意后发起一次请求。选号答复可以附带一注可编辑候选。问「最近10期红球02开出几次」可只返回文字。模型看不到逐期开奖顺序，不能据此计算遗漏。单轮问答不会自动附加上文。历史次数由程序计算，模型说明可能有误。展开「查看各球次数」可以核对。
 4. 普通会话保留「自然语言提问」标签、范围、号码条件、统计、回答和可选候选，不存提问原文或确认字段。模型回答仍可能包含提到的号码。游客与临时问答不写入账号历史。服务器不把提问、答复写入计次账本和日报。
 
 [浏览器联调](./tests/check_deepseek.py)使用隔离的 PostgreSQL 和模拟 HTTP，不消耗真实额度。在 `api/` 内沿用上节构建与环境，执行以下命令。
@@ -197,7 +197,29 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 .venv/Scripts/python.exe -m tests.check_deepseek --pg-bin $pgBin --browser webkit --case I08
 ```
 
-[真实验收](./tests/check_questions.py)与浏览器演练分开，仅在已授权时选择运行。每条命令使用一条固定问题和演示统计，最多消耗 1 次累计额度。运行 `python -m tests.check_questions --live pick` 检查保留红球 08 和排除蓝球 05，运行 `python -m tests.check_questions --live count` 核对样本中红球 02 开出 5 次。不会携带账号或历史对话。
+[真实验收](./tests/check_questions.py)与浏览器演练分开，仅在已授权时选择运行。以下两条命令各使用一条固定问题和演示统计，最多消耗 1 次累计额度。运行 `python -m tests.check_questions --live pick` 检查保留红球 08 和排除蓝球 05，运行 `python -m tests.check_questions --live count` 核对样本中红球 02 开出 5 次。不会携带账号或历史对话。
+
+<a id="followups"></a>
+
+## I09 · 引用追问与连续换球
+
+仍使用上方 DeepSeek 试用入口。实际发送一次就走一次原有的额度、费用预占和结算流程。不会为了识别指令额外调用模型。
+
+1. 先生成一注。直接问「为什么选这一注」，或点上一张答复的「追问」后输入问题。普通问题默认独立。询问上一注时会找当前对话中最近一张可引用的候选，纯文字答复不会取代最近一注。可手动选中其他答复，也可取消引用。
+2. 发送前核对当前问题、一条引用摘录（最多前 96 个字符）、参考候选、统计范围和号码条件。取消确认不会发出请求。默认沿用原范围，显式指定「最近 5 期」时只使用新范围的已核实统计。原范围超出当前图表时可先扩大范围。
+3. 假设红球包含 03，且未选 09，可以说「把上一注的红球 03 换成 09，其他不变」或「换掉红球 03」。也可接着说「保留红球，蓝球换成 07」。每次精确改一球，保留另六球。原号码恰好红蓝同号时请说明颜色。遇到锁定、排除、越界或重复冲突会提示。校验通过后展示新卡，原卡和手选草稿保持不变。
+4. 引用候选只问理由时，卡片列出引用号码在本次样本的实算次数。文字是模型说明，不能代替实算表。模型不会看到完整历史、旧问题、其他会话、签名、身份或逐期开奖结果。除明确引用的一条回复外，其他上下文不传。有关联偏好快照的回复不提供引用，回放仍不开放助手。
+
+[本机校验](./app/assistant_references.py)使用进程内随机密钥对主体、会话、运行版本、期号、开奖版本、范围、答复摘录和号码签名。普通会话恢复时重新签发有效引用。游客和临时对话在页面内使用随机编号，后者另绑定本次登录。切换会话或重载后，页面不复用临时编号。无需服务端缓存临时消息。停用、重启后旧签名失效，不可当作授权重放。普通历史不保存问题原文、引用、编辑动作及授权信息。
+
+在 `api/` 下沿用上面的构建和环境变量，离线联调每个浏览器使用 14 次替代响应，含连续换球、恢复普通会话、手动选卡、取消与临时隔离。命令禁止配合 `--live`。
+
+```powershell
+.venv/Scripts/python.exe -m tests.check_deepseek --pg-bin $pgBin --browser chrome --case I09
+.venv/Scripts/python.exe -m tests.check_deepseek --pg-bin $pgBin --browser webkit --case I09
+```
+
+获授权后可单独运行 `python -m tests.check_questions --live follow`。固定演示数据，最多 3 次付费尝试，依次生成一注、追问 08 的频次、只改蓝球，失败即停。
 
 ## 建议契约
 
@@ -208,14 +230,18 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 | `issue`、`generation` | 当前可选期号字符串、服务端发布版本。历史期号和无可选期时的请求会被拒绝 |
 | `from_issue`、`to_issue` | 可见历史范围，含两端，按服务端排序选择至多 100 期。待开奖和待复核结果不计入实际样本 |
 | `draft_version` | 当前页面草稿版本，取非负安全整数。原样返回供前端比对，不代表服务器已保存 |
-| `action` | `complete` 保留全部已选并补齐。`suggest` 可更换未锁定号码。两种动作均遵守排除条件。`analyze` 只返回统计摘要。`ask` 返回单轮文字及可选候选，`draft.pick` 必须等于 `draft.locked` |
+| `action` | `complete` 保留全部已选并补齐。`suggest` 可更换未锁定号码。两种动作均遵守排除条件。`analyze` 只返回统计摘要。`ask` 支持独立提问或引用一条答复，返回文字及可选候选，`draft.pick` 必须等于 `draft.locked` |
 | `draft` | 无草稿传 `null`。有草稿仅传 `pick`、`locked`、`excluded`，锁定球必须已选，同色已选球不能排除。所有数组严格升序且无重复 |
 | `variant` | 模拟序号，整数 0–99，默认 0。用于在约束内轮换组合，只有一种可行组合时可能重复 |
 | `message` | `ask` 必填本次确认的问题，最多 256 字符。其他动作不转发原文，模拟游客接口保留兼容输入 |
 | `question_consent` | 仅 `ask` 必须为 `true`，同时要求 `provider_consent`。授权不写历史 |
+| `context_id` | 真实游客及临时页面的随机 UUID v4，用于限制引用范围，普通会话禁传 |
+| `reference` | 原样带回用户选中的 `result.reference`。仅限 `ask`，签名失效或跨会话返回 409 `REFERENCE_UNAVAILABLE` |
+| `reference_consent` | 仅引用时传 `true`，同时需要本次模型和问题确认 |
+| `edit` | 仅引用带号码的答复时可用。指定 `color`（`red` 或 `blue`）、`remove`，可选 `replace_with`。按指定条件只调整一球 |
 | `provider_consent` | 默认省略。只有本次明确确认向 DeepSeek 发送才填写 `deepseek`。模拟模式拒绝该值 |
 
-[适配器](./app/assistant_provider.py)接收结构化动作、必要约束和聚合统计，仅 `ask` 增加 `question`。分析动作不向适配器传递草稿号码。输入不接受客户端统计、额外身份、偏好授权、回放标识或写入动作。读取快照后释放连接，再等待模型。返回前复核当前期和发布版本，跨截止时即使版本未变也会丢弃旧结果。
+[适配器](./app/assistant_provider.py)接收结构化动作、必要约束和聚合统计，仅 `ask` 增加 `question`。追问另传 `previous`（`answer` 摘录及可空的 `candidate`）和 `editing`。引用候选时服务端用本次统计逐球标明引用号码的出现次数。提问字节超限返回 422 `INPUT_LIMIT`，不发送外部请求。分析动作不向适配器传递草稿号码。输入不接受客户端统计、额外身份、偏好授权、回放标识或写入动作。读取快照后释放连接，再等待模型。返回前复核当前期和发布版本，跨截止时即使版本未变也会丢弃旧结果。
 
 [校验层](./app/assistant_models.py)拒绝多余字段和非法组合。快捷指令的说明由程序生成。`ask` 只接受 `answer` 和 `candidate`，以本地统计重建响应，`explanation` 取经检查的纯文本（最多 320 字符）。校验指定格式的单球次数，拦截常见链接、敏感信息和中奖承诺，无法验证所有自由表述。响应带 `simulated`（模拟为 `true`，DeepSeek 为 `false`）、来源、原期号、版本、动作、范围、草稿版本和请求标识。`statistics.sample_size` 为实际样本数，`red_counts` 和 `blue_counts` 按号码从 01 开始排列。`candidate` 仅包含严格升序的六个红球和一个蓝球，分析和纯文字问答时为 `null`。前端展示前再次核对上下文与各球次数，并由用户确认后再写入正式区。
 

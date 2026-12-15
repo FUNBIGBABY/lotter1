@@ -570,6 +570,18 @@ export interface components {
             /** Retryable */
             retryable: boolean;
         };
+        /** BallEdit */
+        BallEdit: {
+            /**
+             * Color
+             * @enum {string}
+             */
+            color: "red" | "blue";
+            /** Remove */
+            remove: number;
+            /** Replace With */
+            replace_with?: number | null;
+        };
         /** Candidate */
         Candidate: {
             /** Blue */
@@ -1062,7 +1074,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
             /** Message */
             message: string;
             /** Retryable */
@@ -1141,6 +1153,22 @@ export interface components {
             gap_before: boolean;
             /** Previous Code */
             previous_code: string | null;
+        };
+        /** ReplyReference */
+        ReplyReference: {
+            /** Answer */
+            answer: string;
+            candidate: components["schemas"]["Candidate"] | null;
+            /** From Issue */
+            from_issue: string;
+            /** Generation */
+            generation: number;
+            /** Issue */
+            issue: string;
+            /** To Issue */
+            to_issue: string;
+            /** Token */
+            token: string;
         };
         /** Selection */
         Selection: {
@@ -1278,9 +1306,15 @@ export interface components {
              * @enum {string}
              */
             action: "complete" | "suggest" | "analyze" | "ask";
+            /**
+             * Context Id
+             * @description 游客或临时对话在本页生成的随机编号
+             */
+            context_id?: string | null;
             draft: components["schemas"]["SuggestionDraft"] | null;
             /** Draft Version */
             draft_version: number;
+            edit?: components["schemas"]["BallEdit"] | null;
             /** From Issue */
             from_issue: string;
             /** Generation */
@@ -1302,6 +1336,12 @@ export interface components {
              * @description 仅 ask 确认发送本次问题原文时为 true
              */
             question_consent?: boolean | null;
+            reference?: components["schemas"]["ReplyReference"] | null;
+            /**
+             * Reference Consent
+             * @description 仅确认引用预览中的答复及号码时为 true
+             */
+            reference_consent?: boolean | null;
             /** To Issue */
             to_issue: string;
             /**
@@ -1328,6 +1368,7 @@ export interface components {
             generation: number;
             /** Issue */
             issue: string;
+            reference?: components["schemas"]["ReplyReference"] | null;
             /**
              * Request Id
              * Format: uuid

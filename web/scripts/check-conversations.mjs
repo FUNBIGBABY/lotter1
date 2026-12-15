@@ -34,14 +34,14 @@ async function resume(p, count) {
   await expect(cards(p)).toHaveCount(count)
 }
 
-// I08. Only tests.check_deepseek --case I08 runs these fixed offline questions.
+// I08 and I09. Only the isolated offline driver runs these fixed questions.
 const pickQuestion = '你可以根据过去10期中奖走势为我生成一期吗'
 const whyQuestion = '为什么最近5期的频次不能预测下一期？'
 const temporaryQuestion = '过去7期中出现次数多的球一定会再开吗？'
 const answers = ['这注红球的奇数和偶数各有三个', '每次开奖相互独立', '短期内出现较多']
 const sample = ['01', '02', '03', '04', '05', '06', '01']
 
-async function ask(p, mode, question, size, answer, shot) {
+async function ask(p, mode, question, size, answer, shot, follow) {
   const requests = []
   const watch = req => {
     if (req.url().endsWith('/suggest')) requests.push(req.postDataJSON())
@@ -53,9 +53,20 @@ async function ask(p, mode, question, size, answer, shot) {
   await input(p).fill(question)
   await submit(p)
   await expect(dialog.locator('.provider-question')).toHaveText(question)
-  await expect(dialog).toContainText('自然语言提问 · ' + range)
+  await expect(dialog).toContainText((follow ? '引用追问 · ' : '自然语言提问 · ') + range)
   await expect(dialog).toContainText(size + ' 期已核实样本')
-  await expect(dialog).toContainText('不发送历史对话、长期偏好或账号资料')
+  if (follow) {
+    const reference = dialog.locator('.provider-reference')
+    await expect(reference).toContainText(follow.answer)
+    await expect(reference).toContainText('红球 ' + follow.balls.slice(0, 6).join('、') + '，蓝球 ' + follow.balls[6])
+    await expect(dialog).toContainText('不发送其他对话、原提问、长期偏好或账号资料')
+    if (follow.edit) await expect(dialog.locator('.provider-edit')).toHaveText(follow.summary)
+    else await expect(dialog.locator('.provider-edit')).toHaveCount(0)
+    await expect(dialog).not.toContainText(pickQuestion)
+  } else {
+    await expect(dialog.locator('.provider-reference')).toHaveCount(0)
+    await expect(dialog).toContainText('不发送历史对话、长期偏好或账号资料')
+  }
   await expect(dialog).toContainText(mode === 'ordinary' ? '不存问题原文' : '本次问答不存入账号历史')
   await expect(dialog).toContainText('API 费用')
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth)).toBe(true)
@@ -71,7 +82,7 @@ async function ask(p, mode, question, size, answer, shot) {
   await button(dialog, '确认发送').click()
   const reply = chat(p).locator('.chat-reply').last()
   await expect(reply.locator('.chat-answer')).toContainText(answer)
-  await expect(reply.locator('.chat-meta')).toHaveText('DeepSeek · 提问 · ' + range)
+  await expect(reply.locator('.chat-meta')).toHaveText('DeepSeek · ' + (follow ? '追问' : '提问') + ' · ' + range)
   await expect(reply.locator('.chat-stats b')).toHaveCount(49)
   await expect(input(p)).toHaveValue('')
   await expect(chat(p).locator('.chat-user').last()).toHaveText(question)
@@ -85,18 +96,38 @@ async function ask(p, mode, question, size, answer, shot) {
     from_issue: from, to_issue: '2026141', message: question,
   })
   expect(data.draft.pick).toEqual({ reds: [], blue: null })
+  if (follow) {
+    expect(data.reference_consent).toBe(true)
+    expect(data.reference).toMatchObject({
+      answer: follow.answer, token: expect.stringMatching(/^[0-9a-f]{64}$/), issue: '2026142',
+      from_issue: from, to_issue: '2026141',
+      candidate: { reds: follow.balls.slice(0, 6).map(Number), blue: Number(follow.balls[6]) },
+    })
+  } else {
+    expect(data.reference).toBeUndefined()
+    expect(data.reference_consent).toBeUndefined()
+  }
+  expect(data.edit).toEqual(follow?.edit)
   if (mode !== 'guest') {
     expect(sent.mode).toBe(mode)
     expect(sent).not.toHaveProperty('memory_version')
     expect(sent).not.toHaveProperty('temporary_grant')
   }
-  if (question === pickQuestion) {
-    await expect(reply.locator('.ball')).toHaveText(sample)
+  if (question === pickQuestion || follow?.next) {
+    await expect(reply.locator('.ball')).toHaveText(follow?.next ?? sample)
     await expect(button(reply, '放到图上')).toBeEnabled()
   } else {
     await expect(reply.locator('.numbers, .chat-card-actions')).toHaveCount(0)
   }
+  const table = reply.locator('.chat-reference-counts')
+  if (follow && !follow.next) {
+    await expect(table.locator('caption')).toHaveText('本次统计 · 引用号码')
+    await expect(table.locator('th')).toHaveText(['红01', '红02', '红03', '红04', '红05', '红06', '蓝01'])
+    await expect(table.locator('td')).toHaveText(['3次', '5次', '1次', '1次', '1次', '1次', '1次'])
+    expect(await reply.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  } else await expect(table).toHaveCount(0)
   if (shot) await shot('answer')
+  return data
 }
 
 export async function questionPair(p, mode, shot) {
@@ -147,6 +178,125 @@ export async function checkQuestions({ device, login, logout, fixture, shot }) {
   await expect(button(chat(phone), '临时对话')).toBeVisible()
   await expect(chat(phone)).not.toContainText(temporaryQuestion)
   await expect(chat(phone)).not.toContainText(answers[2])
+  await close(phone)
+  await logout(phone)
+}
+
+// I09. A text-only reply may be followed by an edit of the last ticket.
+const original = { balls: sample, answer: '这注红球的奇数和偶数各有三个，仅供参考。' }
+const redQuestion = '把上一注的红球03换成09，其他保持不变'
+const redChange = {
+  ...original, edit: { color: 'red', remove: 3, replace_with: 9 }, summary: '红球 03 换成 09，其余号码不变。',
+  next: ['01', '02', '04', '05', '06', '09', '01'],
+}
+const blueChange = {
+  balls: redChange.next, answer: '已把红球03替换为09，其他号码保持不变。',
+  edit: { color: 'blue', remove: 1, replace_with: 7 }, summary: '蓝球 01 换成 07，其余号码不变。',
+  next: ['01', '02', '04', '05', '06', '09', '07'],
+}
+
+async function blockedEdit(p, question, message) {
+  await expect(button(chat(p), '刷新额度')).toBeEnabled()
+  await input(p).fill(question)
+  await submit(p)
+  await expect(chat(p).locator('.chat-notice')).toContainText(message)
+  await expect(p.locator('.provider-consent')).toHaveCount(0)
+  await input(p).fill('')
+}
+
+async function pickAndFollow(p, mode) {
+  const pick = await ask(p, mode, pickQuestion, 10, original.answer)
+  const follow = button(cards(p), '追问')
+  await follow.click()
+  await expect(chat(p).locator('.chat-quote')).toBeVisible()
+  if (mode !== 'temporary') {
+    await input(p).fill('为什么刚才选了红球03？')
+    await button(chat(p), '取消引用').click()
+    await expect(chat(p).locator('.chat-quote')).toHaveCount(0)
+    await submit(p)
+    const dialog = p.getByRole('dialog', { name: '确认本次 DeepSeek 请求' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.locator('.provider-reference')).toHaveCount(0)
+    await button(dialog, '取消').click()
+    await input(p).fill('')
+  }
+  const why = await ask(p, mode, '为什么刚才选了红球03？', 10, '红球03提供了一个小奇数', null, original)
+  if (mode === 'ordinary') expect(pick.context_id).toBeUndefined()
+  else expect(pick.context_id).toMatch(/^[a-f0-9-]{36}$/)
+  expect(why.context_id).toBe(pick.context_id)
+  await expect(cards(p)).toHaveCount(1)
+  return pick.context_id
+}
+
+async function editPair(p, mode, shot, contextId) {
+  await blockedEdit(p, '把01换成08', '请注明红球或蓝球')
+  const red = await ask(p, mode, redQuestion, 10, blueChange.answer, name => shot('red-' + name), redChange)
+  const blue = await ask(p, mode, '把刚才的蓝球换成07，其他不变', 10, '已换成蓝球07', null, blueChange)
+  expect(red.context_id).toBe(contextId)
+  expect(blue.context_id).toBe(contextId)
+  expect(red.reference.token).not.toBe(blue.reference.token)
+  await expect(cards(p)).toHaveCount(3)
+  await expect(cards(p).first().locator('.ball')).toHaveText(sample)
+  await expect(cards(p).nth(1).locator('.ball')).toHaveText(redChange.next)
+  await expect(chat(p)).toContainText('今日剩余 16 次')
+  expect(await chat(p).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await shot('blue')
+}
+
+export async function guestFollowUps(page, shot) {
+  const contextId = await pickAndFollow(page, 'guest')
+  await shot('counts')
+  await editPair(page, 'guest', shot, contextId)
+}
+
+export async function checkFollowUps({ device, login, logout, fixture, shot, refresh }) {
+  const desk = await device(1366)
+  await login(desk, 'alice', true)
+  await open(desk)
+  await pickAndFollow(desk, 'ordinary')
+  await button(chat(desk), '新建对话').click()
+  await blockedEdit(desk, redQuestion, '没有可引用的候选号')
+  await close(desk)
+  await logout(desk)
+
+  await fixture('resend')
+  const phone = await device(360)
+  await login(phone, 'alice', false)
+  await open(phone)
+  await resume(phone, 1)
+  await expect(chat(phone).locator('.chat-user')).toHaveText(['自然语言提问', '自然语言提问'])
+  await editPair(phone, 'ordinary', name => shot(phone, 'phone-' + name))
+  await button(chat(phone), '临时对话').click()
+  await expect(button(chat(phone), '结束临时对话')).toBeVisible()
+  await blockedEdit(phone, redQuestion, '没有可引用的候选号')
+  await pickAndFollow(phone, 'temporary')
+  // A follow-up on a plain answer must not smuggle in the older ticket.
+  const dialog = phone.getByRole('dialog', { name: '确认本次 DeepSeek 请求' })
+  await input(phone).fill('可以再详细解释一下吗？')
+  await submit(phone)
+  await expect(dialog.locator('.provider-reference')).toContainText('红球03提供了一个小奇数')
+  await expect(dialog.locator('.provider-reference')).not.toContainText('蓝球 01')
+  await button(dialog, '取消').click()
+  await button(chat(phone), '结束临时对话').click()
+  await expect(button(chat(phone), '临时对话')).toBeVisible()
+  await blockedEdit(phone, redQuestion, '没有可引用的候选号')
+  await resume(phone, 3)
+  await expect(chat(phone).locator('.chat-answer')).toHaveCount(4)
+  await expect(cards(phone).last().locator('.ball')).toHaveText(blueChange.next)
+  // Explicitly quoting the oldest ticket overrides the default latest ticket.
+  await button(cards(phone).first(), '追问').click()
+  await input(phone).fill('不要红球03')
+  await submit(phone)
+  await expect(dialog.locator('.provider-reference')).toContainText(original.answer)
+  await expect(dialog.locator('.provider-edit')).toHaveText('换掉红球 03，其余号码不变。')
+  await button(dialog, '取消').click()
+  await close(phone)
+  await fixture('cutoff')
+  await refresh(phone, '2026143')
+  await open(phone)
+  await resume(phone, 3)
+  await expect(chat(phone).locator('.chat-follow')).toHaveCount(0)
+  await blockedEdit(phone, redQuestion, '没有可引用的候选号')
   await close(phone)
   await logout(phone)
 }

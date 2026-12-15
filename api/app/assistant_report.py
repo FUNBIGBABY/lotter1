@@ -41,7 +41,7 @@ def _category(reason: str | None) -> str:
     if reason in ("GUEST_REQUIRED", "SESSION_CHANGED", "ACCOUNT_PAUSED", "MEMORY_DISABLED", "TRIAL_ONLY"):
         return "ACCESS"
     if reason in ("STALE_GENERATION", "STALE_ISSUE", "VERSION_CONFLICT", "CONVERSATION_NOT_FOUND",
-                  "NO_VERIFIED_DRAWS"):
+                  "NO_VERIFIED_DRAWS", "REFERENCE_UNAVAILABLE"):
         return "CONTEXT"
     return reason if reason in REASONS else "OTHER"
 

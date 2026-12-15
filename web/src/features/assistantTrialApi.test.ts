@@ -211,6 +211,59 @@ const question = '根据这段走势，生成一注并解释理由。'
 const asked = { ...approved, question }
 const answer = { ...reply, action: 'ask', simulated: false, explanation: '这组号码包含了你锁定的号码。' }
 
+const reference = {
+  issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
+  candidate, token: 'a'.repeat(64), answer: answer.explanation,
+}
+const edit = { color: 'red' as const, remove: 3, replace_with: 10 }
+const contextId = crypto.randomUUID()
+const changing = {
+  ...approved, contextId, question: '把上一注红球03换成10', referenceConsent: true as const, follow: { reference, edit },
+}
+const changed = { reds: [1, 2, 5, 8, 9, 10], blue: 7 }
+
+it('游客追问只传一次确认的上文和修改，校验新的候选和摘录', async () => {
+  const explanation = '🔴'.repeat(94) + '  后续文字。'
+  const next = { ...reference, candidate: changed, answer: '🔴'.repeat(94), token: 'b'.repeat(64) }
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ...answer, candidate: changed, explanation, reference: next }))
+  vi.stubGlobal('fetch', fetch)
+  const result = await requestSuggestion(ctx, 5, 'ask', changing, 1, history, signal)
+  expect(result).toMatchObject({ ticket: changed, explanation, reference: next })
+  expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toStrictEqual({
+    issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
+    action: 'ask', draft_version: 5, message: changing.question, variant: 1,
+    provider_consent: 'deepseek', question_consent: true, reference_consent: true, reference, edit, context_id: contextId,
+    draft: { pick: draft.locked, locked: draft.locked, excluded: draft.excluded },
+  })
+})
+
+it('未确认、错期、额外字段、缺失游客会话或锁定冲突均不发请求', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  for (const override of [
+    { contextId: undefined }, { contextId: 'invalid' }, { referenceConsent: undefined }, { follow: undefined },
+    { follow: { reference: { ...reference, issue: '2026143' } } },
+    { follow: { reference: { ...reference, extra: 'private' } } },
+    { follow: { reference, edit: { ...edit, remove: 9 } } },
+    { follow: { reference, edit: { ...edit, extra: 'private' } } },
+  ]) {
+    await expect(requestSuggestion(ctx, 5, 'ask', { ...changing, ...override }, 0, history, signal))
+      .rejects.toThrow(TrialError)
+  }
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  { candidate: null }, { candidate }, { candidate: { ...changed, blue: 6 } },
+  { candidate: { ...changed, reds: [1, 2, 5, 6, 9, 10] } },
+  { reference }, { reference: { ...reference, candidate: changed, answer: '与原文不符' } },
+  { reference: { ...reference, candidate: changed, from_issue: '2026131' } },
+])('追问拒绝错误的改单结果或错配的返回引用 %#', async invalid => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...answer, candidate: changed, ...invalid })))
+  await expect(requestSuggestion(ctx, 5, 'ask', changing, 1, history, signal)).rejects.toThrow(TrialError)
+})
+
 it.each([candidate, null])('自由提问显示模型原文，可带已核实号码或只返回文字 %#', async selected => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ ...answer, candidate: selected }))
   vi.stubGlobal('fetch', fetch)
@@ -247,6 +300,7 @@ it.each([
 
 it.each([
   ['BUDGET_EXHAUSTED', /试用总额度/], ['ASSISTANT_DISABLED', /已暂停/],
+  ['REFERENCE_UNAVAILABLE', /引用已失效/], ['INPUT_LIMIT', /缩短问题/],
   ['ASSISTANT_TIMEOUT', /避免重复发送/], ['UNKNOWN', /请先核实/],
 ] as const)('DeepSeek 失败 %s 不显示上游原文、不自动重发', async (code, expected) => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(

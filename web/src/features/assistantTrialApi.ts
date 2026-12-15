@@ -1,5 +1,6 @@
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
+import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { textProblem } from '../domain/assistantQuestion'
 import { countHits, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
@@ -8,7 +9,10 @@ import { toTicket, type Ticket } from '../domain/tickets'
 
 type Api = components['schemas']
 export type Quota = Api['AssistantQuota']
-type Authorization = { quota: Quota; consent?: 'deepseek'; question?: string }
+type Authorization = {
+  quota: Quota; consent?: 'deepseek'; question?: string; contextId?: string
+  follow?: Follow; referenceConsent?: true
+}
 export type AssistantAction = Api['SuggestionInput']['action']
 export type TrialContext = {
   issue: string; generation: number; fromIssue: string; toIssue: string; draft: Draft
@@ -91,24 +95,49 @@ function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], s
   }
   const { pick } = input.draft
   const kept = pick.reds.length + Number(pick.blue !== null)
-  if (!kept) return simulated ? '其余号码按固定规则模拟生成。' : 'DeepSeek 按本次条件生成号码。' + caution
+  if (!simulated) {
+    return 'DeepSeek 组合保留' + (input.action === 'complete' ? '已选号码' : '锁定号码') + '，避开排除号码。' + caution
+  }
+  if (!kept) return '其余号码按固定规则模拟生成。'
   const source = input.action === 'complete' ? '保留选中' : '保留锁定'
-  return source + '的 ' + kept + ' 个号码，' + (simulated ? '模拟补齐 ' : '由 DeepSeek 补齐 ') + (7 - kept) + ' 个。'
+  return source + '的 ' + kept + ' 个号码，模拟补齐 ' + (7 - kept) + ' 个。'
+}
+
+export function validFollow(input: Api['SuggestionInput']) {
+  const { reference, edit, reference_consent, draft } = input
+  if (input.context_id != null && (input.provider_consent !== 'deepseek' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.context_id))) return false
+  if (reference == null) return reference_consent == null && edit == null
+  return input.action === 'ask' && input.provider_consent === 'deepseek' && input.question_consent === true &&
+    reference_consent === true && validReference(reference, input.issue, input.generation) &&
+    !!draft && (edit == null || !editProblem(reference.candidate, edit, draft))
 }
 
 // Archived and live cards share the same checks. Only an ask reply can
 // supply prose, and prose is never parsed into a ticket or an operation.
 export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult']) {
-  const { draft } = input
-  const { candidate, explanation, simulated } = result
+  const { draft, edit } = input
+  const { candidate, explanation, simulated, reference } = result
+  const answer = input.action === 'ask' ? explanation : explain(input, result.statistics, simulated)
+  if (reference != null && (simulated || !validReference(reference, input.issue, input.generation) ||
+      input.from_issue !== reference.from_issue || input.to_issue !== reference.to_issue ||
+      typeof answer !== 'string' || reference.answer !== [...answer].slice(0, 96).join('').trimEnd() ||
+      (candidate === null ? reference.candidate !== null : !candidate || !reference.candidate ||
+        candidate.blue !== reference.candidate.blue || !matchesNumbers(candidate.reds, reference.candidate.reds)))) {
+    throw new TrialError('本次引用与回答不符，已停止展示。')
+  }
   if (input.action === 'ask') {
     if (simulated || !draft || draft.pick.blue !== draft.locked.blue ||
         !matchesNumbers(draft.pick.reds, draft.locked.reds) || textProblem(explanation, 320)) {
       throw new TrialError('未能核实本次回答，已停止展示。')
     }
-    return { ticket: candidate === null ? null : verifyCandidate(candidate, draft), explanation }
+    const ticket = candidate === null ? null : verifyCandidate(candidate, draft)
+    if (edit && (!input.reference?.candidate || !matchesEdit(input.reference.candidate, edit, ticket))) {
+      throw new TrialError('返回号码与本次修改要求不符，已停止展示。')
+    }
+    return { ticket, explanation, reference: reference ?? undefined }
   }
-  return { ticket: verifyCandidate(candidate, draft), explanation: explain(input, result.statistics, simulated) }
+  return { ticket: verifyCandidate(candidate, draft), explanation: answer, reference: reference ?? undefined }
 }
 
 // Never echo an upstream error body in the trial UI.
@@ -119,6 +148,8 @@ const providerErrors: Record<string, string> = {
   ASSISTANT_UNAVAILABLE: '助手暂时不可用，仍可手选与存图。',
   INVALID_SUGGESTION: '未能核实助手结果，请核对额度或继续手选。',
   INVALID_QUERY: '请刷新额度并重新确认发送范围。',
+  REFERENCE_UNAVAILABLE: '引用已失效，请重新打开会话或发起新提问。',
+  INPUT_LIMIT: '本次内容过长，请缩短问题后再试。',
   QUOTA_UNAVAILABLE: '暂时无法核实额度，请刷新额度。',
   QUOTA_EXHAUSTED: '今日次数已用完。',
   BUDGET_EXHAUSTED: 'DeepSeek 试用总额度不足，不随每日次数重置。',
@@ -150,12 +181,12 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
   authorization: Authorization, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
-  const { quota, consent, question } = authorization
+  const { quota, consent, question, follow, referenceConsent, contextId } = authorization
   const blocked = quotaBlock(checkedQuota(quota))
   if (blocked) throw new TrialError(blocked)
   const simulated = quota.provider !== 'deepseek'
   const asking = action === 'ask'
-  if ((simulated ? consent !== undefined : consent !== 'deepseek') ||
+  if ((simulated ? consent !== undefined || contextId !== undefined : consent !== 'deepseek') ||
       (asking ? simulated || !question || question !== question.trim() || textProblem(question) : question !== undefined)) {
     throw new TrialError('请核实助手模式并重新确认发送范围。')
   }
@@ -170,7 +201,11 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
     ...(consent && { provider_consent: consent }),
     ...(asking && { question_consent: true }),
+    ...(contextId && { context_id: contextId }),
+    ...(follow && { reference: follow.reference, edit: follow.edit }),
+    ...(referenceConsent && { reference_consent: referenceConsent }),
   }
+  if (!validFollow(input) || (follow && !suggest && !contextId)) throw new TrialError('请核实上文、修改条件和本次授权。')
   const { result, note } = suggest ? await suggest(input, signal) : { result: await guestSuggestion(input, signal) }
   signal.throwIfAborted()
   if (result?.simulated !== simulated || result.source !== 'sample' ||
@@ -181,5 +216,6 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     !matchesNumbers(result.statistics.blue_counts, statistics.blue_counts)) {
     throw new TrialError('未能核实本次期次或统计，已停止展示。')
   }
+  if (note && result.reference) throw new TrialError('使用偏好的答复不能作为上文。')
   return { ...checkedCard(input, result), statistics, simulated, note }
 }

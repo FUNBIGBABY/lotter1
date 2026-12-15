@@ -25,6 +25,9 @@ _FREQUENCY = re.compile(
     r"(红球|蓝球)\s*(\d+)\s*(?:(?:在)?(?:近|过去|最近)?\s*\d+\s*期(?:中|内)?)?"
     r"\s*(?:共|累计|总共)?\s*(?:出现|开出|抽出|出过)(?:了|过)?\s*(\d+)\s*次"
 )
+_COUNT_FIRST = re.compile(
+    r"(?:开出|出现)(?:了|过)?\s*(\d+)\s*次的\s*(红球|蓝球)?\s*(\d{1,2})(?!\d)"
+)
 
 
 def _screen(text: str) -> str:
@@ -53,9 +56,23 @@ def validate_answer(text: str, stats: "DrawFrequencies", question: str = "") -> 
         if not re.search(r"(?:不|无|没|不能|不会|无法|不能够|并非|不代表|并不意味着)$",
                          plain[:match.start()].rstrip()):
             raise ValueError("回答包含中奖承诺")
-    # Check the single-ball frequency format requested by the system prompt.
-    # Other model prose remains advisory and cannot modify statistics or cards.
-    for colour, number, count in _FREQUENCY.findall(plain):
+    def verify(colour: str, number: str, count: str) -> None:
         counts = stats.red_counts if colour == "红球" else stats.blue_counts
         if not 1 <= int(number) <= len(counts) or counts[int(number) - 1] != int(count):
             raise ValueError("回答中的开奖次数与核实数据不符")
+
+    for colour, number, count in _FREQUENCY.findall(plain):
+        verify(colour, number, count)
+    # The live model can invert the requested format, e.g. “蓝球避开05，选
+    # 近10期出现2次的09”. Resolve implicit colour within that sentence only.
+    # Do not retroactively invalidate older conversation snapshots.
+    if question:
+        for sentence in re.split(r"[。；！？;\n]", plain):
+            for match in _COUNT_FIRST.finditer(sentence):
+                count, colour, number = match.groups()
+                if not colour:
+                    prior = re.findall("红球|蓝球", sentence[:match.start()])
+                    if not prior:
+                        raise ValueError("回答未注明球色，无法核实次数")
+                    colour = prior[-1]
+                verify(colour, number, count)

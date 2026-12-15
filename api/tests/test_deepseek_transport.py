@@ -115,6 +115,25 @@ async def test_question_uses_its_own_prompt_and_only_local_statistics(network, b
                                           cached_tokens=18, status="success")
 
 
+async def test_only_bounded_followup_data_is_accepted_before_reservation(network, budget):
+    ctx = replace(context("suggest"), action="ask", question="上次是怎么选的？")
+    data = json.loads(_request(ctx))
+    previous = {"answer": "间隔不同的红球。", "candidate": None}
+    target = DeepSeekTransport(KEY, budget)
+    for change in (
+        {"editing": False}, {"previous": previous}, {"previous": previous, "editing": 1},
+        {"previous": previous, "editing": True}, {"previous": [previous], "editing": False},
+        {"previous": previous | {"token": PRIVATE}, "editing": False},
+        {"previous": previous | {"answer": "问" * 97}, "editing": False},
+        {"previous": previous | {"answer": "test@example.org"}, "editing": False},
+        {"previous": previous | {"candidate": {"reds": [1], "blue": 3}}, "editing": False},
+    ):
+        with pytest.raises(Declined):
+            await target(_encode(data | change), max_output_tokens=512)
+    network.assert_not_awaited()
+    budget.reserve.assert_not_called()
+
+
 async def test_question_checks_before_reservation_even_if_adapter_is_bypassed(network, budget, monkeypatch):
     ctx = replace(context("suggest"), action="ask", question="如何看待走势？")
     data = json.loads(_request(ctx))

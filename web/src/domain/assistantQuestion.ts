@@ -1,4 +1,5 @@
 import type { Draw } from './draw'
+import type { Reference } from './assistantFollow'
 
 // Keep these checks aligned with the server's plain-text boundary. The user
 // still reviews the exact, unnormalized question before each submission.
@@ -27,14 +28,22 @@ function periodCount(value: string) {
 
 // The preview, request bounds and locally checked statistics must all refer
 // to the same verified draws. Never silently shorten an explicit window.
-export function questionHistory(question: string, history: readonly Draw[]): readonly Draw[] | string {
+export function questionHistory(question: string, history: readonly Draw[], reference?: Reference): readonly Draw[] | string {
   const problem = textProblem(question)
   if (problem) return problem
   const verified = history.filter(row => row.resultState === 'verified')
   if (!verified.length) return '所选范围暂无已核实的开奖，请调整范围。'
   const windows = question.normalize('NFKC').matchAll(/(?:近|过去|最新|最后|这|前)(?:的)?\s*(\d+|[一二三四五六七八九十百两零]+)\s*期/g)
   const sizes = new Set(Array.from(windows, match => periodCount(match[1])))
-  if (!sizes.size) return history
+  if (!sizes.size) {
+    if (!reference) return history
+    const start = history.findIndex(row => row.code === reference.from_issue)
+    const end = history.findIndex(row => row.code === reference.to_issue)
+    if (start < 0 || end < start) return '当前范围不包含引用的期次，请扩大走势范围，或明确指定近几期。'
+    const original = history.slice(start, end + 1)
+    if (!original.some(row => row.resultState === 'verified')) return '引用范围暂无已核实的开奖，请调整范围。'
+    return original
+  }
   const [count] = sizes
   if (sizes.size !== 1 || !Number.isInteger(count) || count < 1) return '请指定一个范围，例如「近 10 期」。'
   if (count > verified.length) return '当前范围只有 ' + verified.length + ' 期已核实开奖，请调整期数或扩大走势范围。'

@@ -25,6 +25,8 @@ class ConversationInput(Model):
 
     @model_validator(mode="after")
     def check_scope(self) -> Self:
+        if self.mode == "ordinary" and self.suggestion.context_id is not None:
+            raise ValueError("普通会话不接受本页对话编号")
         if (self.conversation_id is None) != (self.base_version == 0):
             raise ValueError("会话编号与版本不符")
         if self.mode == "temporary" and self.conversation_id is not None:

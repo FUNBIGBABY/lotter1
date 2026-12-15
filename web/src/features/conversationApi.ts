@@ -5,7 +5,7 @@ import { prompts } from '../domain/assistantCommands'
 import { textProblem } from '../domain/assistantQuestion'
 import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
-import { checkedCard, checkedQuota, providerError } from './assistantTrialApi'
+import { checkedCard, checkedQuota, providerError, validFollow } from './assistantTrialApi'
 import type { Turn } from './AssistantChat'
 import { MemoryError, memoryNote, type Memory, type TemporaryMemory } from './preferenceApi'
 
@@ -49,6 +49,8 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
   check(!temporary || !current)
   const deepseek = input.provider_consent === 'deepseek'
   const asking = input.action === 'ask'
+  check(validFollow(input) && (input.context_id == null || (temporary && deepseek)) &&
+    (!input.reference || (temporary ? !!input.context_id : !!current)))
   check(asking ? deepseek && input.question_consent === true && !textProblem(input.message) &&
     input.message === input.message.trim() : input.question_consent == null)
   const grant = memory && 'temporary_grant' in memory ? memory.temporary_grant : undefined
@@ -78,7 +80,7 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
     verifySummary(conversation)
     check((!current || conversation.id === current.id) && conversation.version === (current?.version ?? 0) + 1)
   }
-  check(!!reply.memory === !!memory)
+  check(!!reply.memory === !!memory && !(memory && reply.result.reference))
   const note = reply.memory ? memoryNote(reply.memory, reply.result.candidate, memory) : undefined
   return { ...reply, note }
 }
@@ -105,6 +107,8 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
     suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.message === '' &&
+    suggestion.reference == null && suggestion.reference_consent == null && suggestion.edit == null &&
+    suggestion.context_id == null && !(memory && result.reference) &&
     typeof result.simulated === 'boolean' && result.source === 'sample' && result.issue === issue &&
     result.generation === generation && result.from_issue === from_issue && result.to_issue === to_issue &&
     result.action === action && result.draft_version === suggestion.draft_version &&
@@ -117,10 +121,10 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     values.every(n => Number.isSafeInteger(n) && n >= 0 && n <= size) && values.reduce((a, b) => a + b, 0) === total
   check(Number.isSafeInteger(size) && size >= (action === 'analyze' || asking ? 1 : 0) && size <= 100 &&
     counts(reds, 33, size * 6) && counts(blues, 16, size))
-  const { ticket, explanation } = checkedCard(suggestion, result)
+  const { ticket, explanation, reference } = checkedCard(suggestion, result)
   return {
     instruction: { action, draft: rules, label }, version: -1, range: from_issue + ' – ' + to_issue,
-    archived: { issue, generation, version }, ticket,
+    archived: { issue, generation, version }, ticket, reference,
     memory: memory ? memoryNote(memory, result.candidate) : undefined,
     simulated: result.simulated, answer: explanation,
     statistics: action === 'analyze' || asking ? result.statistics : undefined,

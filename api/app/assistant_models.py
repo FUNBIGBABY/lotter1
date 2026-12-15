@@ -1,4 +1,4 @@
-"""Structured suggestions and opt-in single-turn questions."""
+"""Structured suggestions, opt-in questions and bounded reply references."""
 
 import asyncio
 from dataclasses import dataclass
@@ -28,6 +28,54 @@ class SuggestionDraft(Model):
         return self
 
 
+class Candidate(Model):
+    reds: Reds = Field(min_length=6, max_length=6)
+    blue: Blue
+
+
+class PreviousReply(Model):
+    answer: str = Field(min_length=1, max_length=96, repr=False)
+    candidate: Candidate | None
+
+
+class ReplyReference(PreviousReply):
+    issue: Code
+    generation: Revision
+    from_issue: Code
+    to_issue: Code
+    token: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
+
+
+class BallEdit(Model):
+    color: Literal["red", "blue"]
+    remove: int = Field(ge=1, le=33)
+    replace_with: int | None = Field(default=None, ge=1, le=33)
+
+    def constraints(self, original: Candidate, draft: SuggestionDraft) -> SuggestionDraft:
+        """Make changing any other ball impossible, even if the model ignores the question."""
+        reds = set(draft.locked.reds)
+        blue = draft.locked.blue
+        excluded, blues = set(draft.excluded.reds), set(draft.excluded.blues)
+        target = self.replace_with
+        if self.color == "red":
+            if self.remove not in original.reds or target in original.reds or blue not in (None, original.blue):
+                raise ValueError("请核对要更换的红球与锁定条件")
+            reds.update(n for n in original.reds if n != self.remove)
+            if target is not None:
+                reds.add(target)
+            blue = original.blue
+            excluded.add(self.remove)
+        else:
+            if self.remove != original.blue or (target is not None and blue not in (None, target)):
+                raise ValueError("请核对要更换的蓝球与锁定条件")
+            reds.update(original.reds)
+            blue = target if target is not None else blue
+            blues.add(self.remove)
+        keep = Selection(reds=sorted(reds), blue=blue)
+        avoid = Exclusions(reds=sorted(excluded), blues=sorted(blues))
+        return SuggestionDraft(pick=keep, locked=keep, excluded=avoid)
+
+
 class SuggestionInput(Model):
     issue: Code
     generation: Revision
@@ -39,6 +87,11 @@ class SuggestionInput(Model):
     message: str = Field(default="", max_length=256, repr=False)
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
+    context_id: str | None = Field(default=None, repr=False, description="游客或临时对话在本页生成的随机编号",
+                                   pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+    reference: ReplyReference | None = Field(default=None, repr=False)
+    reference_consent: bool | None = Field(default=None, description="仅确认引用预览中的答复及号码时为 true")
+    edit: BallEdit | None = None
     variant: int = Field(default=0, ge=0, le=99)
 
     @field_validator("message")
@@ -51,6 +104,17 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.context_id and self.provider_consent != "deepseek":
+            raise ValueError("仅真实试用可传本页对话编号")
+        if self.reference is not None:
+            if self.action != "ask" or not self.reference_consent or not self.question_consent:
+                raise ValueError("引用上文需要单独确认")
+            if self.edit:
+                if self.reference.candidate is None or not self.draft:
+                    raise ValueError("缺少待修改的候选号码")
+                self.edit.constraints(self.reference.candidate, self.draft)
+        elif self.reference_consent is not None or self.edit:
+            raise ValueError("请先选择要引用的答复")
         if self.action != "ask":
             if self.question_consent:
                 raise ValueError("快捷指令不接受问题授权")
@@ -72,11 +136,6 @@ class DrawFrequencies(Model):
     blue_counts: list[Count] = Field(min_length=16, max_length=16)
 
 
-class Candidate(Model):
-    reds: Reds = Field(min_length=6, max_length=6)
-    blue: Blue
-
-
 class ModelReply(Model):
     statistics: DrawFrequencies
     candidate: Candidate | None
@@ -96,11 +155,12 @@ class SuggestionResult(ResponseBase):
     statistics: DrawFrequencies
     candidate: Candidate | None
     explanation: str
+    reference: ReplyReference | None = Field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SuggestionContext:
-    """Only ask may carry the confirmed question. Never attach history or identity."""
+    """Only ask may carry a confirmed question and one explicitly selected excerpt."""
 
     action: Action
     variant: int
@@ -112,6 +172,8 @@ class SuggestionContext:
     red_counts: tuple[int, ...]
     blue_counts: tuple[int, ...]
     question: str = ""
+    previous: PreviousReply | None = None
+    editing: bool = False
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -143,6 +205,13 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
     if data.action == "ask" and not (data.question_consent and data.provider_consent and data.message):
         raise ApiError(422, "INVALID_QUERY", "请确认本次问题和发送范围")
     draft = data.draft if data.action != "analyze" else None
+    previous = None
+    if data.reference:
+        # Construct the provider object explicitly. Never serialize a signed
+        # ReplyReference subclass at the adapter boundary.
+        previous = PreviousReply(answer=data.reference.answer, candidate=data.reference.candidate)
+        if data.edit:
+            draft = data.edit.constraints(previous.candidate, draft)
     required = None
     if draft:
         required = draft.pick if data.action == "complete" else draft.locked
@@ -154,6 +223,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         excluded_blues=tuple(draft.excluded.blues) if draft else (),
         sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
         question=data.message if data.action == "ask" else "",
+        previous=previous, editing=data.edit is not None,
     )
 
 
@@ -176,7 +246,7 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | No
     if result.statistics != context.frequencies():
         raise invalid
     candidate = result.candidate
-    if context.action == "ask" and candidate is None:
+    if context.action == "ask" and candidate is None and not context.editing:
         return None
     if context.action == "analyze":
         if candidate is not None:

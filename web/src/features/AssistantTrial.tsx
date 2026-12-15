@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
+import { followQuestion, type Reference } from '../domain/assistantFollow'
 import { questionHistory } from '../domain/assistantQuestion'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
@@ -70,6 +71,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [text, setText] = useState('')
   const [management, setManagement] = useState<Intent | null>(null)
   const [turns, setTurns] = useState<Turn[]>([])
+  // A new guest page or temporary thread must not inherit a previous signature.
+  const [contextId] = useState(() => crypto.randomUUID())
+  const [selected, setSelected] = useState<Reference | null>()
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [pending, setPending] = useState('')
   const sending = !!pending
@@ -170,6 +174,12 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const intent = preferenceIntent(text, deepseek)
   const localCommand = !sending && !!session?.preferences && !!intent &&
     !['once', 'apply'].includes(intent.kind)
+  const available = [...session?.archived ?? [], ...turns].flatMap(({ reference }) =>
+    reference?.issue === issue && reference.generation === generation ? [reference] : [])
+  // null is an explicit decision to omit context from the current question.
+  const follow = deepseek && !intent && selected !== null
+    ? followQuestion(text.trim(), draft, available, selected) : undefined
+  const quote = deepseek && (typeof follow === 'object' ? follow.reference : selected || undefined)
 
   function applyMemory(typed = false) {
     if (session?.memoryVersion == null) return setNotice(session?.temporary ? '账号中暂无偏好。' : '请先开启偏好记忆并保存号码。')
@@ -207,25 +217,37 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         return setNotice(session?.temporary ? '临时对话不读写长期偏好。可以开启「本次使用已有偏好」临时只读。' : '请先登录并开启偏好记忆。')
       }
     }
-    const instruction = command ? { action: command, draft, label: prompts[command] } : interpret(line, draft, deepseek)
+    if (!command && !intent && selected && deepseek && !/生日|比较/.test(line)) {
+      if (typeof follow === 'string') return setNotice(follow)
+      return void send({ action: 'ask', draft, label: line.trim(), follow }, true)
+    }
+    const instruction: Instruction | string = command
+      ? { action: command, draft, label: prompts[command] } : interpret(line, draft, deepseek)
     if (typeof instruction === 'string') return setNotice(instruction)
     if ('birthday' in instruction && instruction.birthday) {
       setText(instruction.label)
       setNotice('仅提取月和日作为红球。请核对后再次发送，生日不会上传。')
       return
     }
+    if (!command && !intent && instruction.action === 'ask') {
+      if (typeof follow === 'string') return setNotice(follow)
+      if (follow) return void send({ action: 'ask', draft, label: line.trim(), follow }, true)
+    }
     void send(instruction, !command, guestHint)
   }
 
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek') {
     if (sender.current || paused) return
-    const { action, label } = instruction
+    const { action, label, follow } = instruction
     const version = revision.current
     if (!history.length || history[0].code !== fromIssue || history.at(-1)?.code !== toIssue) {
       return setNotice('走势范围已变化，请重新选择。')
     }
     const asking = action === 'ask'
-    const rows = asking ? questionHistory(label, history) : history
+    if (follow && (!deepseek || !available.includes(follow.reference))) {
+      return setNotice('引用已失效，请重新选择要追问的回答。')
+    }
+    const rows = asking ? questionHistory(label, history, follow?.reference) : history
     if (typeof rows === 'string') return setNotice(rows)
     const first = rows[0].code, last = rows.at(-1)!.code
     const context = { instruction, version, range: first + ' – ' + last }
@@ -251,7 +273,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     const timer = window.setTimeout(() => controller.abort(), deepseek ? 30000 : 15000)
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue: first, toIssue: last, draft: instruction.draft },
-        version, action, { quota, consent, question: asking ? label : undefined },
+        version, action, {
+          quota, consent, question: asking ? label : undefined,
+          contextId: deepseek && (!session || session.temporary) ? contextId : undefined,
+          follow, referenceConsent: follow && consent ? true : undefined,
+        },
         variant.current, rows, controller.signal, session?.suggest)
       if (sender.current !== controller || controller.signal.aborted) return
       if (revision.current !== version) {
@@ -259,9 +285,12 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         return
       }
       if (result.ticket) variant.current = (variant.current + 1) % 100
-      if (typed) setText(current => current === text ? '' : current)
+      if (typed) {
+        setText(current => current === text ? '' : current)
+        setSelected(undefined)
+      }
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, answer: result.explanation + guestHint,
-        memory: result.note, simulated: result.simulated,
+        memory: result.note, simulated: result.simulated, reference: result.reference,
         statistics: action === 'analyze' || asking ? result.statistics : undefined }])
     } catch (error) {
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
@@ -336,7 +365,12 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       earlier={session?.earlier} temporary={session?.temporary}
       paused={paused} remaining={remaining} reload={reload} notice={notice} blocked={blocked}
       issue={issue} draft={draft} rowLabel={props.rowLabel} history={history} saved={saved}
-      text={text} input={value => { setText(value); setNotice('') }}
+      quote={quote || undefined} select={value => { setSelected(value); setNotice('') }}
+      text={text} input={value => {
+        if (!value.trim() && selected === null) setSelected(undefined)
+        setText(value)
+        setNotice('')
+      }}
       onSubmit={submit} onPlace={place} onClose={() => { setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')

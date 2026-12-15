@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Sparkles, X } from 'lucide-react'
+import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, Sparkles, X } from 'lucide-react'
 import type { components } from '../data/api.generated'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
+import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -19,6 +20,7 @@ export type Turn = {
   answer: string
   ticket: Ticket | null
   statistics?: Frequencies
+  reference?: Reference
 }
 
 type Props = {
@@ -44,6 +46,8 @@ type Props = {
   paused: boolean
   disabled: boolean
   text: string
+  quote?: Reference
+  select: (reference: Reference | null) => void
   input: (text: string) => void
   onClose: () => void
   onSubmit: (command?: Command) => void
@@ -63,22 +67,37 @@ function FrequenciesTable({ stats }: { stats: Frequencies }) {
 }
 
 function Reply({ turn, props }: { turn: Turn; props: Props }) {
-  const { instruction, ticket, statistics, answer } = turn
+  const { instruction, ticket, statistics, answer, reference } = turn
   const asking = instruction.action === 'ask'
+  const original = instruction.follow?.reference.candidate
+  const counts = asking && !ticket && original && statistics && referenceCounts(original, statistics)
   const issue = turn.archived?.issue ?? props.issue
   const outdated = issue !== props.issue || (turn.archived && turn.archived.generation !== props.generation)
   const [comparing, setComparing] = useState(false)
   return <article className="chat-turn">
     <div className="chat-user">{instruction.label}</div>
     <div className="chat-reply">
-      <div className="chat-meta">{instruction.action === 'compare' ? '本机比较 · 不计次数' :
-        asking ? 'DeepSeek · 提问 · ' + turn.range :
-        statistics ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
-          (turn.simulated ? '模拟组合' : 'DeepSeek 组合') + ' · 第 ' + issue + ' 期'}</div>
+      <div className="chat-reply-header">
+        <div className="chat-meta">{instruction.action === 'compare' ? '本机比较 · 不计次数' :
+          asking ? 'DeepSeek · ' + (instruction.follow ? '追问' : '提问') + ' · ' + turn.range :
+          statistics ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
+            (turn.simulated ? '模拟组合' : 'DeepSeek 组合') + ' · 第 ' + issue + ' 期'}</div>
+        {props.mode === 'DeepSeek 试用' && reference && !outdated &&
+          <button type="button" className="chat-follow" aria-label="追问" aria-pressed={props.quote === reference}
+            disabled={props.paused || !!props.pending} onClick={() => props.select(reference)}>
+            <ReplyIcon size={14} />追问
+          </button>}
+      </div>
       {ticket && <Numbers pick={ticket} />}
       {asking ? <>
+        {instruction.follow?.edit && <p className="chat-edit">{describeEdit(instruction.follow.edit)}</p>}
         {ticket && constraints(instruction) && <p>{constraints(instruction)}。</p>}
         <p className="chat-answer">{answer}</p>
+        {counts && <table className="chat-reference-counts">
+          <caption>本次统计 · 引用号码</caption>
+          <thead><tr>{counts.map(({ label }) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+          <tbody><tr>{counts.map(({ label, count }) => <td key={label}>{count}次</td>)}</tr></tbody>
+        </table>}
         <p className="chat-caution">基于 {statistics?.sample_size} 期已核实样本。AI 回答可能有误，历史统计不能提高中奖概率。</p>
       </> : <p>{ticket && (constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')) + '。'}{answer}</p>}
       {ticket && <>
@@ -103,6 +122,7 @@ export function AssistantChat(props: Props) {
   const { issue, history, rowLabel, draft, turns, pending, disabled, onClose } = props
   const dialog = useRef<HTMLDialogElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
   const filled = complete(draft.pick)
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -115,6 +135,10 @@ export function AssistantChat(props: Props) {
   }, [turns, pending])
 
   const summary = describe(draft.pick) || '暂未选号'
+  const replyProps = { ...props, select(reference: Reference | null) {
+    props.select(reference)
+    field.current?.focus()
+  } }
   return <dialog className="assistant-chat" aria-label="拾彩选号助手" ref={dialog}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => { if (event.target === dialog.current) onClose() }}>
@@ -133,18 +157,18 @@ export function AssistantChat(props: Props) {
       </div>
       <div ref={list} className="chat-log" role="log" aria-label="本页对话" tabIndex={0}>
         {props.earlier}
-        {props.archived?.map(turn => <Reply key={'old-' + turn.archived!.version} turn={turn} props={props} />)}
+        {props.archived?.map(turn => <Reply key={'old-' + turn.archived!.version} turn={turn} props={replyProps} />)}
         {!props.archived?.length && <div className="chat-welcome">
           <h3>想怎么选这一注？</h3>
           {props.mode === 'DeepSeek 试用'
-            ? <p>可以直接提问，试试「根据近 10 期走势选一注，并说明理由」。每次只回答当前问题，不读取上文。</p>
+            ? <p>试试「根据近 10 期走势选一注，并说明理由」。点「追问」可引用一条答复，也能直接说「把上一注的蓝球换成 07」。</p>
             : <p>我可以补齐试选、统计当前走势，也能比较本期号码单。先看建议，点「放到图上」再编辑。</p>}
           <p>试试「保留红球 08、16，排除蓝球 05」。{props.navigation
             ? props.temporary ? '号码先放进独立行，只有确认的选注会保存。' : '账号保存选号指令和回复，本机比较不存档。'
             : '对话只在本页保留。'}</p>
           {props.mode === 'DeepSeek 试用' && <p>使用 DeepSeek 会产生 API 费用，每次发送前都会请你确认。比较只在本机完成。</p>}
         </div>}
-        {turns.map((turn, index) => <Reply key={index} turn={turn} props={props} />)}
+        {turns.map((turn, index) => <Reply key={index} turn={turn} props={replyProps} />)}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>
           <div className="chat-thinking" role="status">正在核实本次请求…</div>
         </article>}
@@ -164,8 +188,13 @@ export function AssistantChat(props: Props) {
             <Icon size={14} />{prompts[action]}
           </button>)}
         </div>
+        {props.quote && <div className="chat-quote">
+          <ReplyIcon size={15} /><strong>引用</strong>
+          <span>{props.quote.candidate ? describe(props.quote.candidate) : props.quote.answer}</span>
+          <button type="button" aria-label="取消引用" onClick={() => replyProps.select(null)}><X size={16} /></button>
+        </div>}
         <div className="chat-input">
-          <textarea rows={2} maxLength={256} aria-label="输入选号指令" value={props.text}
+          <textarea ref={field} rows={2} maxLength={256} aria-label="输入选号指令" value={props.text}
             placeholder={props.mode === 'DeepSeek 试用' ? '询问走势或描述选号需求，请勿输入隐私信息' : '输入指令，例如「分析最近这一段」'} autoComplete="off"
             onChange={e => props.input(e.currentTarget.value)} onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
