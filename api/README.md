@@ -4,6 +4,8 @@
 
 默认服务只读，提供期次状态和历史号码。浏览器保管草稿、选号单、收藏和标记，接口不接收个人选注。服务启动和请求期间都不会访问外部开奖站。
 
+**[L07 本机启停与加密备份](../docs/PERSONAL.md#desktop)**　在 `api/` 下用 `.venv/Scripts/python.exe -X utf8 -m tests.desktop` 加 `start`、`status`、`stop`、`backup` 或 `restore`。双击入口启动时额外传 `--open`。使用 Python 3.12、Windows、PostgreSQL 16 工具及 `web/dist-live`。离线验收先构建 `build:live`，指定 `$env:SHICAI_PG_BIN = $pgBin`，依次运行 `.venv/Scripts/python.exe -m tests.check_desktop` 和 `.venv/Scripts/python.exe -m tests.check_personal_recovery --pg-bin $pgBin`，使用临时库、合成数据和模拟助手。
+
 **[L06 多注与偏好](./ASSISTANT.md#batch)**　使用真实版构建，在 `api/` 下运行 `.venv/Scripts/python.exe -m tests.check_live_batch --pg-bin $pgBin --browser chrome`，再换为 `webkit`。测试在临时目录完成，只使用模拟数据和离线模型传输，不占真实额度。
 
 **[L05 自由提问与核算](./ASSISTANT.md#live-analysis)**　5199 使用相同的构建和启动入口。问答支持已授权的红球形态统计和换范围追问，兼容未传新字段的旧入口。离线联调在 `api/` 中执行 `.venv/Scripts/python.exe -m tests.check_live_questions --pg-bin $pgBin --browser chrome` 或将引擎换成 `webkit`。使用临时数据库、合成开奖和本机模拟传输，不读取真实密钥。

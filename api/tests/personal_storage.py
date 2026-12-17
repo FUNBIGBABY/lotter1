@@ -49,8 +49,23 @@ def _private_file(path: Path, data: bytes):
 
 
 def _validate_path(path: Path):
-    if path.is_symlink() or path.resolve() != path.absolute():
+    if path.is_symlink() or path.is_junction() or path.resolve() != path.absolute():
         raise StorageError("个人库目录和文件不能使用链接。")
+
+
+@contextmanager
+def live_guard(root: Path) -> Iterator[None]:
+    """The lock survives renaming the store during an offline restore."""
+    directory = root.parent / ("." + root.name + "-guard")
+    _validate_path(root)
+    _validate_path(directory)
+    _validate_path(directory / ".sync.lock")
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive(directory))
+        except BusyError:
+            raise StorageError("个人库正在使用中，请勿重复启动或同时备份、恢复。") from None
+        yield
 
 
 def _signature(cluster: Cluster, seed: bytes, live: bool = False) -> bytes:
@@ -131,6 +146,11 @@ def personal_storage(pg_bin: Path, root: Path = ROOT, *, live: bool = False) -> 
         try:
             _validate_path(root)
             _validate_path(root / ".sync.lock")
+            if live:
+                stack.enter_context(live_guard(root))
+                if (not (root / "identity.key").is_file() and
+                        next(root.parent.glob(root.name + "-before-*"), None) is not None):
+                    raise StorageError("发现原库保留目录，请先核对恢复状态，不能新建空库。")
             stack.enter_context(exclusive(root))
             cluster = Cluster(pg_bin, root)
             storage = _open(cluster, live)
