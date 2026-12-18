@@ -5,6 +5,7 @@ import { describeEdit } from '../domain/assistantFollow'
 import { live, personal } from '../trialModes'
 import type { Draw } from '../domain/draw'
 import { VerifiedAnalysis } from './VerifiedAnalysis'
+import { available, budgetWarning, preview, yuan, type AgentMode, type Spending } from './agentBudget'
 
 type Props = {
   instruction: Instruction
@@ -14,6 +15,8 @@ type Props = {
   ordinary: boolean
   withPreferences: boolean
   allowDirect: boolean
+  agentMode?: AgentMode
+  spending?: Spending | null
   onConfirm: (remember: boolean) => void
   onCancel: () => void
 }
@@ -24,7 +27,8 @@ export const cost = personal
   : '本次调用会产生 API 费用，成功后扣 1 次试用额度。开奖随机，选号建议不能预测开奖结果。'
 export const fields = '操作类型、汇总统计、生成序号和必要的选号条件'
 
-export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, withPreferences, allowDirect, onConfirm, onCancel }: Props) {
+export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, withPreferences, allowDirect,
+  agentMode, spending, onConfirm, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const remember = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
@@ -44,6 +48,11 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
       <LockKeyhole size={18} aria-hidden />
     </div>
     <div id="provider-details">
+      {agentMode && spending && <p className="provider-cost">
+        <strong>{preview(agentMode)}</strong><br />
+        {agentMode === 'deep' && '开启思考，可能需等待约 90 秒。'}当前可用 {yuan(available(spending))}。
+        {budgetWarning(spending)}按用量估算，实际费用以 DeepSeek 账单为准。取消不发送。超时可能计费，不自动重试。
+      </p>}
       <strong>{instruction.count ? '多注选号 · ' + instruction.count + ' 注' : follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>
       {instruction.count && <p className="provider-rules">发送注数，整组只请求 1 次。缺注、重复或不符合选号条件时整组不展示，不自动重试。</p>}
       {asking ? <>
@@ -71,11 +80,12 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
         {rules && <p className="provider-rules">本次指定的条件为{rules}。</p>}
         <p>{privacy}</p>
       </>}
-      <p className="provider-cost">{cost}</p>
+      {!agentMode && <p className="provider-cost">{cost}</p>}
       {personal && allowDirect && <label className="provider-direct">
         <input type="checkbox" ref={remember} />
         <span>本次对话中，后续「{prompts[instruction.action]}」直接发送给 DeepSeek，按次计费。
-          {asking && (live ? '会发送问题原文和对应范围的统计汇总。' : '会发送问题原文。')}关闭助手或切换对话后恢复确认。</span>
+          {asking && (live ? '会发送问题原文和对应范围的统计汇总。' : '会发送问题原文。')}
+          {agentMode && '切换模式、'}关闭助手或切换对话后恢复确认。</span>
       </label>}
     </div>
     <div className="provider-actions">

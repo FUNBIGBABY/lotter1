@@ -85,15 +85,16 @@ def _screen(text: str) -> str:
     return normalized
 
 
-def validate_question(text: str) -> str:
-    if type(text) is not str or not 1 <= len(text) <= 256 or text != text.strip():
-        raise ValueError("问题须为 1 至 256 字符")
+def validate_question(text: str, *, agent: bool = False) -> str:
+    limit = 2000 if agent else 256
+    if type(text) is not str or not 1 <= len(text) <= limit or text != text.strip():
+        raise ValueError(f"问题须为 1 至 {limit} 字符")
     _screen(text)
     return text
 
 
-def validate_answer(text: str, stats: "DrawFrequencies", question: str = "") -> None:
-    if not 1 <= len(text) <= 320:
+def validate_answer(text: str, stats: "DrawFrequencies", question: str = "", *, agent: bool = False) -> None:
+    if not 1 <= len(text) <= (2000 if agent else 320):
         raise ValueError("回答长度异常")
     plain = _screen(text)
     if len(question) >= 8 and question in text:

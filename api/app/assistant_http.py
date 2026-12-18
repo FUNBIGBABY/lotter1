@@ -5,7 +5,7 @@ import re
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -27,6 +27,28 @@ Key = Annotated[str, Header(alias="Idempotency-Key",
                             pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")]
 
 
+Amount = Annotated[int, Field(ge=0, le=2**53 - 1)]
+
+
+class PersonalSpending(Model):
+    """仅真实开奖个人版。金额单位为微元，按北京时间统计，未决预留已从余额扣除。"""
+
+    day_limit: Amount
+    day_estimated: Amount
+    day_held: Amount
+    day_remaining: Amount
+    day_attempts: Amount
+    month_limit: Amount
+    month_estimated: Amount
+    month_held: Amount
+    month_remaining: Amount
+    month_attempts: Amount
+    legacy_attempts: Amount
+    legacy_estimated: Amount
+    legacy_held: Amount
+    pending: Amount
+
+
 class AssistantQuota(Model):
     request_id: UUID
     limit: int | None = Field(description="每日次数上限，个人版为 null")
@@ -36,7 +58,8 @@ class AssistantQuota(Model):
     budget_available: bool
     enabled: bool
     provider: Literal["deepseek"] | None = None
-    lifetime_remaining: int | None = Field(default=None, ge=0, description="个人版 DeepSeek 工作区累计剩余尝试次数，跨日不重置")
+    lifetime_remaining: int | None = Field(default=None, ge=0, description="旧个人试用入口累计剩余尝试次数，跨日不重置")
+    spending: PersonalSpending | None = None
 
 
 class Guests:
@@ -71,18 +94,32 @@ class AssistantService:
     meter: QuotaService
     references: ReplySigner = field(default_factory=ReplySigner, repr=False)
 
+    def personal_budget(self, request: Request) -> bool:
+        if self.runtime.deepseek_budget is None:
+            return False
+        from .personal_budget import PersonalBudget
+        if not isinstance(self.runtime.deepseek_budget, PersonalBudget):
+            return False
+        if (self.source != "snapshot" or not getattr(request.state, "live_personal", False)
+                or self.meter.policy.guest_limit is not None):
+            raise unavailable()
+        return True
+
     def remaining(self, request: Request, subject: bytes) -> AssistantQuota:
         usage = asdict(self.meter.usage(subject))
         budget = self.runtime.deepseek_budget
         if budget is not None:
             from .deepseek_budget import BudgetError
+            personal = self.personal_budget(request)
             try:
                 snapshot = budget.snapshot()
             except BudgetError:
                 raise unavailable() from None
             usage["provider"] = "deepseek"
             usage["budget_available"] &= snapshot["can_reserve"]
-            if usage["limit"] is None:
+            if personal:
+                usage["spending"] = snapshot["spending"]
+            elif usage["limit"] is None:
                 usage["lifetime_remaining"] = snapshot["remaining_attempts"]
         return AssistantQuota(request_id=request.state.request_id, enabled=self.runtime.enabled, **usage)
 
@@ -98,6 +135,8 @@ class AssistantService:
         if data.count is not None and (self.source != "snapshot" or not getattr(request.state, "live_personal", False)):
             raise ApiError(422, "INVALID_QUERY", "多注选号仅适用于真实开奖个人版")
         live = runtime.deepseek_budget is not None
+        if self.personal_budget(request) != (data.agent_mode is not None):
+            raise ApiError(422, "INVALID_QUERY", "助手预算或模式已变更，请刷新额度并重新确认")
         if live:
             # Browser consent is per request. A stale mock page must never spend a real trial slot.
             if (data.provider_consent != "deepseek" or (data.action == "ask") != bool(data.message)
@@ -107,8 +146,11 @@ class AssistantService:
         elif data.provider_consent is not None or data.action == "ask":
             raise ApiError(422, "INVALID_QUERY", "助手模式已变更，请刷新额度")
         epoch = runtime.epoch
+        stop_requested = getattr(request.state, "stop_requested", lambda: False)
 
         def require_enabled():
+            if data.agent_mode and stop_requested():
+                raise ApiError(409, "REQUEST_STOPPED", "已停止本次请求")
             if not runtime.enabled or runtime.epoch != epoch:
                 raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
 
@@ -118,6 +160,8 @@ class AssistantService:
         # Each synchronous read finishes (and releases its connection) before
         # the next step. No account store, replay reader or draft write here.
         context = await run_in_threadpool(lambda: prepare(load()[0], data))
+        if data.agent_mode:
+            context = replace(context, task_id=str(key))
         require_enabled()
         await run_in_threadpool(meter.reserve, subject, key)
         state, charge = "failed", 0
@@ -125,11 +169,31 @@ class AssistantService:
             if before_generate is not None:
                 # A grant can expire or be revoked during a reservation lock wait.
                 await run_in_threadpool(before_generate)
+            if data.agent_mode and await request.is_disconnected():
+                raise ApiError(409, "REQUEST_STOPPED", "发送前已停止本次请求")
             require_enabled()
             # Once dispatched, keep both reservations until cost is known.
             state, charge = "uncertain", None
-            raw = await runtime.generate(context)
+            if data.agent_mode:
+                # Recheck after a possible wait on SQLite. This callback
+                # belongs to the current task only, never to the model input.
+                from .agent_modes import disconnected
+
+                async def stopped():
+                    return stop_requested() or await request.is_disconnected()
+
+                token = disconnected.set(stopped)
+                try:
+                    raw = await runtime.generate(context)
+                finally:
+                    disconnected.reset(token)
+            else:
+                raw = await runtime.generate(context)
             state, charge = "failed", meter.policy.charge_units
+            if data.agent_mode and await request.is_disconnected():
+                # A dispatched call may still cost money. Let the transport
+                # settle it, but withhold the card and ordinary history.
+                raise ApiError(409, "REQUEST_STOPPED", "本次请求已停止，已发送的请求可能计费")
             picks = checked_candidate(context, raw)
             # A cutoff can move the active issue without a generation change.
             await run_in_threadpool(lambda: check_current(load()[0], data))

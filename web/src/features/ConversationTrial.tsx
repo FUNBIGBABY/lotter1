@@ -8,6 +8,7 @@ import {
 } from './conversationApi'
 import type { Turn } from './AssistantChat'
 import { cost, fields, privacy } from './DeepSeekConsent'
+import { preview } from './agentBudget'
 import { PreferencePanel } from './PreferencePanel'
 import { TemporaryPreferences, useTemporaryMemory } from './TemporaryPreferences'
 import { usePreferenceMemory } from './usePreferenceMemory'
@@ -213,7 +214,8 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
           signal.throwIfAborted()
           if (!(error instanceof MemoryError) || error.code !== 'MEMORY_LOCK_CONFLICT') throw error
           const disclosure = input.provider_consent === 'deepseek'
-            ? '\n\n确认后将向 DeepSeek 发送' + fields + '，可能包含合并后的偏好号码。' + privacy + cost : ''
+            ? '\n\n确认后将向 DeepSeek 发送' + fields + '，可能包含合并后的偏好号码。' + privacy +
+              (input.agent_mode ? preview(input.agent_mode) : cost) : ''
           if (!window.confirm(error.message + disclosure)) throw new AccountError('已取消本次选号，锁定号码和偏好未变。')
           signal.throwIfAborted()
           return submit(true)

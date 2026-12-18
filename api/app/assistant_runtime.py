@@ -99,7 +99,9 @@ class AssistantRuntime:
             # Only these local categories can cross the exception boundary.
             reason = exc.report_reason
             if reason == "BUDGET_EXHAUSTED":
-                error = Unbilled(429, "BUDGET_EXHAUSTED", "DeepSeek 试用总额度不足，仍可手选与存图")
+                error = Unbilled(429, "BUDGET_EXHAUSTED", "DeepSeek 可用预算不足，仍可手选与存图")
+            elif reason == "REQUEST_STOPPED":
+                error = Unbilled(409, "REQUEST_STOPPED", "发送前已停止本次请求")
             elif reason == "QUOTA_UNAVAILABLE":
                 error = Unbilled(503, "QUOTA_UNAVAILABLE", "无法核实试用总额度，已暂停发送", True)
             elif reason == "INPUT_LIMIT" and context.action == "ask":
@@ -129,13 +131,17 @@ class AssistantRuntime:
 
         loop = asyncio.get_running_loop()
         epoch = self._epoch
-        deadline = loop.time() + self._timeout
+        timeout = self._timeout
+        if getattr(context, "agent_mode", None):
+            from .agent_modes import MODES
+            timeout = min(timeout, MODES[context.agent_mode].timeout_seconds)
+        deadline = loop.time() + timeout
         stopped = loop.create_future()
         task = loop.create_task(self._invoke(context))
         self._active[task] = stopped
         task.add_done_callback(self._finished)
         try:
-            done, _ = await asyncio.wait((task, stopped), timeout=self._timeout,
+            done, _ = await asyncio.wait((task, stopped), timeout=timeout,
                                          return_when=asyncio.FIRST_COMPLETED)
             if epoch != self._epoch:
                 raise _disabled()

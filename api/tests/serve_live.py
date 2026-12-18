@@ -31,7 +31,7 @@ def settings(argv=None):
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--port", type=int, default=5199)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--deepseek", action="store_true", help="Use the existing shared 50-attempt budget")
+    mode.add_argument("--deepseek", action="store_true", help="Use personal daily and monthly spending limits")
     mode.add_argument("--check", choices=("chrome", "webkit"), help="Use isolated offline fixtures")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or args.port == 80:
@@ -131,7 +131,7 @@ def main(argv=None):
             if args.check:
                 return check_browser(storage, origin, sock, args.check)
             updates = DrawMonitor(storage.cluster)
-            api = make_site(storage, origin, personal_assistant(args.deepseek), updates=updates, public=PUBLIC)
+            api = make_site(storage, origin, personal_assistant(args.deepseek, live=True), updates=updates, public=PUBLIC)
             with running_site(api, sock) as worker, updates.scheduled():
                 print(f"拾彩个人版 {origin}/ · 仅本机 · 真实开奖 · 自动核验广西福彩和上海福彩", flush=True)
                 operate(api, updates, worker)

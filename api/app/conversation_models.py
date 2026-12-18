@@ -85,3 +85,8 @@ class ConversationReply(Model):
 class ConversationDeleted(Model):
     request_id: UUID
     id: UUID
+
+
+class StopReceipt(Model):
+    request_id: UUID
+    accepted: Literal[True]

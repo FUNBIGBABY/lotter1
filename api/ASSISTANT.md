@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI03 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI04 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI04 模式和预算](#ai04)**　真实开奖个人版使用日、月金额预算。下文 I07-B 的固定累计次数及原输入输出限制继续适用于旧试用入口。
 
 默认使用[本机模拟器](#operations)，不会读取模型密钥或产生真实费用。单独启用的 [DeepSeek 试用](#deepseek)有外部请求和费用，旧版须逐次确认。旧版使用固定开奖样本，真实入口使用已发布的核验结果。两者都不能预测开奖。普通游客、回放和默认账号版不挂载助手。
 
@@ -330,9 +332,23 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
 
+<a id="ai04"></a>
 ## 个人版额度和发送确认
 
-个人版只使用 `GET /api/v1/me/conversations/quota`。返回的 `limit` 和 `remaining` 均为 `null`，表示没有每日次数上限。只有个人版 DeepSeek 返回 `lifetime_remaining`，表示工作区累计剩余尝试次数，范围 0 至 50。`resets_at` 保留北京时间的每日统计分界，不重置累计账本。仍检查 `enabled`、`pending` 和 `budget_available`。原游客及账号接口保留数字日限额，0 仍表示禁止使用。
+个人版只使用 `GET /api/v1/me/conversations/quota`。返回的 `limit` 和 `remaining` 均为 `null`，表示没有每日次数上限。旧个人演示版 DeepSeek 返回 `lifetime_remaining`（0 至 50）。真实开奖个人版的 DeepSeek 改为返回 `spending`，两者互斥。本机模拟不返回上述两项。原游客及账号接口保留数字日限额，0 仍表示禁止使用。
+
+- `day_*`、`month_*` 分别为北京时间当天和当月的 `limit` 上限、`estimated` 估算用量、`held` 冻结、`remaining` 可用余额和 `attempts` 已外发次数。金额均为整数微元。已冻结金额包含所有期间未决项。按当次费率估算，实际支付以供应商账单为准。
+- `legacy_attempts`、`legacy_estimated`、`legacy_held` 单列无日期的原试用回执。`spending.pending` 为费用未决数。顶层 `pending` 仍是当日应用请求待核实数，`resets_at` 是下个北京时间零点。`budget_available` 为真表示至少可预留快速模式一次，用户选择其他档时仍按该档核对两个余额。关闭开关、账本异常或预算不足时不外发。
+- 有 `spending` 时，`POST /api/v1/me/conversations/suggest` 需在 `suggestion` 中同时提供 `agent_mode` 与原有授权。其他环境拒绝传入模式。客户端不能指定模型、费率、请求步骤和 token 数。问题和纯文本回答各至多 2000 字符。签名引用仍为前 96 字符及候选。服务端对提示和用户数据按 UTF-8 字节保守核对输入，额外留 64 token，超限在外发前返回 `INPUT_LIMIT`。标识、推理过程和授权不进入历史。
+- `POST /api/v1/me/conversations/stop` 仅真实开奖个人金额模式可用。需要原请求的 `Idempotency-Key`、同一登录的 CSRF 头及同源检查。无请求体。返回 `request_id` 和 `accepted: true` 表示已登记停止信号。最多保留 128 条，180 秒过期。尚未外发的任务在检查点停止并释放预留，已经发出的请求继续接收费用回执，收到停止信号后在交付、写入前中止。不能撤回已发内容或撤销已完成的写入。请求超时或停止信号未送达时请核实额度及历史。
+
+| `agent_mode` | 输入 token | 最大输出 token | 启用思考 | 模型超时 | 单次预留（微元） | 任务上限（元） |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| quick | 4096 | 1024 | 否 | 30 秒 | 16384 | 0.10 |
+| smart | 8192 | 2048 | 否 | 30 秒 | 32768 | 0.10 |
+| deep | 12288 | 4096 | 是 | 90 秒 | 57344 | 0.30 |
+
+采用 [DeepSeek Flash 公布的高峰未缓存价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，每百万输入和输出分别按 2 元、8 元估算。缓存命中不折价。[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)的推理 token 已含在输出内，不重复计费。参数见 [agent_modes.py](./app/agent_modes.py)。当前每次确认仅提交一次请求，任何异常均不自动重发。旧账升级及失败保护见[本机存储设计](../docs/DATABASE.md)。
 
 快捷发送只在当前助手窗口、对话、期次和走势范围内对已确认的动作有效。自然语言提问会发送原文。引用追问、偏好选取和带有已启用偏好的请求仍需确认。关闭助手、切换对话、打开偏好管理、撤销授权或无法核实额度后恢复逐次确认。授权状态只存在页面内存，不随对话保存。后端对每次请求继续校验提供方、问题和引用授权，执行去重、预占及累计费用检查。
 

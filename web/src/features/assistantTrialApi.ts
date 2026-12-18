@@ -2,18 +2,19 @@ import type { components } from '../data/api.generated'
 import { assistantSource, live, personal } from '../trialModes'
 import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
-import { textProblem } from '../domain/assistantQuestion'
+import { agentTextLimit, textProblem } from '../domain/assistantQuestion'
 import { batchSizes, insufficient } from '../domain/assistantBatch'
 import { countHits, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import { ticketKey, toTicket, type Ticket } from '../domain/tickets'
+import { available, modes, validSpending, yuan, type AgentMode } from './agentBudget'
 
 type Api = components['schemas']
 export type Quota = Api['AssistantQuota']
 type Authorization = {
   quota: Quota; consent?: 'deepseek'; question?: string; contextId?: string
-  follow?: Follow; referenceConsent?: true; count?: number
+  follow?: Follow; referenceConsent?: true; count?: number; agentMode?: AgentMode
 }
 export type AssistantAction = Api['SuggestionInput']['action']
 export type TrialContext = {
@@ -35,7 +36,11 @@ export function checkedQuota(quota: Quota, local = personal) {
   if (!count(pending) ||
     (quota.provider != null && quota.provider !== 'deepseek') ||
     typeof enabled !== 'boolean' || typeof budget_available !== 'boolean') throw new Error()
-  if (local) {
+  if (quota.spending != null) {
+    if (!live || !local || limit !== null || remaining !== null || quota.provider !== 'deepseek' ||
+        quota.lifetime_remaining != null || !validSpending(quota.spending) ||
+        (budget_available && available(quota.spending) < modes.quick.reserve)) throw new Error()
+  } else if (local) {
     if (limit !== null || remaining !== null) throw new Error()
     const attempts = quota.lifetime_remaining
     if (quota.provider === 'deepseek') {
@@ -48,6 +53,7 @@ export function checkedQuota(quota: Quota, local = personal) {
 }
 
 export function quotaLabel(quota: Quota) {
+  if (quota.spending) return '今日余 ' + yuan(quota.spending.day_remaining)
   if (quota.limit !== null) return '今日剩余 ' + quota.remaining + ' 次'
   return quota.provider === 'deepseek' ? '总余量 ' + quota.lifetime_remaining + ' 次' : '每日不限次'
 }
@@ -62,9 +68,14 @@ export async function readQuota(signal: AbortSignal): Promise<Quota> {
   return globalThis.navigator?.locks ? navigator.locks.request('shicai-assistant-quota', { signal }, read) : read()
 }
 
-export function quotaBlock(quota: Quota | null) {
-  if (!quota) return '未能核实次数，请刷新额度'
-  if (!quota.enabled) return '助手试用已暂停'
+export function quotaBlock(quota: Quota | null, mode: AgentMode = 'smart') {
+  if (!quota) return live ? '未能核实预算，请刷新额度' : '未能核实次数，请刷新额度'
+  if (!quota.enabled) return quota.spending ? '助手已暂停' : '助手试用已暂停'
+  if (quota.spending) {
+    const remaining = available(quota.spending)
+    if (!quota.budget_available || remaining < modes.quick.reserve) return 'DeepSeek 预算不足或已暂停，请查看预算详情'
+    return remaining < modes[mode].reserve ? modes[mode].label + '模式预算不足，请切换模式' : ''
+  }
   if (quota.remaining === 0) return quota.pending ? '暂无可用次数' : '今日次数已用完'
   if (quota.lifetime_remaining === 0) return 'DeepSeek 累计 50 次已用完'
   if (!quota.budget_available) return quota.provider === 'deepseek'
@@ -138,6 +149,8 @@ export function validFollow(input: Api['SuggestionInput']) {
 export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult']) {
   const { draft, edit } = input
   const { candidate, candidates, explanation, simulated, reference } = result
+  // The stored snapshot intentionally omits the request's mode and consent.
+  const answerLimit = live && (input.agent_mode || !input.provider_consent) ? agentTextLimit : 320
   const answer = input.action === 'ask' ? explanation : explain(input, result.statistics, simulated)
   if (input.count != null || candidates != null) {
     const invalid = new TrialError('未能核实整组号码、注数或去重结果，已停止展示。')
@@ -145,7 +158,7 @@ export function checkedCard(input: Api['SuggestionInput'], result: Api['Suggesti
         !Array.isArray(candidates) || candidates.length !== input.count || candidate !== null ||
         reference != null || input.reference != null || edit != null || input.reference_consent != null ||
         (input.action !== 'complete' && (draft.pick.blue !== draft.locked.blue || !matchesNumbers(draft.pick.reds, draft.locked.reds))) ||
-        (input.action === 'ask' && (simulated || textProblem(explanation, 320)))) throw invalid
+        (input.action === 'ask' && (simulated || textProblem(explanation, answerLimit)))) throw invalid
     const tickets = candidates.map(value => verifyCandidate(value, draft)!)
     if (new Set(tickets.map(ticketKey)).size !== input.count) throw invalid
     return { tickets, ticket: null, explanation: answer, reference: undefined }
@@ -159,7 +172,7 @@ export function checkedCard(input: Api['SuggestionInput'], result: Api['Suggesti
   }
   if (input.action === 'ask') {
     if (simulated || !draft || draft.pick.blue !== draft.locked.blue ||
-        !matchesNumbers(draft.pick.reds, draft.locked.reds) || textProblem(explanation, 320)) {
+        !matchesNumbers(draft.pick.reds, draft.locked.reds) || textProblem(explanation, answerLimit)) {
       throw new TrialError('未能核实本次回答，已停止展示。')
     }
     const ticket = candidate === null ? null : verifyCandidate(candidate, draft)
@@ -190,7 +203,10 @@ const providerErrors: Record<string, string> = {
   STALE_ISSUE: '本期已截止，请重新核实期次。',
   REQUEST_UNCERTAIN: '本次结果待核实，请勿重复发送。',
 }
-export function providerError(code?: string) {
+export function providerError(code?: string, mode?: AgentMode | null) {
+  if (mode && code === 'BUDGET_EXHAUSTED') return 'DeepSeek 预算不足，请刷新并查看预算详情。'
+  if (mode && code === 'INPUT_LIMIT') return mode === 'deep'
+    ? '内容过长，请缩短问题或取消引用后重试。' : '内容过长，请缩短问题或切换到深度分析。'
   return code && Object.hasOwn(providerErrors, code) ? providerErrors[code] : undefined
 }
 
@@ -214,14 +230,18 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
   authorization: Authorization, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
-  const { quota, consent, question, follow, referenceConsent, contextId, count } = authorization
-  const blocked = quotaBlock(checkedQuota(quota))
+  const { quota, consent, question, follow, referenceConsent, contextId, count, agentMode } = authorization
+  if (quota.spending ? !agentMode || !Object.hasOwn(modes, agentMode) || !suggest : agentMode !== undefined) {
+    throw new TrialError('请核实助手模式并重新确认发送范围。')
+  }
+  const blocked = quotaBlock(checkedQuota(quota), agentMode)
   if (blocked) throw new TrialError(blocked)
   const simulated = quota.provider !== 'deepseek'
   const asking = action === 'ask'
   if ((count != null && (!live || !suggest)) ||
       (simulated ? consent !== undefined || contextId !== undefined : consent !== 'deepseek') ||
-      (asking ? simulated || !question || question !== question.trim() || textProblem(question) : question !== undefined)) {
+      (asking ? simulated || !question || question !== question.trim() ||
+        textProblem(question, agentMode ? agentTextLimit : 256) : question !== undefined)) {
     throw new TrialError('请核实助手模式并重新确认发送范围。')
   }
   if (!history.length || ctx.fromIssue !== history[0].code || ctx.toIssue !== history.at(-1)?.code) {
@@ -234,6 +254,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     issue: ctx.issue, generation: ctx.generation, from_issue: ctx.fromIssue, to_issue: ctx.toIssue,
     draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
     ...(count != null && { count }),
+    ...(agentMode && { agent_mode: agentMode }),
     ...(consent && { provider_consent: consent }),
     ...(asking && { question_consent: true }),
     ...(live && asking && { analysis_consent: true }),

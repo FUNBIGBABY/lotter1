@@ -4,6 +4,7 @@ import type { components } from '../data/api.generated'
 import { live, personal } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
+import { agentTextLimit } from '../domain/assistantQuestion'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -63,6 +64,7 @@ type Props = {
   onCheck: (ticket: Ticket) => void
   pending: string
   remaining: string
+  agent?: ReactNode
   direct?: ReactNode
   reload: ReactNode
   notice: string
@@ -173,7 +175,11 @@ export function AssistantChat(props: Props) {
     const last = turns.at(-1)
     if (!pending && last && ('strategy' in last || 'periods' in last || (live && ('bounds' in last || 'tickets' in last && last.tickets)))) {
       const card = viewport.lastElementChild!
-      viewport.scrollTop += card.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
+      // A long question can fill several screens. Start at the answer in that case.
+      const reply = card.querySelector('.chat-reply')
+      const target = reply && reply.getBoundingClientRect().top - card.getBoundingClientRect().top > viewport.clientHeight / 2
+        ? reply : card
+      viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
     } else viewport.scrollTop = viewport.scrollHeight
   }, [turns, pending])
 
@@ -221,7 +227,7 @@ export function AssistantChat(props: Props) {
                 field.current?.focus()
               }}>{idea}</button>)}
           </div>
-          <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' && '请求 DeepSeek 按次计费。可接着问「那换成近 30 期呢？」'}</p>
+          <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' && '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」'}</p>
           <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和本机统计不存档。'}</p>
         </div>}
         {!live && !props.archived?.length && <div className="chat-welcome">
@@ -252,11 +258,15 @@ export function AssistantChat(props: Props) {
       <form className="chat-compose" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
+          {props.agent}
+          {props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&
+            <div className="agent-preview">{props.batchPreview ? props.batchPreview + ' 注 · 确认后请求 1 次' :
+              props.strategyPreview ? '本机策略 · 不计次数' : '本机统计 · 不计次数'}</div> :
           <span>{props.batchPreview ? props.batchPreview + ' 注 · ' + (props.mode === 'DeepSeek 试用' ? '确认后计 1 次' : '本机模拟') :
             props.strategyPreview ? '本机策略 · 不计次数' :
             props.localPreview ? '本机统计 · 不计次数' : personal
               ? props.mode === 'DeepSeek 试用' ? '累计上限 50 次 · 跨日不重置' : '本机模拟 · 不计费'
-              : '成功请求计 1 次，比较免费'}</span>
+              : '成功请求计 1 次，比较免费'}</span>}
         </div>
         {props.direct}
         {(props.notice || props.blocked || props.paused) && <div className="chat-notice" role="status">
@@ -278,7 +288,7 @@ export function AssistantChat(props: Props) {
           <button type="button" aria-label="取消引用" onClick={() => replyProps.select(null)}><X size={16} /></button>
         </div>}
         <div className="chat-input">
-          <textarea ref={field} rows={2} maxLength={256} aria-label="输入选号指令" value={props.text}
+          <textarea ref={field} rows={2} maxLength={props.agent ? agentTextLimit : 256} aria-label="输入选号指令" value={props.text}
             placeholder={props.mode === 'DeepSeek 试用' ? '询问走势或描述选号需求，请勿输入隐私信息' : '输入指令，例如「分析最近这一段」'} autoComplete="off"
             onChange={e => props.input(e.currentTarget.value)} onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -288,7 +298,8 @@ export function AssistantChat(props: Props) {
             }} />
           <button aria-label="发送指令" disabled={(disabled && !props.localCommand) || !props.text.trim()}><ArrowUp size={20} /></button>
         </div>
-        <small>开奖具有随机性，历史统计不代表未来概率。</small>
+        <small>{props.agent && props.text.length >= 256 && props.text.length + '/' + agentTextLimit + ' · '}
+          开奖具有随机性，历史统计不代表未来概率。</small>
       </form>
       {props.strategies.panel}
       {batchOpen && <BatchOptions draft={draft} paid={props.mode === 'DeepSeek 试用'} disabled={disabled}

@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
+from .agent_modes import AgentMode
 from .assistant_analysis import DrawAnalysis, summarize
 from .ticket_facts import ticket_facts, validate_ticket_request
 from .assistant_runtime import Declined
@@ -96,7 +97,9 @@ class SuggestionInput(Model):
     draft_version: int = Field(ge=0, le=2**53 - 1)
     action: Action
     draft: SuggestionDraft | None
-    message: str = Field(default="", max_length=256, repr=False)
+    message: str = Field(default="", max_length=2000, repr=False, description="仅真实开奖个人版指定模式时可超过 256 字符")
+    agent_mode: AgentMode | None = Field(default=None, exclude_if=lambda mode: mode is None,
+                                         description="仅真实开奖个人版金额预算启用时，确认本次请求的模式")
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
     analysis_consent: Literal[True] | None = Field(default=None, description="仅 ask 确认发送本次红球形态汇总时为 true")
@@ -127,6 +130,10 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.agent_mode is not None and self.provider_consent != "deepseek":
+            raise ValueError("请确认本次助手模式及发送范围")
+        if self.agent_mode is None and len(self.message) > 256:
+            raise ValueError("试用指令不能超过 256 字符")
         if self.count is not None and (self.action == "analyze" or self.draft is None or self.reference):
             raise ValueError("多注需要单独发起选号请求")
         if self.context_id and self.provider_consent != "deepseek":
@@ -151,7 +158,7 @@ class SuggestionInput(Model):
         if self.message or self.provider_consent or self.question_consent or self.analysis_consent:
             if not self.question_consent or self.provider_consent != "deepseek":
                 raise ValueError("请确认问题发送范围")
-            validate_question(self.message)
+            validate_question(self.message, agent=self.agent_mode is not None)
         return self
 
 
@@ -168,7 +175,7 @@ class ModelReply(Model):
 
 
 class QuestionReply(ModelReply):
-    answer: str = Field(min_length=1, max_length=320, repr=False)
+    answer: str = Field(min_length=1, max_length=2000, repr=False)
 
 
 class SuggestionResult(ResponseBase):
@@ -204,6 +211,8 @@ class SuggestionContext:
     editing: bool = False
     analysis: DrawAnalysis | None = None
     count: int | None = None
+    agent_mode: AgentMode | None = None
+    task_id: str | None = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -251,7 +260,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
     if draft:
         required = draft.pick if data.action == "complete" else draft.locked
     context = SuggestionContext(
-        action=data.action, variant=data.variant,
+        action=data.action, variant=data.variant, agent_mode=data.agent_mode,
         required_reds=tuple(required.reds) if required else (),
         required_blue=required.blue if required else None,
         excluded_reds=tuple(draft.excluded.reds) if draft else (),
@@ -285,7 +294,7 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | li
     try:
         if context.action == "ask":
             result = QuestionReply.model_validate(raw)
-            validate_answer(result.answer, context.frequencies(), context.question)
+            validate_answer(result.answer, context.frequencies(), context.question, agent=context.agent_mode is not None)
             if context.analysis:
                 if result.candidate is not None:
                     validate_ticket_request(context.question, result.candidate, context.frequencies())

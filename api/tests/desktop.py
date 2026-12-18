@@ -62,7 +62,7 @@ def assistant():
 
     if KEY_FILE.is_file() or os.environ.get("DEEPSEEK_API_KEY"):
         try:
-            return personal_assistant(True)
+            return personal_assistant(True, live=True)
         except SystemExit:
             pass
     return personal_assistant(False)

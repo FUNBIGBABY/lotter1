@@ -26,6 +26,7 @@ REASONS = {
     "QUOTA_UNAVAILABLE": ("计次服务异常", "检查计次库和迁移版本"),
     "ASSISTANT_DISABLED": ("助手已停用", "确认试用开关，基础功能可继续使用"),
     "ASSISTANT_BUSY": ("并发已满", "稍后再试，不自动排队"),
+    "REQUEST_STOPPED": ("已停止等待", "已发送的请求请核对用量回执"),
     "DUPLICATE": ("重复请求", "刷新额度，避免重复点击"),
     "ACCESS": ("身份或授权变化", "检查登录、访客凭证与授权状态"),
     "CONTEXT": ("期次或会话变化", "刷新期次与会话后再试"),
@@ -132,6 +133,15 @@ def _provider_summary(data: dict) -> str:
     if budget is None:
         return "无法核实 DeepSeek 累计用量，已暂停发送。请检查本机独立账本。"
     state = "可用" if budget["can_reserve"] else "已暂停"
+    if "spending" in budget:
+        usage = budget["spending"]
+        return (
+            f"当前个人预算{state}。今日已请求 {usage['day_attempts']} 次，估算 ¥{usage['day_estimated'] / 1e6:.6f}，"
+            f"今日剩余 ¥{usage['day_remaining'] / 1e6:.6f}。本月估算 ¥{usage['month_estimated'] / 1e6:.6f}，"
+            f"本月剩余 ¥{usage['month_remaining'] / 1e6:.6f}。待核实 {usage['pending']} 次，"
+            f"预留 ¥{usage['month_held'] / 1e6:.6f}。旧试用回执 {usage['legacy_attempts']} 次另列。"
+            "按高峰未缓存价估算，实际费用以平台账单为准。"
+        )
     return (
         f"全程已占用 {budget['attempts']} / {budget['max_attempts']} 次，待核实 {budget['pending']} 次。"
         f"全局试用额度{state}，跨日不重置。输入 {budget['prompt_tokens']} token，"

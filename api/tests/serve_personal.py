@@ -95,7 +95,7 @@ def serve(api, sock, origin, args):
             pass
 
 
-def personal_assistant(deepseek, provider_fixture=False):
+def personal_assistant(deepseek, provider_fixture=False, *, live=False):
     if deepseek:
         from app.deepseek_budget import DB_PATH
         if not DB_PATH.is_file() or not DB_PATH.with_suffix(DB_PATH.suffix + ".initialized").is_file():
@@ -104,6 +104,12 @@ def personal_assistant(deepseek, provider_fixture=False):
     if not flags.deepseek:
         return trial_runtime(flags, enabled=True)
     from app.deepseek_trial import live_runtime
+    if live:
+        assistant = live_runtime(personal=True)
+        if deepseek:
+            print("DeepSeek · 北京时间每日预算 2 元，每月 30 元。默认逐次确认，已发送的请求可能计费。"
+                  "开启同类直接发送后，后续同类请求也可能计费。", flush=True)
+        return assistant
     assistant = live_runtime(max_input_bytes=flags.max_input_bytes, max_output_tokens=flags.max_output_tokens)
     if deepseek:
         print("DeepSeek · 工作区累计最多尝试 50 次，失败和超时也计入。默认逐次确认。"

@@ -1,0 +1,38 @@
+.agent-mode, .chat-credit .agent-details, .chat-credit .agent-stop {
+  color: #923b18; font-weight: 600; font-size: 12px; padding: 0 7px;
+  background: #fff3e9; border-radius: 9px; height: 34px; width: auto;
+}
+.agent-mode { margin-left: auto; border: 1px solid #efcfb7; cursor: pointer; }
+.chat-credit .agent-stop { background: #a74320; color: white; }
+.assistant-trial .chat-credit .agent-stop:enabled:hover { background: #8c3717; }
+.chat-credit .agent-warning, .agent-budget .agent-warning {
+  width: 100%; color: #a23d13; font-weight: 600; margin: 3px 0;
+}
+.chat-credit .agent-preview { width: 100%; margin-bottom: 2px; }
+dialog.agent-budget {
+  width: min(390px, calc(100vw - 24px)); max-height: 90dvh;
+  background: white; color: #493123; font-size: 14px; overflow-y: auto;
+}
+.agent-budget .dialog-header { background: #fff8f0; color: #8a361a; padding-block: 8px; }
+.agent-budget .dialog-header h2 { font-size: 17px; }
+.agent-budget .dialog-header button { width: 36px; height: 36px; }
+.agent-budget-body { padding: 14px 18px 18px; font-variant-numeric: tabular-nums; }
+.agent-budget-body section {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px;
+  padding: 12px; border-radius: 12px; background: #fff7ee; margin-bottom: 10px;
+}
+.agent-budget-body h3 { font-size: 13px; }
+.agent-budget-body strong { margin-left: auto; }
+.agent-budget-body progress {
+  appearance: none; width: 100%; height: 8px; background: #f3dfd1;
+  border: none; border-radius: 6px; overflow: hidden; accent-color: #ad4820;
+}
+.agent-budget-body progress::-webkit-progress-bar { background: #f3dfd1; }
+.agent-budget-body progress::-webkit-progress-value { background: #c64e20; border-radius: 6px; }
+.agent-budget-body progress::-moz-progress-bar { background: #c64e20; border-radius: 6px; }
+.agent-budget-body section p { font-size: 12px; margin-top: 0; }
+@media (max-width: 370px) {
+  .chat-credit:has(.agent-mode) { column-gap: 2px; }
+  .chat-credit:has(.agent-mode) button[aria-label="刷新额度"] { width: 32px; }
+  .agent-mode, .chat-credit .agent-details { padding-inline: 4px; }
+}

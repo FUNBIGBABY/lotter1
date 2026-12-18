@@ -1,5 +1,7 @@
 # 拾彩账号试用 · 邮箱登录、号码单、跨设备同步与游客导入
 
+**个人版区别**　本文的账号试用入口沿用原有次数限制。真实开奖个人版的日、月金额预算、三档模式和停止请求见[助手接口说明](./ASSISTANT.md#ai04)。此处的试用账号不能切换到该预算。
+
 2026-12-15 · U03–U09、I04–I12 · [开发进度](../docs/DEVELOPMENT_PLAN.md) · [PRD](../docs/PRD.md#acceptance) · [数据库迁移](./migrations/README.md)
 
 **试用范围**　仅限这台电脑。使用模拟收件箱、受控期次和一次性 PostgreSQL 16 实例。不会向邮箱投递邮件。限用 `alice@example.invalid`、`anna@example.invalid`、`bob@example.invalid`、`cancel@example.invalid`、`discard@example.invalid` 五个模拟邮箱。关闭试用服务后清空账号、账号内的全部记录和模拟收件箱。游客号码单、草稿、收藏与标记单独保存在浏览器。同一浏览器访问相同地址和端口时，退出或切换账号后仍能看到这些本机记录。

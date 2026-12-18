@@ -1,6 +1,7 @@
 """L05 real-mode browser rehearsal with synthetic draws and an offline model only."""
 
 import argparse
+import asyncio
 import json
 import os
 import secrets
@@ -88,22 +89,48 @@ def respond(request: httpx.Request) -> httpx.Response:
     })
 
 
+async def agent_response(request: httpx.Request) -> httpx.Response:
+    payload = json.loads(request.content)
+    question = json.loads(payload["messages"][1]["content"])["question"]
+    assert "agent_mode" not in request.content.decode() and "task_id" not in request.content.decode()
+    if question == PICK:
+        assert payload["max_tokens"] == 1024 and payload["thinking"]["type"] == "disabled"
+        return respond(request)
+    if question == "说明双色球的基本玩法。" * 120:
+        assert payload["max_tokens"] == 4096 and payload["thinking"]["type"] == "enabled"
+        answer = "每注包含六个不同的红球和一个蓝球。" * 35
+    else:
+        assert question == "双色球的奖级是怎么划分的？"
+        assert payload["max_tokens"] == 2048 and payload["thinking"]["type"] == "disabled"
+        await asyncio.sleep(1.8)
+        answer = "停止后不应交付此卡。"
+    return httpx.Response(200, json={
+        "model": "deepseek-flash",
+        "choices": [{"message": {"role": "assistant", "reasoning_content": "PRIVATE_REASONING",
+                                  "content": json.dumps(dict(answer=answer, candidate=None), ensure_ascii=False)},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1500, "completion_tokens": 800},
+    })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--browser", choices=("chrome", "webkit"), required=True)
+    parser.add_argument("--agent", action="store_true", help="Exercise AI04 modes and spending")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
     work = API / "var"
     work.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(respond):
+    provider = agent_response if args.agent else respond
+    with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(provider):
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            assistant = personal_assistant(False, provider_fixture=True)
+            assistant = personal_assistant(False, provider_fixture=True, live=args.agent)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
             marker = secrets.token_hex(16)
@@ -116,10 +143,15 @@ def main():
                 return response
 
             with running_site(api, sock):
-                subprocess.run(["node", "scripts/check-live-questions.mjs", args.browser, origin],
+                script = "scripts/check-agent-modes.mjs" if args.agent else "scripts/check-live-questions.mjs"
+                subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            assert budget["success"] == 12 and budget["attempts"] == 14
+            if args.agent:
+                assert budget["attempts"] == budget["success"] == 6
+                assert budget["spending"]["day_estimated"] == 2 * (2000 + 9400 * 2)
+            else:
+                assert budget["success"] == 12 and budget["attempts"] == 14
 
 
 if __name__ == "__main__":

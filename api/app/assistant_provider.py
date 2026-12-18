@@ -1,9 +1,10 @@
-"""Bounded JSON boundary shared by the loopback simulator and the opt-in trial."""
+"""Bounded JSON exchange for the loopback simulator, trial and personal assistant."""
 
 import json
 from dataclasses import dataclass
 from typing import Protocol
 
+from .agent_modes import MODES, AgentMode
 from .assistant_models import MockAdapter, SuggestionContext
 from .assistant_runtime import Declined
 
@@ -12,6 +13,8 @@ DEFAULT_INPUT_BYTES = 1024
 QUESTION_INPUT_BYTES = 1536
 DEFAULT_OUTPUT_TOKENS = 512
 MAX_REPLY_BYTES = 4096
+# Even 2,000 JSON-escaped supplementary characters fit before normalization.
+AGENT_REPLY_BYTES = 32 * 1024
 
 
 def validate_limits(max_input_bytes: int, max_output_tokens: int) -> None:
@@ -28,8 +31,9 @@ class ProviderReply:
 
 
 class Transport(Protocol):
-    async def __call__(self, body: bytes, *, max_output_tokens: int) -> ProviderReply:
-        """Enforce the output cap during generation and bound reads to MAX_REPLY_BYTES."""
+    async def __call__(self, body: bytes, *, max_output_tokens: int, agent_mode: AgentMode | None = None,
+                       task_id: str | None = None) -> ProviderReply:
+        """Local dispatch metadata must never become part of the provider message."""
         ...
 
 
@@ -74,14 +78,24 @@ class ProviderAdapter:
 
     async def generate(self, context: SuggestionContext) -> object:
         body = _request(context)
-        if len(body) > (self._question_limit if context.action == "ask" else self._input_limit):
+        mode = context.agent_mode
+        if (mode is None) != (context.task_id is None):
             raise Declined(report_reason="INPUT_LIMIT")
-        reply = await self._send(body, max_output_tokens=self._output_limit)
-        # A completed but invalid reply still incurs the fixture cost. Return
+        if mode is None:
+            if len(body) > (self._question_limit if context.action == "ask" else self._input_limit):
+                raise Declined(report_reason="INPUT_LIMIT")
+            output_limit, reply_limit = self._output_limit, MAX_REPLY_BYTES
+            reply = await self._send(body, max_output_tokens=output_limit)
+        else:
+            if type(mode) is not str or mode not in MODES or len(body) > MODES[mode].prompt_tokens:
+                raise Declined(report_reason="INPUT_LIMIT")
+            output_limit, reply_limit = MODES[mode].output_tokens, AGENT_REPLY_BYTES
+            reply = await self._send(body, max_output_tokens=output_limit, agent_mode=mode, task_id=context.task_id)
+        # A completed but invalid reply can still incur a cost. Return
         # invalid data for checked_candidate instead of reporting a refusal.
         if (type(reply) is not ProviderReply or type(reply.output_tokens) is not int
-                or not 1 <= reply.output_tokens <= self._output_limit
-                or type(reply.body) is not bytes or len(reply.body) > MAX_REPLY_BYTES):
+                or not 1 <= reply.output_tokens <= output_limit
+                or type(reply.body) is not bytes or len(reply.body) > reply_limit):
             return None
         try:
             decoded = json.loads(reply.body.decode("utf-8"), object_pairs_hook=_unique_object)
@@ -94,7 +108,10 @@ def local_adapter(scenario: str = "ok", *, max_input_bytes: int = DEFAULT_INPUT_
                   max_output_tokens: int = DEFAULT_OUTPUT_TOKENS) -> ProviderAdapter:
     fixture = MockAdapter(scenario)
 
-    async def simulate(body: bytes, *, max_output_tokens: int) -> ProviderReply:
+    async def simulate(body: bytes, *, max_output_tokens: int, agent_mode: AgentMode | None = None,
+                       task_id: str | None = None) -> ProviderReply:
+        if agent_mode is not None or task_id is not None:
+            raise Declined("Offline simulation does not support paid modes")
         # Reconstruct the fixture input exclusively from the serialized request.
         data = json.loads(body)
         if data["action"] == "ask":

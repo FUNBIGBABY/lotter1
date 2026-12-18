@@ -37,15 +37,23 @@ def _key() -> str:
     return value
 
 
-def live_runtime(*, max_input_bytes: int | None = None, max_output_tokens: int = 512) -> AssistantRuntime:
+def live_runtime(*, max_input_bytes: int | None = None, max_output_tokens: int = 512,
+                 personal: bool = False) -> AssistantRuntime:
     from .deepseek_transport import DeepSeekTransport
 
     key = _key()
-    budget = DeepSeekBudget()
+    if personal:
+        from .agent_modes import MODES
+        from .personal_budget import PersonalBudget
+        budget = PersonalBudget()
+        timeout = max(mode.timeout_seconds for mode in MODES.values())
+    else:
+        budget = DeepSeekBudget()
+        timeout = 20
     try:
         budget.snapshot()
     except BudgetError:
         raise SystemExit("DeepSeek 试用账本不可用，请先核对本机记录。未发起请求。") from None
     adapter = ProviderAdapter(DeepSeekTransport(key, budget), max_input_bytes=max_input_bytes,
                               max_output_tokens=max_output_tokens)
-    return AssistantRuntime(adapter, enabled=True, max_concurrency=1, timeout_seconds=20, deepseek_budget=budget)
+    return AssistantRuntime(adapter, enabled=True, max_concurrency=1, timeout_seconds=timeout, deepseek_budget=budget)

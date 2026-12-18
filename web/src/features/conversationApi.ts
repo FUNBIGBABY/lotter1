@@ -1,15 +1,16 @@
-import { assistantSource, personal } from '../trialModes'
+import { assistantSource, live, personal } from '../trialModes'
 import { AccountError, accountRequest } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { instant } from '../data/drawApi'
 import { prompts } from '../domain/assistantCommands'
 import { insufficient } from '../domain/assistantBatch'
-import { textProblem } from '../domain/assistantQuestion'
+import { agentTextLimit, textProblem } from '../domain/assistantQuestion'
 import { validDraft } from '../domain/book'
 import { createHistory } from '../domain/picker'
 import { checkedCard, checkedQuota, providerError, validFollow } from './assistantTrialApi'
 import type { Turn } from './AssistantChat'
 import { MemoryError, memoryNote, type Memory, type TemporaryMemory } from './preferenceApi'
+import { modes } from './agentBudget'
 
 type Api = components['schemas']
 export type Conversation = Api['ConversationSummary']
@@ -51,10 +52,12 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
   const { temporary, current } = target
   check(!temporary || !current)
   const deepseek = input.provider_consent === 'deepseek'
+  const mode = input.agent_mode
+  check(mode == null || (live && deepseek && Object.hasOwn(modes, mode)))
   const asking = input.action === 'ask'
   check(validFollow(input) && (input.context_id == null || (temporary && deepseek)) &&
     (!input.reference || (temporary ? !!input.context_id : !!current)))
-  check(asking ? deepseek && input.question_consent === true && !textProblem(input.message) &&
+  check(asking ? deepseek && input.question_consent === true && !textProblem(input.message, mode ? agentTextLimit : 256) &&
     input.message === input.message.trim() : input.question_consent == null)
   const grant = memory && 'temporary_grant' in memory ? memory.temporary_grant : undefined
   check(!memory || (memory.enabled && temporary === !!grant && input.action !== 'analyze' && !asking))
@@ -70,11 +73,23 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
     if (code?.startsWith('MEMORY_') || (grant && (code === 'SESSION_CHANGED' || code === 'PREFERENCE_UNAVAILABLE'))) {
       return new MemoryError(code)
     }
-    const hint = deepseek && providerError(code)
+    const hint = deepseek && providerError(code, mode)
     return hint ? new AccountError(hint) : failure(code)
   }
+  const idempotencyKey = crypto.randomUUID()
+  const stop = () => {
+    if (signal.reason !== 'user-stop') return
+    // Aborting fetch alone may leave a request running behind the browser.
+    // Send just its key. No question, preferences, or second model request.
+    void accountRequest<Api['StopReceipt']>(root + '/stop', 'POST', csrf, undefined, undefined, failure,
+      { idempotencyKey, timeoutMs: 4000 }).catch(() => {
+        // Stopping is best effort. The chat asks the user to check history and cost.
+      })
+  }
+  if (mode) signal.addEventListener('abort', stop, { once: true })
   const reply = await accountRequest<Api['ConversationReply']>(root + '/suggest', 'POST', csrf, body, signal,
-    turnError, { idempotencyKey: crypto.randomUUID(), timeoutMs: deepseek ? 25000 : undefined })
+    turnError, { idempotencyKey, timeoutMs: mode ? modes[mode].timeout : deepseek ? 25000 : undefined })
+    .finally(() => signal.removeEventListener('abort', stop))
   check(reply.result?.simulated === !deepseek)
   const { conversation } = reply
   if (temporary) check(conversation === null)
@@ -110,7 +125,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
     suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.analysis_consent == null &&
-    suggestion.message === '' &&
+    suggestion.message === '' && suggestion.agent_mode == null &&
     suggestion.reference == null && suggestion.reference_consent == null && suggestion.edit == null &&
     suggestion.context_id == null && !(memory && result.reference) &&
     typeof result.simulated === 'boolean' && result.source === assistantSource && result.issue === issue &&

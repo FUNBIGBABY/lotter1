@@ -1,12 +1,15 @@
 import type { Draw } from './draw'
 import type { Reference } from './assistantFollow'
+import { live } from '../trialModes'
+
+export const agentTextLimit = 2000
 
 // Keep these checks aligned with the server's plain-text boundary. The user
 // still reviews the exact, unnormalized question before each submission.
 const privateData = /@|密码|口令|验证码|身份证|密钥|银行卡|手机号|邮箱|生日|出生日期|(?:sk[-_]|bearer\s+)[a-z0-9_.-]{8,}|api[ _-]?key|password|1[3-9]\d[ -]?\d{4}[ -]?\d{4}|\d{11,}|(?:19|20)\d\d[-./年]\d{1,2}[-./月]\d{1,2}/i
 const link = /https?[:/]|www\.|:\/\/|<[^>]*>|\]\s*\(|javascript:|data:text\//i
 
-export function textProblem(text: string, limit = 256) {
+export function textProblem(text: string, limit = live ? agentTextLimit : 256) {
   if (typeof text !== 'string' || !text.trim() || [...text].length > limit) return '请检查输入长度。'
   const normalized = text.normalize('NFKC')
   if (privateData.test(normalized)) return '请移除个人信息、密码或密钥后再提问。'

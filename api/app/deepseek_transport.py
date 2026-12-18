@@ -1,17 +1,21 @@
-"""Opt-in DeepSeek trial transport. One fixed destination and one reservation per attempt."""
+"""Opt-in DeepSeek transport. One fixed destination and one reservation per attempt."""
 
 import asyncio
 import json
+from contextlib import suppress
+from uuid import UUID
 
 import httpx
 
+from .agent_modes import MODES, AgentMode, disconnected
 from .assistant_analysis import DrawAnalysis
 from .assistant_models import DrawFrequencies, PreviousReply, SuggestionContext, checked_candidate
-from .assistant_provider import (DEFAULT_INPUT_BYTES, MAX_REPLY_BYTES, QUESTION_INPUT_BYTES,
-                                 ProviderReply, _encode, _request, _unique_object)
+from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REPLY_BYTES,
+                                 QUESTION_INPUT_BYTES, ProviderReply, _encode, _request, _unique_object)
 from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
+from .personal_budget import PersonalBudget
 from .service import ApiError
 from .sync_models import Exclusions, Selection, check_selection
 
@@ -21,6 +25,9 @@ MAX_INPUT_BYTES = 1800
 MAX_QUESTION_PAYLOAD_BYTES = 3072
 MAX_OUTPUT_TOKENS = MAX_COMPLETION_TOKENS
 MAX_RESPONSE_BYTES = 16 * 1024
+# Includes the provider envelope and, in deep mode, private reasoning.
+AGENT_RESPONSE_BYTES = 128 * 1024
+ANSWER_LENGTH = {"quick": 500, "smart": 1000, "deep": 2000}
 PROMPT = (
     '只输出一个 JSON 对象，仅含 statistics 和 candidate。逐项原样复制输入的 statistics，保留数组顺序。'
     '当 action 为 analyze 时 candidate 必须为 null。否则提供一组符合以下条件的号码，'
@@ -82,9 +89,10 @@ def _reference_counts(previous: PreviousReply, stats: DrawFrequencies) -> str:
     return f"引用号码本次次数：红{reds}，蓝{pick.blue:02}={stats.blue_counts[pick.blue - 1]}。"
 
 
-def _prepare(body: bytes, limit: int) -> tuple[SuggestionContext, bytes]:
-    if (type(body) is not bytes or len(body) > QUESTION_INPUT_BYTES
-            or type(limit) is not int or not 1 <= limit <= MAX_OUTPUT_TOKENS):
+def _prepare(body: bytes, limit: int, *, agent_mode: AgentMode | None = None) -> tuple[SuggestionContext, bytes]:
+    mode = MODES[agent_mode] if agent_mode is not None else None
+    if (type(body) is not bytes or len(body) > (mode.prompt_tokens if mode else QUESTION_INPUT_BYTES)
+            or type(limit) is not int or not 1 <= limit <= (mode.output_tokens if mode else MAX_OUTPUT_TOKENS)):
         raise ValueError
     data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object)
     action, variant = data["action"], data.get("variant", 0)
@@ -101,7 +109,7 @@ def _prepare(body: bytes, limit: int) -> tuple[SuggestionContext, bytes]:
     if action == "ask":
         if type(data.get("question")) is not str:
             raise ValueError
-        question = validate_question(data["question"])
+        question = validate_question(data["question"], agent=mode is not None)
         prompt, payload_limit = QUESTION_PROMPT, MAX_QUESTION_PAYLOAD_BYTES
         if "previous" in data:
             previous = PreviousReply.model_validate(data["previous"])
@@ -116,11 +124,15 @@ def _prepare(body: bytes, limit: int) -> tuple[SuggestionContext, bytes]:
             prompt = ANALYSIS_PROMPT + (_reference_counts(previous, stats) if previous else "")
         if count:
             prompt = BATCH_QUESTION_PROMPT
-        # Only the two message contents enter the model. Conservatively count
-        # one token per UTF-8 byte and leave room for chat framing.
-        if len(prompt.encode("utf-8")) + len(body) > MAX_PROMPT_TOKENS - 64:
-            raise ValueError
+        elif mode:
+            prompt = prompt.replace("200字", f"{ANSWER_LENGTH[agent_mode]}字")
     elif len(body) > DEFAULT_INPUT_BYTES:
+        raise ValueError
+    # Count one token per UTF-8 byte of the two messages, plus chat framing.
+    # The JSON-over-HTTP envelope can additionally escape each byte once.
+    if mode:
+        payload_limit = 2 * mode.prompt_tokens + 512
+    if len(prompt.encode("utf-8")) + len(body) > (mode.prompt_tokens if mode else MAX_PROMPT_TOKENS) - 64:
         raise ValueError
     if (sum(stats.red_counts) != 6 * stats.sample_size or sum(stats.blue_counts) != stats.sample_size
             or max(stats.red_counts) > stats.sample_size or (action in ("analyze", "ask") and not stats.sample_size)):
@@ -130,13 +142,15 @@ def _prepare(body: bytes, limit: int) -> tuple[SuggestionContext, bytes]:
     check_selection(required, required, excluded)
     ctx = SuggestionContext(action, variant, tuple(required.reds), required.blue, tuple(excluded.reds),
                             tuple(excluded.blues), stats.sample_size, tuple(stats.red_counts), tuple(stats.blue_counts),
-                            question=question, previous=previous, editing=editing, analysis=analysis, count=count)
+                            question=question, previous=previous, editing=editing, analysis=analysis, count=count,
+                            agent_mode=agent_mode)
     # Exact canonical form prevents smuggling extra fields, including questions
     # in structured shortcuts or old messages alongside the current question.
     if body != _request(ctx) or (count and count > ctx.combinations()):
         raise ValueError
     payload = _encode({
-        "model": MODEL, "thinking": {"type": "disabled"}, "response_format": {"type": "json_object"},
+        "model": MODEL, "thinking": {"type": "enabled" if mode and mode.thinking else "disabled"},
+        "response_format": {"type": "json_object"},
         "max_tokens": limit, "stream": False,
         "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": body.decode("utf-8")}],
     })
@@ -152,8 +166,10 @@ def _usage(response: dict) -> tuple[int, int, int]:
     prompt, completion = usage["prompt_tokens"], usage["completion_tokens"]
     details = usage.get("prompt_tokens_details") or {}
     cached = usage.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0))
-    if (any(type(n) is not int for n in (prompt, completion, cached))
-            or prompt <= 0 or completion < 0 or not 0 <= cached <= prompt):
+    # Reasoning already counts towards completion_tokens. Never add it twice.
+    reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
+    if (any(type(n) is not int for n in (prompt, completion, cached, reasoning))
+            or prompt <= 0 or not 0 <= reasoning <= completion or not 0 <= cached <= prompt):
         raise ValueError
     for reported, expected in ((usage.get("total_tokens", prompt + completion), prompt + completion),
                                (usage.get("prompt_cache_miss_tokens", prompt - cached), prompt - cached),
@@ -167,10 +183,14 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes:
     try:
         choice, = response["choices"]
         message = choice["message"]
-        if choice["finish_reason"] != "stop" or message["role"] != "assistant":
+        if (choice["finish_reason"] != "stop" or message["role"] != "assistant"
+                or message.get("tool_calls") or message.get("server_tool_calls")):
             return b""
+        # Only the final content is eligible for validation. No reasoning or
+        # provider metadata is copied into cards, history or subsequent prompts.
         text = message["content"]
-        if type(text) is not str or len(text.encode("utf-8")) > MAX_REPLY_BYTES:
+        reply_limit = AGENT_REPLY_BYTES if ctx.agent_mode else MAX_REPLY_BYTES
+        if type(text) is not str or len(text.encode("utf-8")) > reply_limit:
             return b""
         raw = json.loads(text, object_pairs_hook=_unique_object)
         statistics = ctx.frequencies().model_dump()
@@ -186,7 +206,7 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes:
                 return b""
             raw["statistics"] = statistics
         candidate = checked_candidate(ctx, raw)
-    except (ApiError, KeyError, TypeError, ValueError, RecursionError):
+    except (ApiError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return b""
     # Always source counts locally. Only ask can carry validated plain text.
     if isinstance(candidate, list):
@@ -205,54 +225,89 @@ class DeepSeekTransport:
         self._key = key
         self._budget = budget
 
-    async def _post(self, payload: bytes) -> tuple[int, dict]:
+    async def _reserve(self, agent_mode: AgentMode | None, task_id: str | None) -> int:
+        try:
+            if not isinstance(self._budget, PersonalBudget):
+                return await asyncio.to_thread(self._budget.reserve)
+            pending = asyncio.create_task(asyncio.to_thread(self._budget.reserve, task_id=task_id, mode=agent_mode))
+            try:
+                ticket = await asyncio.shield(pending)
+                stopped = disconnected.get()
+                if stopped is not None and await stopped():
+                    raise Declined(report_reason="REQUEST_STOPPED")
+                await asyncio.to_thread(self._budget.mark_sent, ticket)
+                return ticket
+            except (asyncio.CancelledError, Exception):
+                # A cancelled await does not stop a SQLite thread. Finish the
+                # reservation first. The ledger only releases unsent tickets.
+                with suppress(Exception):
+                    await asyncio.to_thread(self._budget.release, await pending)
+                raise
+        except Declined:
+            raise
+        except BudgetError as exc:
+            reason = "BUDGET_EXHAUSTED" if exc.code == "BUDGET_EXHAUSTED" else "QUOTA_UNAVAILABLE"
+        except Exception:
+            reason = "QUOTA_UNAVAILABLE"
+        raise Declined(report_reason=reason)
+
+    async def _post(self, payload: bytes, agent_mode: AgentMode | None, task_id: str | None) -> tuple[int, int, dict]:
+        mode = MODES[agent_mode] if agent_mode else None
+        response_limit = AGENT_RESPONSE_BYTES if mode else MAX_RESPONSE_BYTES
         headers = {"Authorization": "Bearer " + self._key, "Content-Type": "application/json",
                    "Accept-Encoding": "identity"}
         transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
         async with httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False,
-                                     timeout=httpx.Timeout(12, connect=4)) as client:
+                                     timeout=httpx.Timeout(mode.timeout_seconds if mode else 12, connect=4)) as client:
+            ticket = await self._reserve(agent_mode, task_id)
             async with client.stream("POST", URL, headers=headers, content=payload) as response:
                 if response.status_code in (401, 402):
-                    return response.status_code, {}
+                    return ticket, response.status_code, {}
                 if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError
                 raw = bytearray()
                 async for chunk in response.aiter_bytes():
-                    if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
+                    if len(raw) + len(chunk) > response_limit:
                         raise ValueError
                     raw.extend(chunk)
-                return 200, json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+                return ticket, 200, json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
 
-    async def __call__(self, body: bytes, *, max_output_tokens: int) -> ProviderReply:
+    async def __call__(self, body: bytes, *, max_output_tokens: int, agent_mode: AgentMode | None = None,
+                       task_id: str | None = None) -> ProviderReply:
+        prepared = None
         try:
-            ctx, payload = _prepare(body, max_output_tokens)
+            if isinstance(self._budget, PersonalBudget):
+                if (type(agent_mode) is not str or type(task_id) is not str
+                        or str(UUID(task_id, version=4)) != task_id):
+                    raise ValueError
+            elif agent_mode is not None or task_id is not None:
+                raise ValueError
+            prepared = _prepare(body, max_output_tokens, agent_mode=agent_mode)
         except (KeyError, TypeError, ValueError, RecursionError):
-            reason = "INPUT_LIMIT"
-        else:
-            reason = None
-            try:
-                ticket = await asyncio.to_thread(self._budget.reserve)
-            except BudgetError as exc:
-                reason = "BUDGET_EXHAUSTED" if exc.code == "BUDGET_EXHAUSTED" else "QUOTA_UNAVAILABLE"
-            except Exception:
-                reason = "QUOTA_UNAVAILABLE"
-        if reason:
-            raise Declined(report_reason=reason)
+            # Leave the handler before raising. Validation may contain private text.
+            pass
+        if prepared is None:
+            raise Declined(report_reason="INPUT_LIMIT")
 
+        ctx, payload = prepared
+        mode = MODES[agent_mode] if agent_mode else None
         try:
-            async with asyncio.timeout(20):
-                status, response = await self._post(payload)
+            async with asyncio.timeout(mode.timeout_seconds if mode else 20):
+                ticket, status, response = await self._post(payload, agent_mode, task_id)
             if status in (401, 402):
                 await asyncio.to_thread(self._budget.settle, ticket, status="rejected",
                                         prompt_tokens=0, completion_tokens=0, cached_tokens=0)
                 failure = Declined(report_reason="PROVIDER_AUTH" if status == 401 else "PROVIDER_BALANCE")
             else:
                 prompt, completion, cached = _usage(response)
-                valid_size = prompt <= MAX_PROMPT_TOKENS and 0 < completion <= max_output_tokens
+                prompt_limit = mode.prompt_tokens if mode else MAX_PROMPT_TOKENS
+                valid_size = prompt <= prompt_limit and 0 < completion <= max_output_tokens
                 result = _validated(ctx, response) if valid_size else b""
                 await asyncio.to_thread(self._budget.settle, ticket, status="success" if result else "failed",
                                         prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached)
                 return ProviderReply(body=result, output_tokens=completion)
+        except Declined:
+            raise
         except (TimeoutError, httpx.TimeoutException):
             failure = TimeoutError()
         except Exception:

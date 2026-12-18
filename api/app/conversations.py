@@ -1,5 +1,7 @@
 """Authenticated assistant trial. Temporary requests never call the history store."""
 
+from threading import Lock
+from time import monotonic
 from typing import Annotated
 from uuid import UUID
 
@@ -10,7 +12,7 @@ from .account_rollout import AccountRoute
 from .assistant_http import AssistantQuota, AssistantService, Key
 from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .conversation_models import (ConversationDeleted, ConversationDetail, ConversationInput,
-                                  ConversationList, ConversationReply)
+                                  ConversationList, ConversationReply, StopReceipt)
 from .conversation_store import ConversationStore
 from .preference_models import apply_preferences
 from .preferences import PreferenceStore, add_preference_routes
@@ -22,12 +24,34 @@ from .temporary_memory import TemporaryGrants, add_temporary_memory_routes, owne
 PREFIX = "/api/v1/me/conversations"
 
 
+class StopSignals:
+    """A stop can arrive before the first POST finishes session checks."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._until: dict[tuple[bytes, str], float] = {}
+
+    def stop(self, owner: bytes, key: str):
+        with self._lock:
+            now = monotonic()
+            self._until = {k: v for k, v in self._until.items() if v > now}
+            if len(self._until) >= 128 and (owner, key) not in self._until:
+                raise ApiError(503, "ASSISTANT_BUSY", "暂时无法确认停止，请核对会话与费用")
+            # Longer than the slowest request including local admission.
+            self._until[owner, key] = now + 180
+
+    def stopped(self, owner: bytes, key: str) -> bool:
+        with self._lock:
+            return self._until.get((owner, key), 0) > monotonic()
+
+
 def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: SheetStore | None,
                             service: AssistantService | None) -> None:
     router = APIRouter(prefix=PREFIX, route_class=AccountRoute, responses={
         status: {"model": AuthFailure} for status in (403, 404, 409, 422, 500, 503)
     })
     grants = TemporaryGrants()
+    stops = StopSignals()
     add_temporary_memory_routes(router, auth, sheets, grants)
 
     def identity(request: Request, csrf: str, **query: int | None) -> ConversationStore:
@@ -49,6 +73,14 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         history = identity(request, x_csrf_token)
         return service.remaining(request, history.subject())
 
+    @router.post("/stop", operation_id="stopTurn", summary="使用原请求编号停止个人助手任务，已发费用仍按回执核算")
+    def stop(request: Request, x_csrf_token: CsrfHeader, idempotency_key: Key) -> StopReceipt:
+        history = identity(request, x_csrf_token)
+        if not service.personal_budget(request) or request.headers.getlist("idempotency-key") != [idempotency_key]:
+            raise AuthError("INVALID_QUERY")
+        stops.stop(owner_digest(history.user, x_csrf_token), idempotency_key)
+        return StopReceipt(request_id=request.state.request_id, accepted=True)
+
     @router.post("/suggest", operation_id="suggestTurn", summary="获取账号助手建议，仅普通会话保存本轮消息",
                  responses={s: {"model": AuthFailure} for s in (400, 429, 502, 504)})
     async def suggest(request: Request, body: ConversationInput, x_csrf_token: CsrfHeader,
@@ -62,6 +94,9 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         key = body.temporary_grant
         owner = owner_digest(history.user, x_csrf_token) if key else None
         subject = history.subject()
+        if body.suggestion.agent_mode:
+            sender = owner_digest(history.user, x_csrf_token)
+            request.state.stop_requested = lambda: stops.stopped(sender, idempotency_key)
         scope = None
         if body.mode == "ordinary" and body.conversation_id:
             scope = f"ordinary:{body.conversation_id}"
@@ -77,6 +112,8 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
                 raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
             if key:
                 grants.require(key, owner, body.memory_version)
+            if body.suggestion.agent_mode and request.state.stop_requested():
+                raise ApiError(409, "REQUEST_STOPPED", "已停止本次请求")
 
         def recheck():
             preferences.recheck(body.memory_version, guard)

@@ -16,7 +16,7 @@ from .sheet_store import SheetError, SheetStore
 PAGE = 20
 LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势", "ask": "自然语言提问"}
 REQUEST_ONLY = {"provider_consent", "question_consent", "analysis_consent", "context_id",
-                "reference", "reference_consent", "edit"}
+                "reference", "reference_consent", "edit", "agent_mode"}
 
 
 def unavailable() -> ApiError:
@@ -48,7 +48,7 @@ def _verify_cards(turn: ConversationTurn) -> None:
     if data.action == "ask":
         if turn.memory or result.simulated or not result.statistics.sample_size:
             raise unavailable()
-        validate_answer(result.explanation, result.statistics)
+        validate_answer(result.explanation, result.statistics, agent=result.source == "snapshot")
     if turn.memory:
         # Replay the frozen decision without consulting today's memory table.
         snapshot = turn.memory

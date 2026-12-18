@@ -20,6 +20,8 @@ import { quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type 
 import { live, personal } from '../trialModes'
 import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
 import { DeepSeekConsent } from './DeepSeekConsent'
+import { AgentBudgetDetails } from './AgentBudgetDetails'
+import { budgetWarning, modes, yuan, type AgentMode } from './agentBudget'
 import { Numbers } from './Numbers'
 import './assistantTrial.css'
 import './assistantChat.css'
@@ -87,6 +89,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [contextId] = useState(() => crypto.randomUUID())
   const [selected, setSelected] = useState<Reference | null>()
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const [mode, setMode] = useState<AgentMode>('smart')
   const [direct, setDirect] = useState<Instruction['action'] | null>(null)
   const [pending, setPending] = useState('')
   const sending = !!pending
@@ -165,12 +168,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     return () => window.clearTimeout(timer)
   }, [guarded])
 
-  const blocked = quotaBlock(quota)
+  const spending = quota?.spending
+  const agentMode = spending ? mode : undefined
+  const blocked = quotaBlock(quota, agentMode)
   const deepseek = quota?.provider === 'deepseek'
   // Never persist a paid shortcut or carry it to another conversation.
   // Switching threads remounts this component. A new scope needs fresh approval.
   useLayoutEffect(() => { setDirect(null) }, [
-    open, issue, generation, fromIssue, toIssue, management, session?.memoryVersion, authorized, deepseek, paused,
+    open, issue, generation, fromIssue, toIssue, management, session?.memoryVersion, authorized, deepseek, paused, agentMode,
   ])
   useLayoutEffect(() => { if (blocked) setDirect(null) }, [blocked])
   function allowDirect(instruction: Instruction) {
@@ -356,11 +361,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     setGuarded(true)
     setPending(label)
     setNotice('')
-    const timer = window.setTimeout(() => controller.abort(), deepseek ? 30000 : 15000)
+    const timer = window.setTimeout(() => controller.abort(), agentMode ? modes[agentMode].timeout : deepseek ? 30000 : 15000)
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue: first, toIssue: last, draft: instruction.draft },
         version, action, {
-          quota, consent, count: instruction.count, question: asking ? label : undefined,
+          quota, consent, agentMode, count: instruction.count, question: asking ? label : undefined,
           contextId: deepseek && (!session || session.temporary) ? contextId : undefined,
           follow, referenceConsent: follow && consent ? true : undefined,
         },
@@ -381,8 +386,10 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     } catch (error) {
       setDirect(null)
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
-        setNotice(error instanceof TrialError || error instanceof AccountError
-          ? error.message : '本次结果待核实，请先查看剩余次数。')
+        setNotice(controller.signal.reason === 'user-stop'
+          ? '已停止等待。已发送的请求可能计费，请核实预算和会话记录，避免重复发送。'
+          : error instanceof TrialError || error instanceof AccountError
+          ? error.message : spending ? '本次结果待核实，请先查看预算详情。' : '本次结果待核实，请先查看剩余次数。')
       }
     } finally {
       window.clearTimeout(timer)
@@ -395,14 +402,15 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     }
   }
 
-  const hint = reading ? personal ? '正在核实可用次数…' : '正在核实试用次数…' : sending ? '正在核实本次请求…'
+  const hint = reading ? live ? '正在核实额度…' : personal ? '正在核实可用次数…' : '正在核实试用次数…' : sending ? '正在核实本次请求…'
     : blocked ? blocked + '，仍可手选、随机补齐、存图和查看本机统计。'
     : filled ? '已选齐六红一蓝。可加入号码单，或打开助手另选一组。'
     : personal ? '补齐时保留已选号码，避开排除球。' : '保留已选号码，避开排除球。成功补齐计 1 次。'
 
-  const remaining = quota ? quotaLabel(quota) : reading ? '核实中…' : '次数待核实'
+  const remaining = quota ? quotaLabel(quota) : reading ? '核实中…' : live ? '额度待核实' : '次数待核实'
+  const stop = () => sender.current?.abort('user-stop')
   const status = <>{notice && <strong>{notice} </strong>}
-    {!!quota?.pending && '有 ' + quota.pending + ' 次待核实。'}
+    {spending ? budgetWarning(spending) : !!quota?.pending && '有 ' + quota.pending + ' 次待核实。'}
     {hint}</>
   const reload = <button type="button" aria-label="刷新额度" title="刷新额度" disabled={sending || reading}
     aria-busy={reading} onClick={() => { setNotice(''); void refresh() }}><RefreshCw size={15} /></button>
@@ -414,15 +422,17 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       {reload}
     </div>
     <p className="assistant-hint" aria-live="polite">
-      {deepseek && <strong>{personal ? 'DeepSeek 按次收费，不限每日次数。' : 'DeepSeek 试用，每次发送前需确认费用与范围。'}</strong>}
+      {deepseek && <strong>{spending ? 'DeepSeek 本月余 ' + yuan(spending.month_remaining) + '。' :
+        personal ? 'DeepSeek 按次收费，不限每日次数。' : 'DeepSeek 试用，每次发送前需确认费用与范围。'}</strong>}
       {session && (session.temporary ? authorized ? '临时对话不存档，偏好仅本次只读。' : '临时对话不存档。' :
         personal ? '普通对话保存在这台电脑上。' : '普通对话会保存至试用账号。')}{status}
     </p>
     <div className="assistant-actions">
+      {spending && sending ? <button className="assistant-send" type="button" onClick={stop}>停止等待</button> :
       <button className="assistant-send" type="button" disabled={disabled || filled} aria-busy={sending}
         onClick={event => { if (event.detail <= 1) submit('complete') }}>
         {deepseek ? 'DeepSeek 补齐' : quota ? '模拟补齐' : '补齐号码'}
-      </button>
+      </button>}
       <button className="assistant-open" type="button" aria-haspopup="dialog"
         onClick={() => setOpen(true)}><MessageCircle size={16} />选号助手</button>
     </div>
@@ -442,8 +452,10 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" onClick={() => setOpen(true)}>查看整组号码</button>
     </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
+      agent={spending && <AgentBudgetDetails spending={spending} mode={mode} busy={sending} stop={stop}
+        change={value => { setMode(value); setNotice('') }} />}
       direct={direct && <div className="chat-direct">
-        <span>「{prompts[direct]}」直接发送 · 按次计费</span>
+        <span>「{prompts[direct]}」直接发送 · {spending ? '每次预留 ' + yuan(modes[mode].reserve) : '按次计费'}</span>
         <button type="button" onClick={() => setDirect(null)}>恢复逐次确认</button>
       </div>}
       mode={deepseek ? 'DeepSeek 试用' : quota ? '本机模拟' : '模式待核实'}
@@ -483,6 +495,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         void send(turn.instruction.action === 'ask' || turn.instruction.count ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
       }} />}
     {confirmation && <DeepSeekConsent instruction={confirmation.instruction} range={confirmation.range}
+      agentMode={agentMode} spending={spending}
       allowDirect={allowDirect(confirmation.instruction)}
       verified={confirmation.verified} rows={confirmation.rows} ordinary={!!session && !session.temporary}
       withPreferences={session?.memoryVersion != null && ['complete', 'suggest'].includes(confirmation.instruction.action)}

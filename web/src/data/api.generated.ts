@@ -191,6 +191,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/conversations/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 使用原请求编号停止个人助手任务，已发费用仍按回执核算 */
+        post: operations["stopTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/conversations/suggest": {
         parameters: {
             query?: never;
@@ -550,7 +567,7 @@ export interface components {
             enabled: boolean;
             /**
              * Lifetime Remaining
-             * @description 个人版 DeepSeek 工作区累计剩余尝试次数，跨日不重置
+             * @description 旧个人试用入口累计剩余尝试次数，跨日不重置
              */
             lifetime_remaining?: number | null;
             /**
@@ -577,6 +594,7 @@ export interface components {
              * Format: date-time
              */
             resets_at: string;
+            spending?: components["schemas"]["PersonalSpending"] | null;
         };
         /** AuthFailure */
         AuthFailure: {
@@ -1062,6 +1080,40 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * PersonalSpending
+         * @description 仅真实开奖个人版。金额单位为微元，按北京时间统计，未决预留已从余额扣除。
+         */
+        PersonalSpending: {
+            /** Day Attempts */
+            day_attempts: number;
+            /** Day Estimated */
+            day_estimated: number;
+            /** Day Held */
+            day_held: number;
+            /** Day Limit */
+            day_limit: number;
+            /** Day Remaining */
+            day_remaining: number;
+            /** Legacy Attempts */
+            legacy_attempts: number;
+            /** Legacy Estimated */
+            legacy_estimated: number;
+            /** Legacy Held */
+            legacy_held: number;
+            /** Month Attempts */
+            month_attempts: number;
+            /** Month Estimated */
+            month_estimated: number;
+            /** Month Held */
+            month_held: number;
+            /** Month Limit */
+            month_limit: number;
+            /** Month Remaining */
+            month_remaining: number;
+            /** Pending */
+            pending: number;
+        };
         /** PickInput */
         PickInput: {
             /** Base Version */
@@ -1132,7 +1184,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "INSUFFICIENT_COMBINATIONS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "INSUFFICIENT_COMBINATIONS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN" | "REQUEST_STOPPED";
             /** Message */
             message: string;
             /** Retryable */
@@ -1351,6 +1403,19 @@ export interface components {
              */
             source: "sample" | "snapshot";
         };
+        /** StopReceipt */
+        StopReceipt: {
+            /**
+             * Accepted
+             * @constant
+             */
+            accepted: true;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+        };
         /** SuggestionDraft */
         SuggestionDraft: {
             excluded: components["schemas"]["Exclusions"];
@@ -1364,6 +1429,11 @@ export interface components {
              * @enum {string}
              */
             action: "complete" | "suggest" | "analyze" | "ask";
+            /**
+             * Agent Mode
+             * @description 仅真实开奖个人版金额预算启用时，确认本次请求的模式
+             */
+            agent_mode?: ("quick" | "smart" | "deep") | null;
             /**
              * Analysis Consent
              * @description 仅 ask 确认发送本次红球形态汇总时为 true
@@ -1391,6 +1461,7 @@ export interface components {
             issue: string;
             /**
              * Message
+             * @description 仅真实开奖个人版指定模式时可超过 256 字符
              * @default
              */
             message: string;
@@ -2416,6 +2487,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantQuota"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthFailure"];
+                };
+            };
+        };
+    };
+    stopTurn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前浏览器 GET /session 返回的 csrf */
+                "X-CSRF-Token": string;
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StopReceipt"];
                 };
             };
             /** @description Forbidden */

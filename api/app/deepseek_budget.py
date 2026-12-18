@@ -1,4 +1,4 @@
-"""One local, lifetime budget for all I07-B DeepSeek transports."""
+"""Shared SQLite file and the original, limited I07-B trial budget."""
 
 import os
 import sqlite3
@@ -24,6 +24,36 @@ _SCHEMA = """CREATE TABLE receipts (
     completion_tokens INTEGER,
     cached_tokens INTEGER
 )"""
+
+# The original table has no dates. Keep it byte-for-byte intact and validate
+# both known layouts, including on trial-only entry points after migration.
+_PERSONAL_SCHEMA = """CREATE TABLE personal_receipts (
+    ticket INTEGER PRIMARY KEY AUTOINCREMENT CHECK (ticket > 0),
+    day INTEGER NOT NULL CHECK (day BETWEEN 1 AND 3652059),
+    task BLOB NOT NULL CHECK (length(task) = 32),
+    mode TEXT NOT NULL CHECK (mode IN ('quick', 'smart', 'deep')),
+    step INTEGER NOT NULL CHECK (step = 1 OR (step = 2 AND mode != 'quick')),
+    prompt_cap INTEGER NOT NULL CHECK (prompt_cap > 0),
+    completion_cap INTEGER NOT NULL CHECK (completion_cap > 0),
+    prompt_rate INTEGER NOT NULL CHECK (prompt_rate > 0),
+    completion_rate INTEGER NOT NULL CHECK (completion_rate > 0),
+    status TEXT NOT NULL DEFAULT 'reserved',
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    cached_tokens INTEGER,
+    hold INTEGER AS (prompt_cap * prompt_rate + completion_cap * completion_rate),
+    cost INTEGER AS (prompt_tokens * prompt_rate + completion_tokens * completion_rate),
+    UNIQUE (task, step),
+    CHECK (
+        (status IN ('reserved', 'cancelled', 'pending') AND prompt_tokens IS NULL
+            AND completion_tokens IS NULL AND cached_tokens IS NULL)
+        OR (prompt_tokens IS NOT NULL AND completion_tokens IS NOT NULL AND cached_tokens IS NOT NULL
+            AND cached_tokens BETWEEN 0 AND prompt_tokens AND completion_tokens >= 0 AND (
+                (status = 'rejected' AND prompt_tokens = 0 AND completion_tokens = 0)
+                OR (status IN ('success', 'failed') AND prompt_tokens + completion_tokens > 0)
+            ))
+    )
+) STRICT"""
 
 
 class BudgetError(RuntimeError):
@@ -119,8 +149,10 @@ class DeepSeekBudget:
             with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=3)) as db, db:
                 db.execute("PRAGMA trusted_schema=OFF")
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-                schema = db.execute("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").fetchall()
-                if schema != [(_SCHEMA,)] or db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                version, = db.execute("PRAGMA user_version").fetchone()
+                schema = db.execute("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").fetchall()
+                expected = {0: [(_SCHEMA,)], 1: [(_PERSONAL_SCHEMA,), (_SCHEMA,)]}
+                if schema != expected.get(version) or db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
                     raise BudgetError("BUDGET_UNAVAILABLE")
                 # Publish the marker before the first reservation can commit. A
                 # pre-existing valid ledger acquires it without losing any rows.
