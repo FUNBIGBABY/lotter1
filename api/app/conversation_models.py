@@ -5,8 +5,8 @@ from uuid import UUID
 
 from pydantic import UUID4, AwareDatetime, Field, model_validator
 
-from .assistant_models import SuggestionInput, SuggestionResult
-from .models import Model, Revision
+from .assistant_models import BallEdit, PlanIdentity, SuggestionDraft, SuggestionInput, SuggestionResult
+from .models import Code, Model, Revision
 from .preference_models import MemoryUse, Version
 
 GrantId = Annotated[UUID4, Field(strict=False)]
@@ -60,6 +60,42 @@ class ConversationTurn(Model):
     suggestion: SuggestionInput
     result: SuggestionResult
     memory: MemoryUse | None = None
+
+
+class BatchRevision(Model):
+    """Only a single delta or an immutable restore pointer, never replacement tickets."""
+
+    conversation_id: UUID = Field(strict=False)
+    base_version: int = Field(ge=1, le=2**53 - 2)
+    issue: Code
+    generation: Revision
+    source_version: Revision
+    source_plan: PlanIdentity
+    current: SuggestionDraft
+    position: int | None = Field(default=None, ge=1, le=5)
+    edit: BallEdit | None = None
+    restore_version: Revision | None = None
+
+    @model_validator(mode="after")
+    def check_change(self) -> Self:
+        size = len(self.source_plan.ticket_ids)
+        if (size < 2 or not self.source_plan.revision <= self.source_version <= self.base_version
+                or self.current.pick != self.current.locked
+                or (self.edit is None) != (self.position is None) or (self.edit is None) == (self.restore_version is None)):
+            raise ValueError("请只选择一个改号或恢复操作")
+        if self.restore_version is not None:
+            if self.restore_version > self.base_version or self.restore_version == self.source_version:
+                raise ValueError("恢复版本无效")
+        elif (self.position > size or self.edit.replace_with in (None, self.edit.remove)
+              or (self.edit.color == "blue" and max(self.edit.remove, self.edit.replace_with) > 16)):
+            raise ValueError("请核对目标注和替换号码")
+        return self
+
+
+class BatchRevisionReply(Model):
+    request_id: UUID
+    conversation: ConversationSummary
+    turn: ConversationTurn
 
 
 class ConversationList(Model):

@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from .assistant_models import PlanIdentity, SuggestionResult
 from .assistant_text import validate_answer
-from .conversation_models import ConversationInput, ConversationSummary, ConversationTurn
+from .conversation_models import BatchRevision, BatchRevisionReply, ConversationInput, ConversationSummary, ConversationTurn
 from .plan_identity import ordinary_plan, revision
 from .preference_models import MemoryUse, apply_preferences
 from .preferences import check_memory
@@ -43,8 +43,9 @@ def _verify_cards(turn: ConversationTurn) -> None:
         from .solve_engine import verify_archived_solution
         verify_archived_solution(data, result)
     if result.plan and result.plan.revision > 1:
-        if (result.plan.revision > turn.version or data.action != "ask" or result.candidate is None
-                or result.tool_result or result.solve_result or turn.memory):
+        if (result.plan.revision > turn.version or result.tool_result or turn.memory
+                or (result.candidate and (data.action != "ask" or result.solve_result))
+                or (result.candidates and result.solve_result and result.solve_result.requests)):
             raise unavailable()
     if data.count is not None:
         if (result.source != "snapshot" or result.candidate or result.reference
@@ -194,25 +195,68 @@ class ConversationStore:
                     result.plan = revision(parent, latest.revision if latest else 1)
                 else:
                     result.plan = ordinary_plan(result, item.id, item.version)
-            # A schedule may close during a row-lock wait. Resolve the issue and recheck the
-            # publication after the lock, using the same application role as sheet confirmations.
-            conn.execute("SELECT code FROM shicai.lock_issue(%s)", (result.issue,))
-            if memory is not None:
-                check_memory(conn, self.user, memory.version)
-            guard()
-            current = conn.execute("""
-                SELECT p.revision, shicai.can_confirm(i, clock_timestamp())
-                FROM shicai.issue i CROSS JOIN shicai.publication p WHERE i.code=%s
-            """, (result.issue,)).fetchone()
-            if not current or not current[1]:
-                raise ApiError(409, "STALE_ISSUE", "可选期次已变化，请核实当前期次", True)
-            if current[0] != result.generation:
-                raise ApiError(409, "STALE_GENERATION", "开奖数据已更新，请重新读取期次", True)
-            conn.execute("""
-                INSERT INTO shicai.message(user_id, conversation_id, ordinal, role, body, code, created_at, cards)
-                VALUES (%s, %s, %s, 'user', %s, %s, %s, '[]'),
-                       (%s, %s, %s, 'assistant', %s, %s, %s, jsonb_build_array(%s::jsonb))
-            """, (self.user, item.id, 2 * item.version - 1, turn.label, result.issue, item.updated_at,
-                  self.user, item.id, 2 * item.version, result.explanation, result.issue, item.updated_at,
-                  turn.model_dump_json(exclude={"suggestion": REQUEST_ONLY, "result": {"reference"}})))
+            self._insert(conn, item, turn, guard)
             return item
+
+    def _load_plan(self, conn, item: ConversationSummary, version: int) -> ConversationTurn:
+        rows = conn.execute("""
+            SELECT ordinal, role, body, code, (cards->0)::text FROM shicai.message
+            WHERE user_id=%s AND conversation_id=%s AND ordinal BETWEEN %s AND %s ORDER BY ordinal
+        """, (self.user, item.id, 2 * version - 1, 2 * version)).fetchall()
+        if len(rows) != 2:
+            raise unavailable()
+        turn = read_turn(*rows, version)
+        if not turn.result.plan:
+            turn.result.plan = ordinary_plan(turn.result, item.id, version)
+        return turn
+
+    def revise(self, change: BatchRevision, request_id: UUID, guard: Callable[[], None]) -> BatchRevisionReply:
+        if not self.live_personal:
+            raise unavailable()
+        from .batch_revision import revise_turn
+
+        with self._transaction() as conn:
+            # Lock the header first. Replaying a confirmation or writing from
+            # a second tab cannot advance an already changed base version.
+            row = conn.execute("""
+                UPDATE shicai.conversation SET version=version+1, updated_at=clock_timestamp()
+                WHERE user_id=%s AND id=%s RETURNING id, title, version, updated_at
+            """, (self.user, change.conversation_id)).fetchone()
+            item = require_version(row, change.base_version + 1)
+            source = self._load_plan(conn, item, change.source_version)
+            restore = self._load_plan(conn, item, change.restore_version) if change.restore_version else None
+            row = conn.execute("""
+                SELECT (cards->0->'result'->'plan')::text FROM shicai.message
+                WHERE user_id=%s AND conversation_id=%s AND role='assistant'
+                  AND cards->0->'result'->'plan'->>'set_id'=%s
+                ORDER BY ordinal DESC LIMIT 1
+            """, (self.user, item.id, str(change.source_plan.set_id))).fetchone()
+            latest = PlanIdentity.model_validate_json(row[0]) if row else source.result.plan
+            turn = revise_turn(change, source, latest, restore, request_id)
+            _verify_cards(turn)
+            self._insert(conn, item, turn, guard)
+            return BatchRevisionReply(request_id=request_id, conversation=item, turn=turn)
+
+    def _insert(self, conn, item: ConversationSummary, turn: ConversationTurn, guard: Callable[[], None]):
+        result, memory = turn.result, turn.memory
+        # A schedule may close during a row-lock wait. Resolve the issue and recheck the
+        # publication after the lock, using the same application role as sheet confirmations.
+        conn.execute("SELECT code FROM shicai.lock_issue(%s)", (result.issue,))
+        if memory is not None:
+            check_memory(conn, self.user, memory.version)
+        guard()
+        current = conn.execute("""
+            SELECT p.revision, shicai.can_confirm(i, clock_timestamp())
+            FROM shicai.issue i CROSS JOIN shicai.publication p WHERE i.code=%s
+        """, (result.issue,)).fetchone()
+        if not current or not current[1]:
+            raise ApiError(409, "STALE_ISSUE", "可选期次已变化，请核实当前期次", True)
+        if current[0] != result.generation:
+            raise ApiError(409, "STALE_GENERATION", "开奖数据已更新，请重新读取期次", True)
+        conn.execute("""
+            INSERT INTO shicai.message(user_id, conversation_id, ordinal, role, body, code, created_at, cards)
+            VALUES (%s, %s, %s, 'user', %s, %s, %s, '[]'),
+                   (%s, %s, %s, 'assistant', %s, %s, %s, jsonb_build_array(%s::jsonb))
+        """, (self.user, item.id, 2 * item.version - 1, turn.label, result.issue, item.updated_at,
+              self.user, item.id, 2 * item.version, result.explanation, result.issue, item.updated_at,
+              turn.model_dump_json(exclude={"suggestion": REQUEST_ONLY, "result": {"reference"}})))

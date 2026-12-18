@@ -4,7 +4,7 @@ import { ChevronLeft, History, MessageCircleDashed, MessageSquarePlus, Trash2 } 
 import { AccountError } from '../data/accountRequest'
 import { AssistantTrial, type TrialProps } from './AssistantTrial'
 import {
-  accountQuota, deleteConversation, listConversations, openConversation, readPlanTurns, sendTurn, type Conversation,
+  accountQuota, deleteConversation, listConversations, openConversation, readPlanTurns, reviseBatch, sendTurn, type Conversation,
 } from './conversationApi'
 import type { Turn } from './AssistantChat'
 import { cost, fields, privacy } from './DeepSeekConsent'
@@ -193,6 +193,12 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
     startOpen: thread.serial > 0, temporary: thread.temporary, archived: thread.archived,
     variant: (thread.current?.version ?? 0) % 100, notice: thread.notice, read,
     readPlans: thread.current ? signal => readPlanTurns(csrf, thread.current!, signal) : undefined,
+    revise: thread.current ? async (preview, draft, signal) => {
+      const { turn, conversation } = await reviseBatch(csrf, thread.current!, preview, draft, signal)
+      signal.throwIfAborted()
+      setThread(old => old.serial === thread.serial ? { ...old, current: conversation } : old)
+      return turn
+    } : undefined,
     earlier: thread.before && <button className="chat-earlier" onClick={earlier}>{more || '查看更早消息'}</button>,
     navigation: sending => <Navigation csrf={csrf} thread={thread} sending={sending} switchTo={switchTo} />,
     memoryVersion: saved?.version, memoryBusy: thread.temporary ? access.busy : memory.busy,

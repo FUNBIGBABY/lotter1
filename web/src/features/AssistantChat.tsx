@@ -13,6 +13,7 @@ import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import type { Ticket } from '../domain/tickets'
 import type { Plan } from '../domain/planRecall'
+import { PlanChangeActions } from './PlanChanges'
 import type { TrendQuery } from '../domain/trendQuery'
 import type { Bounds } from '../domain/liveAnalysis'
 import type { PeriodComparison } from '../domain/periodComparison'
@@ -28,6 +29,7 @@ import type { StrategyTurn, useStrategies } from './useStrategies'
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
   plan?: Plan
+  temporaryGroup?: number
   toolResult?: components['schemas']['ToolResult']
   historyResult?: components['schemas']['HistoryResult']
   solveResult?: components['schemas']['SolveResult']
@@ -51,6 +53,9 @@ export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery
 
 type Props = {
   planReview?: ReactNode
+  changePreview?: boolean
+  changeBusy?: boolean
+  onChangePlan?: (action: 'edit' | 'undo' | 'compare', turn: Turn) => void
   planPreview?: boolean
   groups?: Map<string, number>
   mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
@@ -111,6 +116,7 @@ function FrequenciesTable({ stats }: { stats: Frequencies }) {
 
 function Reply({ turn, props }: { turn: Turn; props: Props }) {
   const { instruction, ticket, tickets, statistics, answer, toolResult, historyResult } = turn
+  const revised = tickets && turn.plan && turn.plan.revision > 1
   const sample = useMemo(() => historyContext(turn, { issue: props.issue, generation: props.generation }, props.allHistory),
     [turn, props.issue, props.generation, props.allHistory])
   const reference = toolResult?.task === 'explain_ticket' ? instruction.follow?.reference : turn.reference
@@ -126,6 +132,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
       <div className="chat-reply-header">
         <div className="chat-meta">{turn.localRank ? '本机按频次取号 · 不计次数 · ' + turn.range :
           instruction.action === 'compare' ? '本机比较 · 不计次数' :
+          revised ? '本机改号 · 免费 · ' + turn.range :
           turn.solveResult ? '条件选号 · ' + turn.range :
           historyResult ? 'DeepSeek · 历史分析' :
           asking ? 'DeepSeek · ' + (instruction.follow ? '追问' : '提问') + ' · ' + turn.range :
@@ -154,7 +161,9 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
       {tickets && <>
         <BatchResults tickets={tickets} saved={props.saved} outdated={!!outdated} paused={props.paused || !!props.pending}
           disabled={props.disabled} place={choice => props.onPlace(turn, choice)}
-          again={turn.archived ? undefined : () => props.again(turn)} />
+          again={turn.archived || revised ? undefined : () => props.again(turn)} />
+        {props.onChangePlan && !turn.memory && <PlanChangeActions turn={turn} editable={!outdated}
+          busy={!!props.changeBusy} onAction={props.onChangePlan} />}
         {turn.memory && <p className="memory-used">{turn.memory}</p>}
         {constraints(instruction) && <p>{constraints(instruction)}。</p>}
       </>}
@@ -177,7 +186,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
           <tbody><tr>{counts.map(({ label, count }) => <td key={label}>{count}次</td>)}</tr></tbody>
         </table>}
         <p className="chat-caution">{!historyResult && '基于 ' + statistics?.sample_size + ' 期已核实样本。'}
-          {turn.solveResult?.requests !== 0 && 'AI 回答可能有误，'}历史统计不能提高中奖概率。</p>
+          {!revised && turn.solveResult?.requests !== 0 && 'AI 回答可能有误，'}历史统计不能提高中奖概率。</p>
       </> : <p>{ticket && !turn.localRank && (constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')) + '。'}{answer}</p>}
       {live && (ticket || tickets) && <TicketFacts tickets={ticket ? [ticket] : tickets!} stats={statistics} />}
       {ticket && <>
@@ -307,7 +316,8 @@ export function AssistantChat(props: Props) {
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
           {props.agent}
-          {props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
+          {props.changePreview ? <div className="agent-preview">本机版本操作 · 免费</div> :
+          props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
           props.solvePreview ? <div className="agent-preview">条件选号 · {props.solvePreview} 注 · 本机免费</div> :
           props.historyPreview ? <div className="agent-preview">AI 历史分析 · 确认后计费</div> :
           props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&

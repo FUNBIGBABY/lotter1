@@ -134,8 +134,8 @@ def checked_solution(ctx: SuggestionContext, raw: object) -> tuple[Candidate | l
     return picks, explanation, result
 
 
-def verify_archived_solution(data: SuggestionInput, result: SuggestionResult) -> None:
-    """Verify frozen conditions against the saved cards, never today's draw."""
+def stored_outcomes(data: SuggestionInput, result: SuggestionResult) -> list[bool]:
+    """Recompute frozen conditions against the saved sample, never today's draw."""
     receipt, stats, draft = result.solve_result, result.statistics, data.draft
     if not receipt or not draft:
         raise ValueError
@@ -145,5 +145,9 @@ def verify_archived_solution(data: SuggestionInput, result: SuggestionResult) ->
         red_counts=tuple(stats.red_counts), blue_counts=tuple(stats.blue_counts), sample_size=stats.sample_size,
     )
     picks = result.candidates or [result.candidate]
-    if verify_solution(receipt.spec, ctx, receipt.previous, picks) != receipt.met:
+    return verify_solution(receipt.spec, ctx, receipt.previous, picks)
+
+
+def verify_archived_solution(data: SuggestionInput, result: SuggestionResult) -> None:
+    if stored_outcomes(data, result) != result.solve_result.met:
         raise ValueError("历史条件与号码不符")

@@ -6,6 +6,7 @@ import type { Ticket } from './tickets'
 export type Plan = components['schemas']['PlanIdentity']
 
 export type RecallItem = {
+  group?: number
   plan: Plan
   tickets: Ticket[]
   issue: string
@@ -163,7 +164,8 @@ export function recallPlans(query: RecallQuery, items: readonly RecallItem[], se
     }
     sources = focus && matches(focus) ? [focus] : [...latest.values()].reverse()
   } else if (typeof group === 'number' || group === 'previous') {
-    const index = group === 'previous' ? ids.indexOf(current.plan.set_id) - 1 : group - 1
+    const index = group === 'previous' ? ids.indexOf(current.plan.set_id) - 1 :
+      ids.findIndex((id, i) => (groups.get(id)![0].group ?? i + 1) === group)
     const row = groups.get(ids[index])?.at(-1)
     sources = row ? [row] : []
   } else sources = [group === 'recent' ? items.at(-1)! : current]

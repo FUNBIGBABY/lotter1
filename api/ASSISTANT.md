@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI08 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI09 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI09 多注版本](#ai09)**　同组同序改一颗球、恢复历史和比较版本均在本机完成，无需模型发送授权。
 
 **[AI08 条件求解](#ai08)**　个人版支持本机按条件生成整组候选，模型只能申请已核验的这组号码并解释限制。默认不外发。
 
@@ -339,6 +341,25 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai09"></a>
+## AI09 多注改号与恢复
+
+`POST /api/v1/me/conversations/revise` 只供真实开奖个人版的普通对话追加版本。校验本机同源、当前会话、CSRF、来源及当前期号。沿用 `conversation_id`、`base_version`、`issue`、`generation`。另附以下字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `source_version` | 来源答复在普通对话中的轮次，包含没有号码的轮次 |
+| `source_plan` | 来源组的 `set_id`、按原顺序排列的 `ticket_ids`、`revision` 和 `parent_revision` |
+| `current` | 本次图上的锁定与排除，`pick` 和 `locked` 相同 |
+| `position`、`edit` | 改号使用，从 1 开始的注序，以及 `color`、`remove`、`replace_with`。自动选出的替换值也须明确提交 |
+| `restore_version` | 恢复使用，目标答复的会话轮次，不能同时传改号字段 |
+
+服务端从同一用户和对话的不可变卡片读取原注，不接收替换后的整组、原提问或授权信息。确认时的会话版本必须一致。旧卡没有持久化标识时按 AI06 规则派生。新版本号为同组已分配最大版本加一，父版为被修改或被撤销的那一版。改号只替换指定颜色的一颗球。恢复直接采用同组目标版的整组号码，不覆盖任何旧版。
+
+服务端与网页分别复核原选注、锁定、排除、注序、同组去重和原有条件。保留原始样本，重算偏好达成状态。冲突返回 `BATCH_CONFLICT`，来源失效返回 `REFERENCE_UNAVAILABLE`，并发改动返回 `VERSION_CONFLICT`。成功返回 `request_id`、`conversation` 和 `turn`。旧基线重复提交不能再追加。网页还会比对实际回执与预览。
+
+临时会话在浏览器内生成新版本，不调用该接口。版本比较只读。引用长期偏好的原卡不作为版本来源。预览、改号、撤销和比较均不经过模型或计费账本。结果仍需用户另行上图、保存。
 
 <a id="ai08"></a>
 ## AI08 条件求解与可选解读

@@ -1,0 +1,47 @@
+.plan-change-actions, .plan-change-buttons {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+}
+.plan-change-actions button {
+  flex: 1 0 auto; min-height: 40px; padding-inline: 6px; gap: 4px; border-radius: 8px;
+  font-size: 12px; font-weight: 600; background: #fcf3ec; color: #93401a;
+}
+.plan-changes .chat-reply { min-width: 0; border-color: #e9cfb8; background: #fffefa; }
+.plan-changes h3 { margin: 5px 0 9px; font-size: 15px; font-weight: 650; }
+.plan-differences {
+  padding: 9px 12px; color: #5b3725; background: #fff2e6; border-radius: 10px;
+  font-size: 13px; line-height: 1.8;
+}
+.plan-differences > div { display: grid; grid-template-columns: auto 1fr; gap: 14px; }
+.plan-differences > div + div { border-top: 1px solid #f1ddcc; margin-top: 6px; padding-top: 6px; }
+.plan-differences .plan-red { color: #ad3129; }
+.plan-differences .plan-blue { color: #255da3; }
+.plan-differences b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.plan-differences small { display: block; margin-top: 2px; font-size: 12px; color: #775544; }
+.plan-changes summary {
+  display: flex; justify-content: space-between; align-items: center; min-height: 42px;
+  color: #93401a; cursor: pointer; font-size: 13px; font-weight: 650; list-style: none;
+}
+.plan-changes summary::-webkit-details-marker { display: none; }
+.plan-changes summary:focus-visible { outline: 2px solid #cb4f26; border-radius: 6px; }
+.plan-changes details[open] summary svg { transform: rotate(180deg); }
+.plan-ticket-pair {
+  display: grid; gap: 6px; padding: 9px 0; border-top: 1px solid #f1e2d6; font-size: 12px; color: #755041;
+}
+.plan-ticket-pair > div { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; }
+.plan-ticket-pair .numbers { --ball-size: clamp(22px, 7vw, 28px); --ball-font: 12px; gap: 4px; margin: 0; }
+.plan-changes form .plan-ticket-pair { border: 0; }
+.plan-edit-fields { display: grid; grid-template-columns: 1fr 1.2fr 1.25fr; gap: 6px; }
+.plan-edit-fields label { min-width: 0; font-size: 12px; color: #755041; }
+.plan-edit-fields select {
+  display: block; width: 100%; min-height: 42px; margin-top: 4px; padding-inline: 5px;
+  border-radius: 8px; border: 1px solid #e6cbb7; background: #fff7ef; color: #5b3725; font-size: 14px;
+}
+.plan-changes details + p { margin: 0; font-size: 12px; }
+.plan-change-buttons button { flex: 1 0 auto; padding-inline: 10px; font-size: 13px; }
+.plan-change-buttons .primary { flex-grow: 2; background: #a84522; }
+@media (max-width: 374px) {
+  .plan-change-actions button svg { display: none; }
+  .plan-ticket-pair > div { display: grid; }
+  .plan-edit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-edit-fields label:last-child { grid-column: 1 / -1; }
+}

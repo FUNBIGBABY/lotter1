@@ -377,6 +377,116 @@
         "title": "BallEdit",
         "type": "object"
       },
+      "BatchRevision": {
+        "additionalProperties": false,
+        "description": "Only a single delta or an immutable restore pointer, never replacement tickets.",
+        "properties": {
+          "base_version": {
+            "maximum": 9007199254740990.0,
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/SuggestionDraft"
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BallEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "generation": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "issue": {
+            "pattern": "^[0-9]+$",
+            "title": "Issue",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "restore_version": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Version"
+          },
+          "source_plan": {
+            "$ref": "#/components/schemas/PlanIdentity"
+          },
+          "source_version": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Source Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "base_version",
+          "issue",
+          "generation",
+          "source_version",
+          "source_plan",
+          "current"
+        ],
+        "title": "BatchRevision",
+        "type": "object"
+      },
+      "BatchRevisionReply": {
+        "additionalProperties": false,
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/ConversationSummary"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/ConversationTurn"
+          }
+        },
+        "required": [
+          "request_id",
+          "conversation",
+          "turn"
+        ],
+        "title": "BatchRevisionReply",
+        "type": "object"
+      },
       "Candidate": {
         "additionalProperties": false,
         "properties": {
@@ -2289,6 +2399,7 @@
               "INSUFFICIENT_COMBINATIONS",
               "SOLVE_CONFLICT",
               "SOLVE_LIMIT",
+              "BATCH_CONFLICT",
               "CONVERSATION_UNAVAILABLE",
               "CONVERSATION_NOT_FOUND",
               "VERSION_CONFLICT",
@@ -5093,6 +5204,107 @@
           }
         },
         "summary": "查看本账号普通和临时对话共用的助手模式与额度"
+      }
+    },
+    "/api/v1/me/conversations/revise": {
+      "post": {
+        "operationId": "reviseBatch",
+        "parameters": [
+          {
+            "description": "当前浏览器 GET /session 返回的 csrf",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "当前浏览器 GET /session 返回的 csrf",
+              "title": "X-Csrf-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchRevisionReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthFailure"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "从当前普通会话的多注方案追加本机修改或恢复版本"
       }
     },
     "/api/v1/me/conversations/stop": {

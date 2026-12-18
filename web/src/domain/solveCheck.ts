@@ -113,13 +113,18 @@ export function checkSolution(result: Result, tickets: readonly Ticket[], stats:
         previous.blue !== row.blue || !equal(previous.reds, row.reds))) return false
   } else if (previous !== null || issue !== null || request?.previous) return false
 
+  const outcomes = solutionOutcomes(spec, tickets, previous, stats)
+  return outcomes.every((ok, i) => met[i] === ok && (rules[i].soft || ok))
+}
+
+// Revisions use the same frozen draw and frequency table as the original.
+export function solutionOutcomes(spec: Spec, tickets: readonly Ticket[], previous: Ticket | null, stats: Stats) {
   const pairs = ticketPairs(tickets)
   const facts = tickets.map(ticketFacts)
-  return rules.every((rule, i) => {
-    const ok = rule.kind === 'overlap' ? pairs.every(pair => pair.reds.length <= rule.values[0])
+  return spec.rules.map(rule =>
+    rule.kind === 'overlap' ? pairs.every(pair => pair.reds.length <= rule.values[0])
       : rule.kind === 'distinct_blue' ? pairs.every(pair => !pair.sameBlue)
       : tickets.every((ticket, j) => (rule.target !== 0 && rule.target !== j + 1) ||
         checkOne(rule, ticket, facts[j], previous, stats))
-    return met[i] === ok && (rule.soft || ok)
-  })
+  )
 }

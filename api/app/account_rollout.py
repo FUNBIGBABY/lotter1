@@ -16,7 +16,8 @@ LOGIN = SESSION | {"sendCode", "verifyCode", "registerAccount"}
 IMPORT = LOGIN | {"getSheet", "getHistory", "getChanges", "importGuest"}
 WRITE = IMPORT | {"addPick", "editPick", "removePick", "deleteHistory", "putDraft", "putFavorite", "putAnalysis",
                   "listConversations", "getConversation", "deleteConversation", "getConversationQuota", "suggestTurn",
-                  "getPreferences", "updatePreferences", "readTemporaryMemory", "revokeTemporaryMemory", "stopTurn"}
+                  "getPreferences", "updatePreferences", "readTemporaryMemory", "revokeTemporaryMemory", "stopTurn",
+                  "reviseBatch"}
 OPERATIONS = {"off": SESSION, "login": LOGIN, "import": IMPORT, "write": WRITE}
 
 

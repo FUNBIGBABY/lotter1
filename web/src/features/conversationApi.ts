@@ -11,6 +11,10 @@ import { checkedCard, checkedQuota, providerError, validFollow } from './assista
 import type { Turn } from './AssistantChat'
 import { MemoryError, memoryNote, type Memory, type TemporaryMemory } from './preferenceApi'
 import { modes } from './agentBudget'
+import { batchDelta, newIdentity, sameBatch, type BatchPreview } from './batchVersions'
+import { samePlan } from '../domain/planIdentity'
+import { reevaluate } from '../domain/planPreview'
+import type { Draft } from '../domain/picker'
 
 type Api = components['schemas']
 export type Conversation = Api['ConversationSummary']
@@ -18,6 +22,8 @@ export type Destination = { temporary: boolean; current: Conversation | null }
 
 const root = 'me/conversations'
 const errors: Record<string, string> = {
+  BATCH_CONFLICT: '号码重复或与原条件冲突，请核对后重试。',
+  REFERENCE_UNAVAILABLE: '原方案已变化，请重新打开会话。',
   INSUFFICIENT_COMBINATIONS: insufficient,
   VERSION_CONFLICT: '会话已在其他设备更新，请重新打开会话历史。',
   CONVERSATION_NOT_FOUND: '会话已被删除，请打开会话历史或新建对话。',
@@ -147,8 +153,11 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   check(Number.isSafeInteger(size) && size >= (action === 'analyze' || asking ? 1 : 0) && size <= 100 &&
     counts(reds, 33, size * 6) && counts(blues, 16, size))
   const { ticket, tickets, explanation, reference } = checkedCard(suggestion, result)
+  const revised = !!tickets && !!result.plan && result.plan.revision > 1
+  if (revised) check(!memory && !result.solve_result?.requests && result.plan!.revision <= version)
   return {
-    instruction: { action, draft: rules, label, count: suggestion.count ?? undefined }, version: -1, range: from_issue + ' – ' + to_issue,
+    instruction: { action, draft: rules, label: revised ? '多注方案更新' : label, count: suggestion.count ?? undefined },
+    version: -1, range: from_issue + ' – ' + to_issue,
     archived: { issue, generation, version }, ticket, reference, plan: result.plan ?? undefined,
     ...(result.tool_result && { toolResult: result.tool_result }),
     ...(result.history_result && { historyResult: result.history_result }),
@@ -156,7 +165,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     ...(tickets && { tickets }),
     ...(asking && assistantSource === 'snapshot' && { bounds: { from: from_issue, to: to_issue } }),
     memory: memory ? memoryNote(memory, result.candidates ?? result.candidate) : undefined,
-    simulated: result.simulated, answer: explanation,
+    simulated: result.simulated, answer: revised ? result.explanation : explanation,
     statistics: result.statistics,
   }
 }
@@ -174,6 +183,33 @@ export async function openConversation(csrf: string, item: Conversation, signal:
     turns.every((turn, i) => turn.version === end - turns.length + i) &&
     next_before === (turns[0].version === 1 ? null : turns[0].version))
   return { conversation, archived: turns.map(restoreTurn), before: next_before }
+}
+
+export async function reviseBatch(csrf: string, current: Conversation, preview: BatchPreview, draft: Draft,
+  signal: AbortSignal) {
+  const { source, target } = preview
+  check(source.plan && source.archived && !source.memory && preview.change.kind !== 'compare')
+  const { issue, generation, version } = source.archived
+  const locked = { reds: [...draft.locked.reds], blue: draft.locked.blue }
+  const body: Api['BatchRevision'] = {
+    conversation_id: current.id, base_version: current.version, issue, generation,
+    source_version: version, source_plan: source.plan,
+    current: { pick: locked, locked, excluded: { reds: [...draft.excluded.reds], blues: [...draft.excluded.blues] } },
+    ...(target ? { restore_version: target.archived!.version } : batchDelta(preview)),
+  }
+  const { turn, request_id, conversation } = await accountRequest<Api['BatchRevisionReply']>(
+    root + '/revise', 'POST', csrf, body, signal, failure)
+  verifySummary(conversation)
+  check(conversation.id === current.id && conversation.version === current.version + 1 &&
+    turn.version === conversation.version && turn.result.request_id === request_id)
+  const revised = restoreTurn(turn)
+  check(revised.archived?.issue === issue && revised.archived.generation === generation &&
+    revised.plan && samePlan(revised.plan, newIdentity(preview)) && sameBatch(revised.tickets, preview.tickets) &&
+    revised.range === source.range && revised.instruction.action === source.instruction.action &&
+    JSON.stringify(revised.instruction.draft) === JSON.stringify(source.instruction.draft) &&
+    JSON.stringify(revised.statistics) === JSON.stringify(source.statistics) &&
+    JSON.stringify(revised.solveResult) === JSON.stringify(reevaluate(source, preview.tickets)))
+  return { turn: revised, conversation }
 }
 
 // A recall never changes the transcript's scroll cursor or active conversation.

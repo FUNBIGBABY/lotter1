@@ -19,10 +19,10 @@ export function samePlan(a: Plan, b: Plan) {
 }
 
 // Don't assign new ordinals to a page which may begin with a later revision.
-export function groupNumbers(turns: readonly { plan?: Plan }[]) {
+export function groupNumbers(turns: readonly { plan?: Plan; temporaryGroup?: number }[]) {
   const groups = new Map<string, number>()
-  for (const { plan } of turns) {
-    if (plan && !groups.has(plan.set_id)) groups.set(plan.set_id, groups.size + 1)
+  for (const { plan, temporaryGroup } of turns) {
+    if (plan && !groups.has(plan.set_id)) groups.set(plan.set_id, temporaryGroup ?? groups.size + 1)
   }
   return groups
 }

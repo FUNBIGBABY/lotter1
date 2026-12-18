@@ -18,7 +18,7 @@ type Review = { question: string; result: Result; records: RecordItem[] }
 // even when two generations happened to return the same six reds and blue.
 export function planRecords(turns: readonly Turn[], issue: string, generation: number) {
   const groups = groupNumbers(turns)
-  const seen = new Map<string, { revisions: Set<number>; tickets: Set<string> }>()
+  const seen = new Map<string, { revisions: Set<number>; tickets: string[] }>()
   const identities = new Set<string>()
   const records: RecordItem[] = []
   for (const turn of turns) {
@@ -28,14 +28,14 @@ export function planRecords(turns: readonly Turn[], issue: string, generation: n
     if (!plan || !validPlan(plan, picks.length)) throw new AccountError('方案编号缺失，请更新服务后重新打开对话。')
     const group = seen.get(plan.set_id)
     if (group ? group.revisions.has(plan.revision) || plan.parent_revision === null ||
-        !group.revisions.has(plan.parent_revision) || group.tickets.size !== picks.length ||
-        plan.ticket_ids.some(id => !group.tickets.has(id)) :
+        !group.revisions.has(plan.parent_revision) || group.tickets.length !== picks.length ||
+        plan.ticket_ids.some((id, i) => id !== group.tickets[i]) :
       plan.parent_revision !== null || [plan.set_id, ...plan.ticket_ids].some(id => identities.has(id))) {
       throw new AccountError('方案版本不完整，请重新打开对话。')
     }
     if (group) group.revisions.add(plan.revision)
     else {
-      seen.set(plan.set_id, { revisions: new Set([1]), tickets: new Set(plan.ticket_ids) })
+      seen.set(plan.set_id, { revisions: new Set([1]), tickets: plan.ticket_ids })
       for (const id of [plan.set_id, ...plan.ticket_ids]) identities.add(id)
     }
     records.push({

@@ -1,4 +1,4 @@
-"""AI06 Windows rehearsal. Real backup format, synthetic draws, isolated model and ledger."""
+"""AI06/AI09 Windows rehearsal. Real backup format, synthetic draws, isolated model and ledger."""
 
 import argparse
 import json
@@ -126,6 +126,36 @@ def seed(storage, client, state):
     return chat, results
 
 
+def revise_legacy_batch(client, chat, batch):
+    """Edit a pre-ID root on an older page without rewriting it or calling a model."""
+    empty = dict(reds=[], blue=None)
+    body = dict(conversation_id=chat["id"], base_version=chat["version"], source_version=2,
+                source_plan=batch["plan"], issue=batch["issue"], generation=batch["generation"],
+                current=dict(pick=empty, locked=empty, excluded=dict(reds=[], blues=[])))
+    url = CHATS + "/revise"
+
+    def replace(blue):
+        return dict(body, position=2, edit=dict(color="blue", remove=2, replace_with=blue))
+
+    # Duplicating the first ticket must roll back the header and the message pair.
+    conflict = client.post(url, json=replace(1))
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "BATCH_CONFLICT"
+    edited = client.post(url, json=replace(9)).raise_for_status().json()
+    result = edited["turn"]["result"]
+    assert result["plan"] == dict(batch["plan"], revision=2, parent_revision=1)
+    assert result["candidates"] == [dict(ORIGINAL, blue=n) for n in (1, 9, 3)]
+    assert client.post(url, json=replace(8)).json()["error"]["code"] == "VERSION_CONFLICT"
+    undo = dict(body, base_version=edited["conversation"]["version"], source_version=edited["turn"]["version"],
+                source_plan=result["plan"], restore_version=2)
+    assert client.post(url, json=dict(undo, restore_version=1)).json()["error"]["code"] == "REFERENCE_UNAVAILABLE"
+    restored = client.post(url, json=undo).raise_for_status().json()
+    assert restored["turn"]["result"]["plan"] == dict(batch["plan"], revision=3, parent_revision=2)
+    assert restored["turn"]["result"]["candidates"] == batch["candidates"]
+    page = client.get(CHATS + "/" + chat["id"], params={"before": 3}).raise_for_status().json()
+    assert page["turns"][1]["result"] == batch
+    return restored["conversation"]
+
+
 def exercise(pg_bin, root):
     model = personal_assistant(False, provider_fixture=True, live=True)
     assert model.deepseek_budget.snapshot()["attempts"] == 0
@@ -157,8 +187,9 @@ def exercise(pg_bin, root):
         assert stale["error"]["code"] == "REFERENCE_UNAVAILABLE"
         updated = submit(client, state, chat, ref=after[0]["reference"], blue=9)
         assert updated["result"]["plan"] == dict(before[0]["plan"], revision=4, parent_revision=1)
+        current = revise_legacy_batch(client, updated["conversation"], after[1])
         path = CHATS + "/" + chat["id"]
-        client.delete(path, params={"version": updated["conversation"]["version"]}).raise_for_status()
+        client.delete(path, params={"version": current["version"]}).raise_for_status()
         assert client.get(path).status_code == 404
         assert client.get(CHATS).raise_for_status().json()["items"] == []
         deleted = submit(client, state, updated["conversation"], ref=after[0]["reference"], blue=9, status=404)
@@ -178,7 +209,7 @@ def main():
     work.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=work, prefix="check-plan-") as folder, offline(respond):
         exercise(args.pg_bin.resolve(), Path(folder).resolve() / "live")
-    print("AI06 offline recovery passed: 22 turns, legacy IDs, branches, revocation, isolation and deletion")
+    print("AI06/AI09 offline recovery passed: legacy IDs, branches, batch changes, rollback, isolation and deletion")
 
 
 if __name__ == "__main__":

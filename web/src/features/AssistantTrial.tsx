@@ -6,6 +6,7 @@ import type { Reference } from '../domain/assistantFollow'
 import { assistantContext } from '../domain/assistantContext'
 import { groupNumbers } from '../domain/planIdentity'
 import { usePlanReview, type ReadPlans } from './PlanReview'
+import { useBatchVersions, type Revise } from './useBatchVersions'
 import { questionHistory } from '../domain/assistantQuestion'
 import { enoughCombinations, insufficient } from '../domain/assistantBatch'
 import { localSolveOnly, solveSampleText } from '../domain/solveIntent'
@@ -65,6 +66,7 @@ export type Session = {
   verifyPreferences?: () => Promise<Preference[] | undefined>
   read: typeof readQuota
   readPlans?: ReadPlans
+  revise?: Revise
   suggest: Suggest
 }
 
@@ -102,6 +104,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [pending, setPending] = useState('')
   const sending = !!pending
   const variant = useRef(session?.variant ?? 0)
+  // A revoked temporary preference card disappears, but its number must
+  // never be reassigned to a different set in the same conversation.
+  const temporarySerial = useRef(0)
   const reader = useRef<AbortController | null>(null)
   const sender = useRef<AbortController | null>(null)
   const channel = useRef<BroadcastChannel | null>(null)
@@ -248,6 +253,18 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   useLayoutEffect(() => {
     if (recalled && selected !== recalled.reference) setRecalled(undefined)
   }, [recalled, selected])
+  const changes = useBatchVersions({
+    enabled: live && personal && !!session, open, issue, generation, revision, text, draft,
+    temporary: !!session?.temporary, turns: messages, readPlans: session?.readPlans, revise: session?.revise,
+    blocked: busy || review.busy, hasQuote: !!selected, notify: setNotice,
+    start() { review.dismiss(); setDirect(null) },
+    accept(turn, question) {
+      if (question) setText(current => current === question ? '' : current)
+      setSelected(undefined)
+      setTurns(items => [...items, turn])
+      setNotice('已生成第 ' + turn.plan!.revision + ' 版。走势图和号码单未变。')
+    },
+  })
   const recent = turns.at(-1) ?? session?.archived.at(-1)
   const previousHistory = useMemo(() => recent && 'historyResult' in recent && recent.historyResult
     ? historyContext(recent, { issue, generation }, props.allHistory) ?? null : undefined,
@@ -272,13 +289,15 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const preview = route.kind === 'instruction' && typeof route.value === 'object' ? route.value : undefined
   const recalling = !!review.query && !preview?.solve
   const localQuery = route.kind === 'lookup' || route.kind === 'comparison' || route.kind === 'ranking'
-  const localCommand = !review.busy && !sending && !strategies.busy && (recalling || (!busy && !!preview?.solve) ||
+  const localCommand = !review.busy && !changes.busy && !sending && !strategies.busy && (recalling ||
+    (!busy && (!!preview?.solve || !!changes.query)) ||
     (!strategies.disabled && route.kind === 'strategy') ||
     (!paused && localQuery) || (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   const quote = deepseek && route.kind !== 'strategy' && (preview?.follow?.reference || selected)
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
-    if (sending || paused || sender.current || strategies.busy) return
+    if (sending || paused || sender.current || strategies.busy || changes.busy) return
+    changes.dismiss()
     review.dismiss()
     if (typeof query === 'string') return setNotice(query)
     setNotice('')
@@ -297,7 +316,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
-    if (review.busy) return
+    if (review.busy || changes.busy) return
+    changes.dismiss()
+    if (!command && changes.query) {
+      setDirect(null)
+      review.dismiss()
+      return changes.open(changes.query)
+    }
     if (!command && recalling) {
       if (sending || sender.current || strategies.busy) return
       setDirect(null)
@@ -376,7 +401,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek' | 'local') {
-    if (sender.current || paused || review.busy) return
+    if (sender.current || paused || review.busy || changes.busy) return
+    changes.dismiss()
     review.dismiss()
     const { action, label, follow, tool, historyRequest, solve } = instruction
     const local = !!solve && consent === 'local'
@@ -448,7 +474,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         setText(current => current === text ? '' : current)
         setSelected(undefined)
       }
-      setTurns(previous => [...previous, { ...context, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
+      const temporaryGroup = session?.temporary && result.plan?.revision === 1 ? ++temporarySerial.current : undefined
+      setTurns(previous => [...previous, { ...context, temporaryGroup, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
         ...(result.solveResult && { solveResult: result.solveResult }),
         ...(result.historyResult && { historyResult: result.historyResult, historySnapshot: { issue, generation } }),
@@ -519,12 +546,15 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" disabled={paused} onClick={() => place(last)}>放到图上</button>
     </div>}
     {last?.tickets && <div className="assistant-result" aria-live="polite">
-      <span>{last.solveResult ? '条件选号' : last.simulated ? '上次模拟' : 'DeepSeek'} · {last.tickets.length} 注候选</span>
+      <span>{last.plan && last.plan.revision > 1 ? '第 ' + last.plan.revision + ' 版' :
+        last.solveResult ? '条件选号' : last.simulated ? '上次模拟' : 'DeepSeek'} · {last.tickets.length} 注候选</span>
       <button type="button" onClick={() => setOpen(true)}>查看整组号码</button>
     </div>}
-    {open && <AssistantChat turns={turns} pending={pending} disabled={disabled || review.busy}
+    {open && <AssistantChat turns={turns} pending={pending} disabled={disabled || review.busy || changes.busy}
       groups={session?.earlier ? undefined : groupNumbers(thread)}
-      planReview={review.card} planPreview={recalling} solvePreview={preview?.solve?.spec.count} canSolve={canSolve}
+      planReview={changes.card || review.card} planPreview={recalling} solvePreview={preview?.solve?.spec.count} canSolve={canSolve}
+      changePreview={!!changes.query} onChangePlan={live && personal && session ? changes.action : undefined}
+      changeBusy={busy || review.busy || changes.busy}
       agent={spending && <AgentBudgetDetails spending={spending} mode={mode} busy={sending} stop={stop}
         change={value => { setMode(value); setNotice('') }} />}
       direct={direct && <div className="chat-direct">
@@ -542,7 +572,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           void send({ ...rule, fromPreference: true })
         },
       })}
-      generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
+      generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy || changes.busy)}
       strategies={strategies} strategyPreview={route.kind === 'strategy'}
       batchPreview={preview?.count}
       historyPreview={!!preview?.historyRequest}
@@ -556,6 +586,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       issue={issue} draft={draft} rowLabel={props.rowLabel} history={history} saved={saved}
       quote={quote || undefined} select={value => { setSelected(value); setNotice('') }}
       text={text} input={value => {
+        changes.dismiss()
         if (!value.trim() && selected === null) setSelected(undefined)
         setText(value)
         setNotice('')
@@ -563,7 +594,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       onSubmit={submit} onPlace={place} withPreferences={session?.memoryVersion != null}
       onBatch={(count, keep) => void send({ action: keep ? 'complete' : 'suggest', draft, count,
         label: (keep ? '保留本行已选号码，补齐 ' : '另选 ') + count + ' 注' })}
-      onClose={() => { review.dismiss(); strategies.dismiss(); setOpen(false); setManagement(null) }}
+      onClose={() => { changes.dismiss(); review.dismiss(); strategies.dismiss(); setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
         void send(turn.instruction.action === 'ask' || turn.instruction.count ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
