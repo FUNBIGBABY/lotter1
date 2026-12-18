@@ -14,6 +14,7 @@ from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .conversation_models import (ConversationDeleted, ConversationDetail, ConversationInput,
                                   ConversationList, ConversationReply, StopReceipt)
 from .conversation_store import ConversationStore
+from .plan_identity import TemporaryVersions, expired
 from .preference_models import apply_preferences
 from .preferences import PreferenceStore, add_preference_routes
 from .service import ApiError
@@ -52,6 +53,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
     })
     grants = TemporaryGrants()
     stops = StopSignals()
+    temporary_versions = TemporaryVersions()
     add_temporary_memory_routes(router, auth, sheets, grants)
 
     def identity(request: Request, csrf: str, **query: int | None) -> ConversationStore:
@@ -59,7 +61,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
                for key, value in query.items()):
             raise AuthError("INVALID_QUERY")
         store, user = account(auth, sheets, request, csrf, allowed=tuple(query))
-        return ConversationStore(store, user)
+        return ConversationStore(store, user, live_personal=getattr(request.state, "live_personal", False))
 
     @router.get("", operation_id="listConversations", summary="按最近更新顺序查看普通会话，每页 20 项")
     def recent(request: Request, x_csrf_token: CsrfHeader,
@@ -118,10 +120,20 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         def recheck():
             preferences.recheck(body.memory_version, guard)
 
-        def tool_guard():
+        parent = None
+        if history.live_personal and body.suggestion.edit:
+            parent = body.suggestion.reference.plan
+            if parent is None:
+                raise expired()
+
+        def plan_guard():
+            # Runs after verification of the signed reference, before the
+            # model request, including when editing an earlier branch.
             guard()
             if body.conversation_id is not None:
                 history.check(body.conversation_id, body.base_version)
+            elif parent is not None:
+                temporary_versions.check(parent)
 
         suggestion, memory = body.suggestion, None
         if body.memory_version is not None:
@@ -130,7 +142,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             snapshot = await run_in_threadpool(preferences.state, request.state.request_id, guard,
                                                expected=body.memory_version)
             suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
-        before_generate = tool_guard if suggestion.tool_task else recheck if key else None
+        before_generate = plan_guard if suggestion.tool_task or parent else recheck if key else None
         async with service.suggest(request, suggestion, subject, idempotency_key,
                                    before_generate=before_generate, scope=scope) as result:
             if body.mode == "ordinary":
@@ -139,6 +151,8 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             else:
                 await run_in_threadpool(recheck if key else guard)
                 summary = None
+                if history.live_personal:
+                    temporary_versions.assign(result, parent, editable=memory is None and scope is not None)
             # Preference grants and any result derived from them cannot be
             # replayed as a follow-up after the user revokes access.
             if memory is None:

@@ -23,6 +23,9 @@ class ReplySigner:
         fields = dict(issue=result.issue, generation=result.generation, from_issue=result.from_issue,
                       to_issue=result.to_issue, answer=result.explanation[:96].rstrip(),
                       candidate=result.candidate.model_dump() if result.candidate else None)
+        if result.plan is not None:
+            # Preserve the exact legacy fields for replies without a plan.
+            fields["plan"] = result.plan.model_dump(mode="json")
         result.reference = ReplyReference(**fields, token=self._token(scope, subject, epoch, fields))
 
     def verify(self, data: SuggestionInput, scope: str | None, subject: bytes, epoch: int) -> None:
@@ -31,5 +34,5 @@ class ReplySigner:
             return
         if (not scope or ref.issue != data.issue or ref.generation != data.generation or
                 not hmac.compare_digest(ref.token, self._token(scope, subject, epoch,
-                                                               ref.model_dump(exclude={"token"})))):
+                                                               ref.model_dump(mode="json", exclude={"token"})))):
             raise ApiError(409, "REFERENCE_UNAVAILABLE", "这条回复已失效，请重新选择当前会话和期次的回复")

@@ -1134,6 +1134,23 @@ export interface components {
              */
             request_id: string;
         };
+        /**
+         * PlanIdentity
+         * @description An immutable version of a set. Ticket IDs follow the displayed order.
+         */
+        PlanIdentity: {
+            /** Parent Revision */
+            parent_revision: number | null;
+            /** Revision */
+            revision: number;
+            /**
+             * Set Id
+             * Format: uuid
+             */
+            set_id: string;
+            /** Ticket Ids */
+            ticket_ids: string[];
+        };
         /** Preference */
         Preference: {
             /**
@@ -1275,6 +1292,7 @@ export interface components {
             generation: number;
             /** Issue */
             issue: string;
+            plan?: components["schemas"]["PlanIdentity"] | null;
             /** To Issue */
             to_issue: string;
             /** Token */
@@ -1517,6 +1535,7 @@ export interface components {
             generation: number;
             /** Issue */
             issue: string;
+            plan?: components["schemas"]["PlanIdentity"] | null;
             reference?: components["schemas"]["ReplyReference"] | null;
             /**
              * Request Id

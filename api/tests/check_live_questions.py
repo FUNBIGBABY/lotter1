@@ -157,6 +157,27 @@ async def tools_response(request: httpx.Request) -> httpx.Response:
     })
 
 
+async def plan_response(request: httpx.Request) -> httpx.Response:
+    payload = json.loads(request.content)
+    assert not any(name in str(payload) for name in ("set_id", "ticket_ids", "parent_revision", "token':"))
+    user = json.loads(payload["messages"][1]["content"])
+    if "tools" in payload or len(payload["messages"]) > 2:
+        return await tools_response(request)
+    if user.get("count"):
+        assert user["count"] == 3
+        content = dict(candidate=None, candidates=[dict(reds=[1, 4, 5, 10, 12, 33], blue=b) for b in (3, 7, 12)])
+        if user["action"] == "ask":
+            content["answer"] = "共三注参考。"
+    else:
+        assert user["editing"] and set(user["previous"]) == {"candidate", "answer"}
+        old = user["previous"]["candidate"]
+        assert user["required_reds"] == old["reds"] and old["blue"] != user["required_blue"]
+        content = dict(answer="只修改了蓝球。", candidate=dict(reds=old["reds"], blue=user["required_blue"]))
+    message = dict(role="assistant", content=json.dumps(content))
+    return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason="stop")],
+                                        usage=dict(prompt_tokens=600, completion_tokens=100)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--pg-bin", type=Path, required=True)
@@ -164,19 +185,20 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--agent", action="store_true", help="Exercise AI04 modes and spending")
     mode.add_argument("--tools", action="store_true", help="Exercise AI05 ticket tools and read-only follow-ups")
+    mode.add_argument("--plans", action="store_true", help="Exercise AI06 plan history and read-only recall")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
     work = API / "var"
     work.mkdir(exist_ok=True)
-    provider = tools_response if args.tools else agent_response if args.agent else respond
+    provider = plan_response if args.plans else tools_response if args.tools else agent_response if args.agent else respond
     with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(provider):
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            assistant = personal_assistant(False, provider_fixture=True, live=args.agent or args.tools)
+            assistant = personal_assistant(False, provider_fixture=True, live=args.agent or args.tools or args.plans)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
             marker = secrets.token_hex(16)
@@ -192,10 +214,14 @@ def main():
                 script = "scripts/check-agent-modes.mjs" if args.agent else "scripts/check-live-questions.mjs"
                 if args.tools:
                     script = "scripts/check-agent-tools.mjs"
+                if args.plans:
+                    script = "scripts/check-agent-memory.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            if args.tools:
+            if args.plans:
+                assert budget["attempts"] == budget["success"] == 12
+            elif args.tools:
                 assert budget["attempts"] == budget["success"] == 14
                 assert budget["spending"]["day_estimated"] == 28000
             elif args.agent:

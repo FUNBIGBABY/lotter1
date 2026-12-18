@@ -143,7 +143,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   const { ticket, tickets, explanation, reference } = checkedCard(suggestion, result)
   return {
     instruction: { action, draft: rules, label, count: suggestion.count ?? undefined }, version: -1, range: from_issue + ' – ' + to_issue,
-    archived: { issue, generation, version }, ticket, reference,
+    archived: { issue, generation, version }, ticket, reference, plan: result.plan ?? undefined,
     ...(result.tool_result && { toolResult: result.tool_result }),
     ...(tickets && { tickets }),
     ...(asking && assistantSource === 'snapshot' && { bounds: { from: from_issue, to: to_issue } }),
@@ -166,4 +166,20 @@ export async function openConversation(csrf: string, item: Conversation, signal:
     turns.every((turn, i) => turn.version === end - turns.length + i) &&
     next_before === (turns[0].version === 1 ? null : turns[0].version))
   return { conversation, archived: turns.map(restoreTurn), before: next_before }
+}
+
+// A recall never changes the transcript's scroll cursor or active conversation.
+// Read only this thread, a page at a time. A concurrent write invalidates the
+// display positions, so never splice a new header onto an old page.
+export async function readPlanTurns(csrf: string, item: Conversation, signal: AbortSignal) {
+  const pages: Turn[][] = []
+  let before: number | undefined
+  do {
+    signal.throwIfAborted()
+    const page = await openConversation(csrf, item, signal, before)
+    if (page.conversation.version !== item.version) throw failure('VERSION_CONFLICT')
+    pages.push(page.archived.filter(turn => turn.ticket || turn.tickets))
+    before = page.before ?? undefined
+  } while (before)
+  return pages.reverse().flat()
 }

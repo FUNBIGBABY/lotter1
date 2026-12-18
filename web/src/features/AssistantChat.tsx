@@ -9,6 +9,7 @@ import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import type { Ticket } from '../domain/tickets'
+import type { Plan } from '../domain/planRecall'
 import type { TrendQuery } from '../domain/trendQuery'
 import type { Bounds } from '../domain/liveAnalysis'
 import type { PeriodComparison } from '../domain/periodComparison'
@@ -23,6 +24,7 @@ import type { StrategyTurn, useStrategies } from './useStrategies'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
+  plan?: Plan
   toolResult?: components['schemas']['ToolResult']
   localRank?: boolean
   simulated: boolean | null
@@ -42,6 +44,9 @@ export type Turn = {
 export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery } | { label: string; periods: PeriodComparison }
 
 type Props = {
+  planReview?: ReactNode
+  planPreview?: boolean
+  groups?: Map<string, number>
   mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
   generation: number
   archived?: Turn[]
@@ -119,8 +124,14 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
             <ReplyIcon size={14} />追问
           </button>}
       </div>
+      {turn.plan && <div className="plan-version">
+        {props.groups?.has(turn.plan.set_id) ? '第 ' + props.groups.get(turn.plan.set_id) + ' 组' : '会话方案'}
+        {' · 第 ' + turn.plan.revision + ' 版'}
+        {turn.plan.parent_revision && ' · 由第 ' + turn.plan.parent_revision + ' 版修改'}
+        {tickets && ' · ' + tickets.length + ' 注'}
+      </div>}
       {toolResult && <p className="agent-tool-result">
-        本次方案 A（仅本次有效）· 第 {issue} 期
+        第 {issue} 期
         {toolResult.previous_issue && ' · 排除上期 ' + toolResult.previous_issue}
         {toolResult.task === 'explain_ticket' ? ' · 只读解释' : ' · 已本机验算'}
         {' · 模型请求 ' + toolResult.requests + ' 次'}
@@ -172,6 +183,7 @@ export function AssistantChat(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  const reviewing = !!props.planReview
   const [batchOpen, setBatchOpen] = useState(false)
   const filled = complete(draft.pick)
   useLayoutEffect(() => {
@@ -182,7 +194,7 @@ export function AssistantChat(props: Props) {
   useLayoutEffect(() => {
     const viewport = list.current!
     const last = turns.at(-1)
-    if (!pending && last && ('strategy' in last || 'periods' in last || (live && ('bounds' in last || 'tickets' in last && last.tickets)))) {
+    if (!pending && (reviewing || last && ('strategy' in last || 'periods' in last || (live && ('bounds' in last || 'tickets' in last && last.tickets))))) {
       const card = viewport.lastElementChild!
       // A long question can fill several screens. Start at the answer in that case.
       const reply = card.querySelector('.chat-reply')
@@ -190,7 +202,7 @@ export function AssistantChat(props: Props) {
         ? reply : card
       viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
     } else viewport.scrollTop = viewport.scrollHeight
-  }, [turns, pending])
+  }, [turns, pending, reviewing])
 
   const summary = describe(draft.pick) || '暂未选号'
   const replyProps = { ...props, select(reference: Reference | null) {
@@ -240,6 +252,7 @@ export function AssistantChat(props: Props) {
           <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' &&
             (props.agent ? '请求 DeepSeek 按用量计费。生成一注后可追问「为什么这么选？」' : '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」')}</p>
           <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和本机统计不存档。'}</p>
+          {props.navigation && <p>想看之前的号码，可以问「刚才那组第二注的蓝球是多少？」。本机回看不计费。</p>}
         </div>}
         {!live && !props.archived?.length && <div className="chat-welcome">
           <h3>想怎么选这一注？</h3>
@@ -262,6 +275,7 @@ export function AssistantChat(props: Props) {
           : 'local' in turn
           ? <LocalTrendCard key={index} label={turn.label} query={turn.local} history={history} all={props.allHistory} />
           : <Reply key={index} turn={turn} props={replyProps} />)}
+        {props.planReview}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>
           <div className="chat-thinking" role="status">正在核实本次请求…</div>
         </article>}
@@ -270,7 +284,8 @@ export function AssistantChat(props: Props) {
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
           {props.agent}
-          {props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&
+          {props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
+          props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&
             <div className="agent-preview">{props.batchPreview ? props.batchPreview + ' 注 · 确认后请求 1 次' :
               props.strategyPreview ? '本机策略 · 不计次数' : '本机统计 · 不计次数'}</div> :
           <span>{props.batchPreview ? props.batchPreview + ' 注 · ' + (props.mode === 'DeepSeek 试用' ? '确认后计 1 次' : '本机模拟') :

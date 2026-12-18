@@ -84,7 +84,7 @@ def snapshot(storage):
 
 
 @contextmanager
-def site(pg_bin, root, metrics):
+def site(pg_bin, root, metrics, *, assistant=None):
     started = perf_counter()
     with socket.socket() as sock, personal_storage(pg_bin, root, live=True) as storage:
         sock.bind(("127.0.0.1", 0))
@@ -93,7 +93,7 @@ def site(pg_bin, root, metrics):
         if storage.fresh:
             assert draws.check()
         assert draws.status().verified_count == 100
-        api = make_site(storage, origin, personal_assistant(False), updates=draws, public=PUBLIC)
+        api = make_site(storage, origin, assistant or personal_assistant(False), updates=draws, public=PUBLIC)
         with running_site(api, sock) as worker, httpx.Client(
             base_url=origin + "/api/v1/", headers={"Origin": origin}, trust_env=False, timeout=10,
         ) as client:

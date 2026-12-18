@@ -1782,6 +1782,54 @@
         "title": "PickInput",
         "type": "object"
       },
+      "PlanIdentity": {
+        "additionalProperties": false,
+        "description": "An immutable version of a set. Ticket IDs follow the displayed order.",
+        "properties": {
+          "parent_revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Revision"
+          },
+          "revision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "set_id": {
+            "format": "uuid",
+            "title": "Set Id",
+            "type": "string"
+          },
+          "ticket_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Ticket Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "set_id",
+          "ticket_ids",
+          "revision",
+          "parent_revision"
+        ],
+        "title": "PlanIdentity",
+        "type": "object"
+      },
       "Preference": {
         "additionalProperties": false,
         "properties": {
@@ -2173,6 +2221,16 @@
             "pattern": "^[0-9]+$",
             "title": "Issue",
             "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "to_issue": {
             "pattern": "^[0-9]+$",
@@ -2840,6 +2898,16 @@
             "pattern": "^[0-9]+$",
             "title": "Issue",
             "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reference": {
             "anyOf": [

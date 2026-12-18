@@ -4,6 +4,8 @@ import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import type { Reference } from '../domain/assistantFollow'
 import { assistantContext } from '../domain/assistantContext'
+import { groupNumbers } from '../domain/planIdentity'
+import { usePlanReview, type ReadPlans } from './PlanReview'
 import { questionHistory } from '../domain/assistantQuestion'
 import { enoughCombinations, insufficient } from '../domain/assistantBatch'
 import { liveQuestionRows } from '../domain/liveAnalysis'
@@ -59,6 +61,7 @@ export type Session = {
   memoryUnavailable: boolean
   verifyPreferences?: () => Promise<Preference[] | undefined>
   read: typeof readQuota
+  readPlans?: ReadPlans
   suggest: Suggest
 }
 
@@ -89,6 +92,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   // A new guest page or temporary thread must not inherit a previous signature.
   const [contextId] = useState(() => crypto.randomUUID())
   const [selected, setSelected] = useState<Reference | null>()
+  const [recalled, setRecalled] = useState<Turn>()
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [mode, setMode] = useState<AgentMode>('smart')
   const [direct, setDirect] = useState<Instruction['action'] | null>(null)
@@ -216,6 +220,27 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
 
   const thread = [...session?.archived ?? [], ...messages]
   const { available, implicit, previous } = assistantContext(thread, issue, generation)
+  // A reviewed card on an earlier page is available only after an explicit
+  // choice. It never joins the sequence of implicit editing targets.
+  if (selected && selected === recalled?.reference && selected.issue === issue && selected.generation === generation) {
+    available.set(selected, recalled.instruction)
+  }
+  const review = usePlanReview({
+    enabled: live && personal && !!session, issue, generation, text, selected,
+    turns: messages, readPlans: session?.readPlans, notify: setNotice,
+    accept(question) {
+      setText(current => current.trim() === question ? '' : current)
+    },
+    select(turn) {
+      setRecalled(turn)
+      setSelected(turn.reference)
+      setDirect(null)
+      setNotice('已引用这版号码。可继续追问或指定要改的球。')
+    },
+  })
+  useLayoutEffect(() => {
+    if (recalled && selected !== recalled.reference) setRecalled(undefined)
+  }, [recalled, selected])
   const recent = turns.at(-1) ?? session?.archived.at(-1)
   const route = routeAssistant(text, {
     tools: spending ? {
@@ -234,12 +259,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const intent = route.kind === 'preference' ? route.value : undefined
   const preview = route.kind === 'instruction' && typeof route.value === 'object' ? route.value : undefined
   const localQuery = route.kind === 'lookup' || route.kind === 'comparison' || route.kind === 'ranking'
-  const localCommand = !sending && !strategies.busy && ((!strategies.disabled && route.kind === 'strategy') ||
+  const localCommand = !review.busy && !sending && !strategies.busy && (!!review.query || (!strategies.disabled && route.kind === 'strategy') ||
     (!paused && localQuery) || (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   const quote = deepseek && route.kind !== 'strategy' && (preview?.follow?.reference || selected)
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
     if (sending || paused || sender.current || strategies.busy) return
+    review.dismiss()
     if (typeof query === 'string') return setNotice(query)
     setNotice('')
     if (typed) {
@@ -257,6 +283,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
+    if (review.busy) return
+    if (!command && review.query) {
+      if (sending || sender.current || strategies.busy) return
+      setDirect(null)
+      return void review.find()
+    }
+    review.dismiss()
     if (!command && route.kind === 'ranking') {
       if (sending || paused || sender.current || strategies.busy) return
       const ranking = route.value
@@ -329,7 +362,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek') {
-    if (sender.current || paused) return
+    if (sender.current || paused || review.busy) return
+    review.dismiss()
     const { action, label, follow, tool } = instruction
     const version = revision.current
     if (!history.length || history[0].code !== fromIssue || history.at(-1)?.code !== toIssue) {
@@ -393,7 +427,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
-        statistics: result.statistics, toolResult: result.toolResult }])
+        statistics: result.statistics, toolResult: result.toolResult, plan: result.plan }])
     } catch (error) {
       setDirect(null)
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
@@ -462,7 +496,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <span>{last.simulated ? '上次模拟' : 'DeepSeek'} · {last.tickets.length} 注候选</span>
       <button type="button" onClick={() => setOpen(true)}>查看整组号码</button>
     </div>}
-    {open && <AssistantChat turns={turns} pending={pending} disabled={disabled}
+    {open && <AssistantChat turns={turns} pending={pending} disabled={disabled || review.busy}
+      groups={session?.earlier ? undefined : groupNumbers(thread)}
+      planReview={review.card} planPreview={!!review.query}
       agent={spending && <AgentBudgetDetails spending={spending} mode={mode} busy={sending} stop={stop}
         change={value => { setMode(value); setNotice('') }} />}
       direct={direct && <div className="chat-direct">
@@ -500,7 +536,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       onSubmit={submit} onPlace={place} withPreferences={session?.memoryVersion != null}
       onBatch={(count, keep) => void send({ action: keep ? 'complete' : 'suggest', draft, count,
         label: (keep ? '保留本行已选号码，补齐 ' : '另选 ') + count + ' 注' })}
-      onClose={() => { strategies.dismiss(); setOpen(false); setManagement(null) }}
+      onClose={() => { review.dismiss(); strategies.dismiss(); setOpen(false); setManagement(null) }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
         void send(turn.instruction.action === 'ask' || turn.instruction.count ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })

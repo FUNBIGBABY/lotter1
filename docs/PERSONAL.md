@@ -1,4 +1,4 @@
-# 拾彩个人版 · AI05
+# 拾彩个人版 · AI06
 
 在自己的电脑上打开 [真实开奖个人版](http://127.0.0.1:5199/)，看到「个人模式」后即可选号。无需注册、输入邮箱或获取验证码。地址中的端口是入口的一部分，刷新旧版页面仍会进入旧版。
 
@@ -163,6 +163,24 @@ $pgBin = (Resolve-Path '../test-results/u01-tools/pgserver/pginstall/bin').Path
 3. 默认不选中任何建议。勾选想保留的球，再点「确认保存为喜欢」。已有的保留、排除和喜欢不会被覆盖。可在面板撤销上次改动，也能用「添加或修改号码」更改同色同号的偏好，或点已保存项确认移除。
 4. 学习不调用模型，不上传号码单，不读取聊天或跨期记录。仅保存确认的球色、号码和选择。实际选号时以当次确认的条件为准。临时对话中不能学习或修改长期偏好。
 
+<a id="ai06"></a>
+## 在当前对话找回号码
+
+更新后先等号码单同步完成，正常停止并重新启动拾彩，再刷新 [5199 个人版](http://127.0.0.1:5199/)。打开「选号助手」，生成的方案按首次出现的顺序编号。一次生成三注属于同一组。修改其中一组单注时会产生新版本，组号保持不变。点「会话历史」可以继续之前的普通对话。
+
+| 可以这样问 | 回看内容 |
+| --- | --- |
+| 刚才那组的第二注，原来蓝球是多少？ | 最近一组第 2 注初版的蓝球 |
+| 第1组第2注 | 按顺序显示这一注的六红一蓝 |
+| 之前那组 | 有多个匹配时，列出最多三个候选供选择，也可直接输入组号 |
+| 之前避开上期的那组 | 查找有避开上期工具记录的方案 |
+| 修改之前的版本 | 找到当前版本直接从哪一版改来 |
+| 第二组第二版的答复 | 回看这版方案当时的答复 |
+
+输入区显示「本机回看 · 不计费」时，查找只在本机进行。回看不会改试选、号码单或当前引用。需要沿用某版时，先点该单注的「以这版继续」，再输入改号要求，并在发送前核对引用。例如从第 1 版改出第 2 版，再回到第 1 版改一次，会得到第 3 版。这时「修改之前」指第 1 版。多个版本都能回看。过期记录只能看，多注的逐注修改与撤销留到 AI09。
+
+每次只查当前对话，可跨页找回。早期记录没有保存父版本，按独立方案查看。使用过偏好的答复只在原卡上查看，不作为回看引用。单独的本机统计、按频次取号和号码单没有会话组号。普通会话不额外保存提问原文。临时对话只在当前页面有效，结束后无法从普通历史找回。删除对话会清除其中的方案和版本，号码单不受影响。
+
 <a id="ai05"></a>
 ## 生成一注和追问理由
 
@@ -207,6 +225,7 @@ foreach ($engine in @('chrome', 'webkit')) {
     .\.venv\Scripts\python.exe -m tests.check_live_questions --pg-bin $pgBin --browser $engine
     .\.venv\Scripts\python.exe -m tests.check_live_questions --agent --pg-bin $pgBin --browser $engine
     .\.venv\Scripts\python.exe -m tests.check_live_questions --tools --pg-bin $pgBin --browser $engine
+    .\.venv\Scripts\python.exe -m tests.check_live_questions --plans --pg-bin $pgBin --browser $engine
     .\.venv\Scripts\python.exe -m tests.serve_live --pg-bin $pgBin --check $engine
     # 下列三项是旧演示版的回归
     .\.venv\Scripts\python.exe -m tests.serve_personal --pg-bin $pgBin --check $engine

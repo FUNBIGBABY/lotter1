@@ -9,6 +9,7 @@ import { countHits, digits } from '../domain/chart'
 import { hasResult, type Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import { ticketKey, toTicket, type Ticket } from '../domain/tickets'
+import { samePlan, validPlan } from '../domain/planIdentity'
 import { available, modes, validSpending, yuan, type AgentMode } from './agentBudget'
 
 type Api = components['schemas']
@@ -178,7 +179,15 @@ function validToolResult(input: Api['SuggestionInput'], result: Api['SuggestionR
 export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult'], tool?: ToolRequest) {
   if (!validToolResult(input, result, tool)) throw new TrialError('工具结果与本次授权或号码条件不符，已停止展示。')
   const { draft, edit } = input
-  const { candidate, candidates, explanation, simulated, reference } = result
+  const { candidate, candidates, explanation, simulated, reference, plan } = result
+  const source = input.reference?.plan
+  if ((plan && !validPlan(plan, candidate ? 1 : candidates?.length ?? 0)) ||
+      (reference && (!!plan !== !!reference.plan || (plan && !samePlan(plan, reference.plan!)))) ||
+      (input.edit && source && (!plan || plan.set_id !== source.set_id ||
+        plan.ticket_ids[0] !== source.ticket_ids[0] || plan.parent_revision !== source.revision)) ||
+      (input.provider_consent && !input.edit && plan && plan.revision !== 1)) {
+    throw new TrialError('未能核实本次方案和原注版本，请重新打开对话。')
+  }
   // The stored snapshot intentionally omits the request's mode and consent.
   const answerLimit = live && (input.agent_mode || !input.provider_consent) ? agentTextLimit : 320
   const answer = input.action === 'ask' ? explanation : explain(input, result.statistics, simulated)
@@ -312,5 +321,6 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     throw new TrialError('未能核实本次期次或统计，已停止展示。')
   }
   if (note && result.reference) throw new TrialError('使用偏好的答复不能作为上文。')
-  return { ...checkedCard(input, result, tool), statistics, simulated, note, toolResult: result.tool_result ?? undefined }
+  return { ...checkedCard(input, result, tool), statistics, simulated, note, toolResult: result.tool_result ?? undefined,
+    plan: result.plan ?? undefined }
 }

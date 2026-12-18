@@ -5,9 +5,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from .assistant_models import SuggestionResult
+from .assistant_models import PlanIdentity, SuggestionResult
 from .assistant_text import validate_answer
 from .conversation_models import ConversationInput, ConversationSummary, ConversationTurn
+from .plan_identity import ordinary_plan, revision
 from .preference_models import MemoryUse, apply_preferences
 from .preferences import check_memory
 from .service import ApiError
@@ -38,6 +39,10 @@ def require_version(row, version: int) -> ConversationSummary:
 
 def _verify_cards(turn: ConversationTurn) -> None:
     data, result = turn.suggestion, turn.result
+    if result.plan and result.plan.revision > 1:
+        if (result.plan.revision > turn.version or data.action != "ask" or result.candidate is None
+                or result.tool_result or turn.memory):
+            raise unavailable()
     if data.count is not None:
         if (result.source != "snapshot" or result.candidate or result.reference
                 or not result.candidates or len(result.candidates) != data.count):
@@ -83,6 +88,7 @@ def read_turn(user_row, reply_row, version: int) -> ConversationTurn:
 class ConversationStore:
     store: SheetStore
     user: UUID
+    live_personal: bool = False
 
     def subject(self) -> bytes:
         return self.store.payload_mac(b"account-assistant-ledger", [str(self.user)])
@@ -120,6 +126,10 @@ class ConversationStore:
             if len(rows) != 2 * (last - first + 1):
                 raise unavailable()
             turns = [read_turn(rows[n], rows[n + 1], first + n // 2) for n in range(0, len(rows), 2)]
+            if self.live_personal:
+                for turn in turns:
+                    if turn.result.source == "snapshot" and not turn.result.plan:
+                        turn.result.plan = ordinary_plan(turn.result, item.id, turn.version)
             return dict(conversation=item, turns=turns, next_before=first if first > 1 else None)
 
     def check(self, id: UUID, version: int):
@@ -160,6 +170,27 @@ class ConversationStore:
                     WHERE user_id=%s AND id=%s RETURNING id, title, version, updated_at
                 """, (self.user, data.conversation_id)).fetchone()
             item = require_version(row, turn.version)
+            if self.live_personal:
+                if data.suggestion.edit:
+                    # The quoted ID and revision have already passed HMAC verification.
+                    # Under the same row lock as the append, branch from the quoted
+                    # parent while numbering after the most recent sibling.
+                    parent = data.suggestion.reference.plan
+                    if parent is None:
+                        raise unavailable()
+                    row = conn.execute("""
+                        SELECT (cards->0->'result'->'plan')::text FROM shicai.message
+                        WHERE user_id=%s AND conversation_id=%s AND role='assistant'
+                          AND cards->0->'result'->'plan'->>'set_id'=%s
+                        ORDER BY ordinal DESC LIMIT 1
+                    """, (self.user, item.id, str(parent.set_id))).fetchone()
+                    # A legacy root has no stored plan until its first edit.
+                    latest = PlanIdentity.model_validate_json(row[0]) if row else None
+                    if latest and latest.ticket_ids != parent.ticket_ids:
+                        raise unavailable()
+                    result.plan = revision(parent, latest.revision if latest else 1)
+                else:
+                    result.plan = ordinary_plan(result, item.id, item.version)
             # A schedule may close during a row-lock wait. Resolve the issue and recheck the
             # publication after the lock, using the same application role as sheet confirmations.
             conn.execute("SELECT code FROM shicai.lock_issue(%s)", (result.issue,))

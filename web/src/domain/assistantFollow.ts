@@ -3,6 +3,7 @@ import { livePeriodPattern, textProblem } from './assistantQuestion'
 import { digits } from './chart'
 import type { Draft } from './picker'
 import { toTicket, type Ticket } from './tickets'
+import { validPlan } from './planIdentity'
 
 type Api = components['schemas']
 export type Reference = Api['ReplyReference']
@@ -20,7 +21,9 @@ export function referenceCounts(ticket: Ticket, counts: Api['DrawFrequencies']) 
 }
 
 export function validReference(value: Reference, issue: string, generation: number) {
-  if (!value || Object.keys(value).length !== 7 || value.issue !== issue || value.generation !== generation ||
+  if (!value || Object.keys(value).length !== (value.plan ? 8 : 7) ||
+      (value.plan && (!value.candidate || !validPlan(value.plan, 1))) ||
+      value.issue !== issue || value.generation !== generation ||
       typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token) || textProblem(value.answer, 96) ||
       ![value.from_issue, value.to_issue].every(v => typeof v === 'string' && /^\d+$/.test(v))) return false
   const candidate = value.candidate

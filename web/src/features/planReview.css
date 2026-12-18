@@ -1,0 +1,13 @@
+.plan-version { margin: 8px 0 2px; color: #884222; font-size: 13px; font-weight: 650; }
+.plan-review .chat-meta, .plan-review .plan-continue { display: flex; align-items: center; gap: 6px; }
+.plan-review .chat-reply { border-color: #ebd6bd; background: #fffefa; }
+.plan-review .plan-numbers { display: grid; gap: 5px; margin: 10px 0; font-size: 13px; color: #785640; }
+.plan-review .plan-numbers strong { color: #493123; font-size: 16px; font-variant-numeric: tabular-nums; }
+.plan-review .plan-numbers .numbers { --ball-size: clamp(24px, 8vw, 32px); margin: 0; gap: 4px; }
+.plan-review .plan-choice, .plan-review .plan-continue {
+  border: 1px solid #eccdb8; border-radius: 10px; background: #fff5ea; color: #933919;
+  margin-top: 9px; padding: 10px 12px; min-height: 42px; font-size: 13px; text-align: left;
+}
+.plan-review .plan-choice { display: grid; width: 100%; gap: 4px; }
+.plan-review .plan-choice span { color: #775544; font-size: 12px; }
+.plan-review button:enabled:hover { background: #ffe6ce; }

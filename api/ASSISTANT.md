@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI05 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI06 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI06 方案版本](#ai06)**　个人版会话的含号码答复新增可选 `plan`，支持查找旧版并明确选择引用。纯回看不调用模型。
 
 **[AI05 单注工具](#ai05)**　限真实开奖个人版的金额预算模式。每次确认仅授权当前任务。上期排除、单注生成和只读解释均沿用现有会话接口。
 
@@ -333,6 +335,22 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai06"></a>
+## 会话组、注和版本
+
+`POST /api/v1/me/conversations/suggest` 和 `GET /api/v1/me/conversations/{id}` 沿用原有授权。真实开奖个人版含号码的 `result` 带 `plan`，仅解释、分析或无号码的答复不分配新版本。旧卡读取时派生稳定标识。组号和注号是界面展示位置，不能直接用位置发起改号。
+
+| PlanIdentity 字段 | 约束 |
+| --- | --- |
+| `set_id` | 服务端分配的组 UUID，独立生成另起一组 |
+| `ticket_ids` | 与返回顺序一致的 1 至 5 个独立 UUID，数量与注数相同 |
+| `revision` | 从 1 开始的正整数，新分支也要取得新的版本号 |
+| `parent_revision` | 初版为 null，其余指向早于本版的直接父版本 |
+
+用户点「以这版继续」后，当次单注追问带回完整的 `reference`，其中 `plan` 受服务端签名保护。只接受当前会话、有效期次和开奖版本下的引用。修改须指定真实原注，旧签名失效、字段被改或临时版本已淘汰时拒绝改号。多注整组和使用偏好的答复不发可追问签名。模型消息中的 `previous` 仍只含获准的 `answer` 和 `candidate`。
+
+普通回看使用详情接口的 `before` 游标，发现会话更新、删除或分页不完整时停止。临时回看只使用当前页面的卡片。没有增加跨会话检索入口。用 `tests.check_live_questions --plans` 进行浏览器离线验证，Windows 另在 `api/` 运行 `.\.venv\Scripts\python.exe -m tests.check_plan_recovery --pg-bin $pgBin` 检查临时库的备份恢复。
 
 <a id="ai05"></a>
 ## 单注任务与工具回执

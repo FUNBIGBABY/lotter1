@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass
 from math import comb
 from typing import TYPE_CHECKING, Annotated, Literal, Self
+from uuid import UUID
 
 from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
@@ -51,6 +52,27 @@ def distinct(candidates: list[Candidate]) -> list[Candidate]:
 Batch = Annotated[list[Candidate], Field(min_length=2, max_length=5), AfterValidator(distinct)]
 
 
+PlanId = Annotated[UUID, Field(strict=False)]
+
+
+class PlanIdentity(Model):
+    """An immutable version of a set. Ticket IDs follow the displayed order."""
+
+    set_id: PlanId
+    ticket_ids: list[PlanId] = Field(min_length=1, max_length=5)
+    revision: Revision
+    parent_revision: Revision | None
+
+    @model_validator(mode="after")
+    def check_identity(self) -> Self:
+        if len(set(self.ticket_ids)) != len(self.ticket_ids) or self.set_id in self.ticket_ids:
+            raise ValueError("方案和各注的编号必须独立")
+        if (self.parent_revision is None) != (self.revision == 1) or (
+                self.parent_revision is not None and self.parent_revision >= self.revision):
+            raise ValueError("方案的父版本必须早于本版")
+        return self
+
+
 class PreviousReply(Model):
     answer: str = Field(min_length=1, max_length=96, repr=False)
     candidate: Candidate | None
@@ -62,6 +84,13 @@ class ReplyReference(PreviousReply):
     from_issue: Code
     to_issue: Code
     token: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
+    plan: PlanIdentity | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def check_ticket(self) -> Self:
+        if self.plan and (not self.candidate or len(self.plan.ticket_ids) != 1):
+            raise ValueError("引用的方案必须只有一注")
+        return self
 
 
 class BallEdit(Model):
@@ -231,11 +260,18 @@ class SuggestionResult(ResponseBase):
     candidates: Batch | None = Field(default=None, exclude_if=lambda rows: rows is None,
                                      description="仅多注时返回，按建议顺序排列。此时 candidate 和 reference 为空")
     explanation: str
+    plan: PlanIdentity | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_result: ToolResult | None = Field(default=None, exclude_if=lambda value: value is None)
     reference: ReplyReference | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
-    def check_tool_card(self) -> Self:
+    def check_card(self) -> Self:
+        if self.plan:
+            count = 1 if self.candidate else len(self.candidates or [])
+            if self.source != "snapshot" or len(self.plan.ticket_ids) != count or (self.candidate and self.candidates):
+                raise ValueError("方案编号和返回号码不符")
+        if self.reference and self.reference.plan != self.plan:
+            raise ValueError("签名引用和方案版本不符")
         if self.tool_result:
             readonly = self.tool_result.task == "explain_ticket"
             if (self.action != "ask" or self.simulated or self.source != "snapshot" or self.candidates
