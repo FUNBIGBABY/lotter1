@@ -26,6 +26,10 @@ export function periodCount(value: string) {
   return match ? digits.indexOf(match[1] || '一') * 10 + digits.indexOf(match[2] || '零') : NaN
 }
 
+// Only a number in a sample position is a window. Leave seven-digit issue
+// codes and requests such as “帮我生成一期” for their own handlers.
+export const livePeriodPattern = /(?:^|[,。!?;]|近|过去|过往|最新|最后|这|前|上|换成|改用|换到|改成|根据|基于|参考|分析|解读|结合|看看?|看一下|用|按照?|统计)的?\s*(?!\d{7}\s*期)([+负.\d零一二三四五六七八九十百千两-]+)\s*期/g
+
 // The preview, request bounds and locally checked statistics must all refer
 // to the same verified draws. Never silently shorten an explicit window.
 export function questionHistory(question: string, history: readonly Draw[], reference?: Reference): readonly Draw[] | string {

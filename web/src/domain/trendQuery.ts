@@ -1,4 +1,4 @@
-import { periodCount, textProblem } from './assistantQuestion'
+import { livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import type { Draw } from './draw'
 import { parseSample, toTicket, type Ticket } from './tickets'
 
@@ -20,6 +20,7 @@ type Context = {
   previous?: Ticket | null
   selected?: Ticket | null
   saved: readonly Ticket[]
+  recentRows?: (all: readonly Draw[], count: number) => readonly Draw[] | string
 }
 
 const metrics = [
@@ -44,7 +45,7 @@ const periodWindow = /(?:近|过去|过往|最新|最后|这|前|上)的?\s*([-�
 // Resolve bounds using the actual issue order, including cross-year windows.
 // Keep pending/review rows: filtering them could hide a break in the omission count.
 function range(text: string, ctx: Context) {
-  const windows = [...text.matchAll(periodWindow)]
+  const windows = [...text.matchAll(ctx.recentRows ? livePeriodPattern : periodWindow)]
   const spans = [...text.matchAll(/第?\s*(\d{3,})\s*期?\s*(?:到|至|[-~—–])\s*第?\s*(\d{3,})\s*期?/g)]
   let rest = text
   for (const match of [...windows, ...spans]) rest = rest.replace(match[0], ' ')
@@ -54,6 +55,10 @@ function range(text: string, ctx: Context) {
   if (windows.length) {
     const count = periodCount(windows[0][1])
     if (!Number.isInteger(count) || count < 1) return boundsHint
+    if (ctx.recentRows) {
+      const rows = ctx.recentRows(ctx.all, count)
+      return typeof rows === 'string' ? rows : { rest, rows, single: count === 1 }
+    }
     const available = Math.min(100, ctx.all.length)
     if (count > available) return '本机最多可查 ' + available + ' 期，请缩小查询范围。'
     return { rest, rows: ctx.all.slice(-count), single: count === 1 }
@@ -108,7 +113,10 @@ function compare(rest: string, rows: readonly Draw[], ctx: Context): TrendQuery 
 export function trendQuery(text: string, ctx: Context): TrendQuery | string | undefined {
   const original = text.normalize('NFKC').trim()
   const line = original.replace(/\s/g, '')
+  // An explicit opt-out in its own clause is not a request for new numbers.
+  // Only ignore it for action detection. Range and privacy checks use the original.
   const action = line.replace(/(?:试|候|已|所)选/g, '')
+    .replace(/(?:^|[,。!?;])(?:不用|不要|无需|别)(?:再)?(?:给我|帮我)?(?:选号|推荐号码|生成号码)(?=$|[,。!?;])/g, '')
   if (!line || /生成(?!的)|推荐(?!的)|补齐|换|改成|改为|选号|(?:选|来|给我)[一两二三\d]+[注组]|怎么选|记住|忘记|偏好|生日/.test(action) ||
     /为什么|为何|如何理解|怎么理解|什么意思|是什么意|什么是|怎么算|预测|概率|一定会|下(?:一)?期|会再开/.test(line)) return
   // Multiple spaced numbers also occur in keep/exclude commands. A reference
@@ -123,7 +131,8 @@ export function trendQuery(text: string, ctx: Context): TrendQuery | string | un
   const frequency = /冷热|热冷|[冷热][门球号]|最[冷热]|频次|频率|出现|几次|多少次|开出次数|开得最|开过|出过/.test(line)
   const shape = metrics.filter(([, match]) => match.test(line))
   const draws = /开奖号码|开奖结果|开奖明细|历史开奖|开奖历史|开奖列表|查历史|逐期|每期|明细|详情|开了什么|开出什么|开奖情况|开奖[。!?]*$/.test(line)
-  const explicit = /\d{5,}/.test(original) || /第\d+期/.test(line) || original.search(periodWindow) >= 0
+  const explicit = /\d{5,}/.test(original) || /第\d+期/.test(line) ||
+    original.search(ctx.recentRows ? livePeriodPattern : periodWindow) >= 0
   if (!overlap && !frequency && !omission && !shape.length && !draws && !explicit &&
       !/走势统计|高级统计|历史统计|高级走势|最新期/.test(line)) return
   if (/^(?:请|帮我|请帮我)?(?:分析|看看|统计)(?:当前|最近|这|这一|最近这一|所选)?(?:开出次数|次数|历史|开奖|走势)?[。!?]*$/.test(line)) return

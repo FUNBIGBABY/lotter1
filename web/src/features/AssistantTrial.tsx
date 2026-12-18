@@ -2,20 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
-import { followQuestion, type Reference } from '../domain/assistantFollow'
+import type { Reference } from '../domain/assistantFollow'
 import { questionHistory } from '../domain/assistantQuestion'
-import { batchInstruction, enoughCombinations, insufficient } from '../domain/assistantBatch'
-import { asksForInterpretation, continueLocal, continuesAnalysis, liveQuestionRows } from '../domain/liveAnalysis'
-import { periodComparison } from '../domain/periodComparison'
+import { enoughCombinations, insufficient } from '../domain/assistantBatch'
+import { liveQuestionRows } from '../domain/liveAnalysis'
+import { routeAssistant } from '../domain/assistantIntent'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
-import { onceText, preferenceIntent, type Intent, type Preference } from '../domain/preferences'
-import { strategyIntent } from '../domain/strategyIntent'
+import { onceText, type Intent, type Preference } from '../domain/preferences'
 import { useStrategies } from './useStrategies'
 import type { PanelProps } from './PreferencePanel'
-import { toTicket, type Ticket } from '../domain/tickets'
-import { trendQuery, type TrendQuery } from '../domain/trendQuery'
+import type { Ticket } from '../domain/tickets'
+import type { TrendQuery } from '../domain/trendQuery'
 import { quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
 import { live, personal } from '../trialModes'
 import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
@@ -208,9 +207,6 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (!error) setOpen(false)
   }
 
-  const batch = live && text.trim() ? batchInstruction(text, draft, deepseek) : undefined
-  const strategy = batch === undefined && text.trim() ? strategyIntent(text) : undefined
-  const intent = batch === undefined && strategy === undefined ? preferenceIntent(text, deepseek) : null
   const thread = [...session?.archived ?? [], ...messages]
   const eligible = ({ reference }: Turn) =>
     reference?.issue === issue && reference.generation === generation ? [reference] : []
@@ -221,31 +217,22 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const previous = afterBatch.reduce<Ticket | null>((ticket, turn) =>
     turn.ticket && (!turn.archived || (turn.archived.issue === issue && turn.archived.generation === generation))
       ? turn.ticket : ticket, null)
-  // Local queries remain local, even if a paid shortcut is active. A change of
-  // range on the most recent reply must never be parsed as a ball edit.
   const recent = turns.at(-1) ?? session?.archived.at(-1)
-  const liveText = live && batch === undefined && strategy === undefined && !intent && !!text.trim()
-  const comparison = liveText ? periodComparison(text, props.allHistory,
-    selected === undefined && recent && 'periods' in recent ? recent.periods : undefined) : undefined
-  const continuing = liveText && selected === undefined && continuesAnalysis(text)
-  const localFollow = continuing && recent && 'local' in recent
-    ? continueLocal(text, recent.local, props.allHistory) : undefined
-  const quoted = continuing && recent && 'instruction' in recent && recent.reference &&
-    available.includes(recent.reference) ? recent.reference : undefined
-  const interpretText = liveText && deepseek && (selected || quoted || asksForInterpretation(text))
-  const lookup = localFollow ?? (batch === undefined && strategy === undefined && comparison === undefined && !interpretText && text.trim() ? trendQuery(text, {
-    history, all: props.allHistory, current: toTicket(draft.pick), previous: selected === undefined ? previous : null,
-    selected: selected?.candidate, saved,
-  }) : undefined)
-  const localCommand = !sending && !strategies.busy && ((!strategies.disabled && strategy !== undefined) ||
-    (!paused && (lookup !== undefined || comparison !== undefined)) ||
-    (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
-  // null is an explicit decision to omit context from the current question.
-  const follow = deepseek && batch === undefined && !intent && !lookup && comparison === undefined && strategy === undefined && selected !== null
-    ? quoted ? { reference: quoted } : continuing && recent
-      ? '请点要引用的答复旁的「追问」，或写明新问题和期数。'
-      : followQuestion(text.trim(), draft, implicit, selected) : undefined
-  const quote = deepseek && strategy === undefined && (typeof follow === 'object' ? follow.reference : selected || undefined)
+  const route = routeAssistant(text, {
+    live, deepseek, draft, history, all: props.allHistory, saved, previous, implicit, selected,
+    recent: recent && {
+      local: 'local' in recent ? recent.local : undefined,
+      periods: 'periods' in recent ? recent.periods : undefined,
+      reference: 'reference' in recent && recent.reference && available.includes(recent.reference)
+        ? recent.reference : undefined,
+    },
+  })
+  const intent = route.kind === 'preference' ? route.value : undefined
+  const preview = route.kind === 'instruction' && typeof route.value === 'object' ? route.value : undefined
+  const localQuery = route.kind === 'lookup' || route.kind === 'comparison'
+  const localCommand = !sending && !strategies.busy && ((!strategies.disabled && route.kind === 'strategy') ||
+    (!paused && localQuery) || (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
+  const quote = deepseek && route.kind !== 'strategy' && (preview?.follow?.reference || selected)
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
     if (sending || paused || sender.current || strategies.busy) return
@@ -266,16 +253,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
-    if (!command && batch !== undefined) {
-      if (typeof batch === 'string') return setNotice(batch)
-      if (selected) return setNotice('多注选号不引用单注答复，请先取消引用。')
-      if (batch.fromPreference && session?.memoryVersion == null) {
-        return setNotice(session?.temporary ? '请先授权本次使用已有偏好。' : '请先开启偏好记忆并保存号码。')
-      }
-      return void send(batch, true)
-    }
-    if (!command && strategy !== undefined) return strategies.submit(strategy, line)
-    if (!command && comparison !== undefined) {
+    if (!command && route.kind === 'strategy') return strategies.submit(route.value, line)
+    if (!command && route.kind === 'comparison') {
+      const comparison = route.value
       if (sending || paused || sender.current || strategies.busy) return
       if (typeof comparison === 'string') return setNotice(comparison)
       setTurns(items => [...items, { label: line.trim(), periods: comparison }])
@@ -284,7 +264,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       setText('')
       return
     }
-    if (!command && lookup !== undefined) return localResult(line.trim(), lookup, true)
+    if (!command && route.kind === 'lookup') return localResult(line.trim(), route.value, true)
     if (!command && intent) {
       if (intent.kind === 'error') return setNotice(intent.message)
       if (intent.kind === 'once') line = intent.text
@@ -314,22 +294,21 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           personal ? '请先开启偏好记忆。' : '请先登录并开启偏好记忆。')
       }
     }
-    if (!command && !intent && selected && deepseek && !/生日|比较/.test(line)) {
-      if (typeof follow === 'string') return setNotice(follow)
-      return void send({ action: 'ask', draft, label: line.trim(), follow }, true)
-    }
     const instruction: Instruction | string = command
-      ? { action: command, draft, label: prompts[command] } : interpret(line, draft, deepseek)
+      ? { action: command, draft, label: prompts[command] }
+      : route.kind === 'instruction' ? route.value : interpret(line, draft, deepseek)
     if (typeof instruction === 'string') return setNotice(instruction)
+    if ('count' in instruction && instruction.count) {
+      if (selected) return setNotice('多注选号不引用单注答复，请先取消引用。')
+      if (instruction.fromPreference && session?.memoryVersion == null) {
+        return setNotice(session?.temporary ? '请先授权本次使用已有偏好。' : '请先开启偏好记忆并保存号码。')
+      }
+    }
     if ('birthday' in instruction && instruction.birthday) {
       setDirect(null)
       setText(instruction.label)
       setNotice('仅提取月和日作为红球。请核对后再次发送，生日不会上传。')
       return
-    }
-    if (!command && !intent && instruction.action === 'ask') {
-      if (typeof follow === 'string') return setNotice(follow)
-      if (follow) return void send({ action: 'ask', draft, label: line.trim(), follow }, true)
     }
     void send(!command && intent ? { ...instruction, fromPreference: true } : instruction, !command, guestHint)
   }
@@ -475,9 +454,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         },
       })}
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
-      strategies={strategies} strategyPreview={strategy !== undefined}
-      batchPreview={typeof batch === 'object' ? batch.count : undefined}
-      allHistory={props.allHistory} localPreview={typeof lookup === 'object' || typeof comparison === 'object'}
+      strategies={strategies} strategyPreview={route.kind === 'strategy'}
+      batchPreview={preview?.count}
+      allHistory={props.allHistory} localPreview={localQuery && typeof route.value === 'object'}
       onStats={() => localResult('查看当前范围的走势统计', { kind: 'overview', rows: history })}
       onCheck={ticket => localResult('这注号码在历史上出现过吗？', {
         kind: 'overlap', ticket, rows: props.allHistory, source: '所选候选',

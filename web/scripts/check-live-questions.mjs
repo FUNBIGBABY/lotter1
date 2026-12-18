@@ -66,6 +66,25 @@ async function check(mobile) {
     await field.fill(text)
     await button(chat, '发送指令').click()
   }
+  async function previewOnly(text, { count, size, rules, edit, structured = false } = {}) {
+    const before = sent.length
+    await submit(text)
+    const kind = count ? '多注选号 · ' + count + ' 注' : edit ? '引用追问' : '自然语言提问'
+    await expect(consent.locator('#provider-details > strong')).toContainText(kind)
+    if (structured) await expect(consent.locator('.provider-question')).toHaveCount(0)
+    else await expect(consent.locator('.provider-question')).toHaveText(text)
+    if (size) await expect(consent).toContainText('同时发送 ' + size + ' 期已核实样本')
+    if (rules) await expect(consent.locator('.provider-rules').last()).toContainText(rules)
+    if (edit) await expect(consent.locator('.provider-edit')).toHaveText(edit)
+    else await expect(consent.locator('.provider-reference')).toHaveCount(0)
+    await noOverflow(consent)
+    await button(consent, '取消').click()
+    await expect(consent).toHaveCount(0)
+    await expect(field).toHaveValue(text)
+    expect(sent).toHaveLength(before)
+    expect(errors).toEqual([])
+    await expect(chat).toContainText(remaining())
+  }
   async function ask(question, size, previous, temporary = false) {
     const before = sent.length
     await submit(question)
@@ -121,13 +140,28 @@ async function check(mobile) {
     await expect(chat.locator('.chat-notice')).toContainText(/99|100/)
     await expect(field).toHaveValue('近101期帮我选一注')
     await expect(consent).toHaveCount(0)
-    await submit(pick)
-    await expect(consent.locator('.provider-question')).toHaveText(pick)
-    await button(consent, '取消').click()
-    await expect(field).toHaveValue(pick)
-    expect(sent).toHaveLength(0)
+    // Replay the confusing requests from the personal trial, without sending them.
+    await previewOnly('近20期帮我挑一注，别有连号', { size: 20 })
+    await previewOnly('看看20期走势，推荐一注', { size: 20 })
+    await previewOnly('根据最近20期，保留红球08和16，排除蓝球05，给我一注', {
+      size: 20, rules: '保留红球 08、16。排除蓝球 05',
+    })
+    await previewOnly('我要两注，不要4和7做蓝球', {
+      count: 2, rules: '排除蓝球 04、07', structured: true,
+    })
+    await previewOnly('给我两注，不要3连号', { count: 2, rules: '当前没有锁定或排除号码' })
+    await previewOnly('我想要四注，保留红球10，蓝球避开08，尽可能分散些。', {
+      count: 4, rules: '保留红球 10。排除蓝球 08',
+    })
+    await previewOnly('我想要一注红球三区各取两个、蓝球取偶数，给我看看搭配思路。')
+    await previewOnly('今天只买一注，帮我选个冷门一点的，别全是热号。')
+    await previewOnly('我想守号，给我来两组，每一组必须有红球08和16，蓝球固定03。', {
+      count: 2, rules: '保留红球 08、16，蓝球 03',
+    })
+    await previewOnly(pick, { size: 20 })
 
     const first = await ask(pick, 20)
+    await previewOnly('红球别动，蓝球改成09', { size: 20, edit: '蓝球 02 换成 09，其余号码不变。' })
     const second = await ask(expand, 30, first.result)
     const third = await ask(explain, 30, second.result)
     expect(third.result.from_issue).toBe(second.result.from_issue)
@@ -135,6 +169,13 @@ async function check(mobile) {
     await cards.last().getByTestId('verified-analysis').scrollIntoViewIfNeeded()
     await page.screenshot({ path: tag + '-answer.png' })
 
+    await submit('近20期连号出现几次？')
+    await expect(chat.locator('.trend-local .trend-answer')).toContainText('期出现连号')
+    await submit('近20期连号出现几次？不要给我选号。')
+    await expect(chat.locator('.trend-local .trend-answer')).toHaveCount(2)
+    await expect(chat.locator('.trend-local .trend-answer').last()).toContainText('期出现连号')
+    await expect(consent).toHaveCount(0)
+    expect(sent).toHaveLength(3)
     await submit('对比近10期和前10期，哪些红球升温了')
     await expect(comparisons).toHaveCount(1)
     await expect(comparisons.first().locator('.period-heading')).toContainText('前 10 期')

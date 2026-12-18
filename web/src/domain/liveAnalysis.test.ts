@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { previewHistory } from '../data/preview'
 import type { Reference } from './assistantFollow'
 import type { Draw } from './draw'
-import { analysisFacts, asksForInterpretation, continueLocal, continuesAnalysis, liveQuestionRows } from './liveAnalysis'
+import { analysisFacts, asksForInterpretation, continueLocal, continuesAnalysis, liveQuestionRows, recentVerifiedRows } from './liveAnalysis'
 import { trendQuery, type TrendQuery } from './trendQuery'
 import { trendStats } from './trendStats'
 import { trendAnswer } from './trendSummary'
@@ -21,6 +21,22 @@ it.each(['请根据最近20期中奖球预测最有可能的一注球', '请解�
     expect(lookup(text)).toEqual(all.slice(-20))
   },
 )
+
+it.each(['看看20期走势，推荐一注', '看一下二十期，选一注', '按 ２０ 期走势选一注',
+  '20期走势，蓝球选08', '结合二十期数据，保留红08、16，生成一期'])(
+  'AI01 未带「最近」的明确期数也能取足样本 %s', text => {
+    expect(lookup(text)).toEqual(all.slice(-20))
+  })
+
+it('期号、号码和选号数量不能当成最近期数', () => {
+  expect(lookup('看看第2026132期')).toEqual([visible[0]])
+  expect(lookup('看看2026132到2026134期')).toEqual(visible.slice(0, 3))
+  expect(lookup('帮我看看红球20，给我生成一期')).toBe(visible)
+  for (const invalid of ['看看第20期', '第二十期走势', '看看10到20期', '看看20期或10期', '近10期和20期',
+    '看看20期，近10期也行', '参考第2026132期，看20期走势', '看看+20期', '看看20期，邮箱']) {
+    expect(typeof lookup(invalid), invalid).toBe('string')
+  }
+})
 
 it('引用沿用原始范围，明确改期时重算，指定图上范围时回到当前图表', () => {
   expect(lookup('生成一注并说明思路')).toBe(visible)
@@ -46,12 +62,26 @@ it('遇到待核验保留中间行，重号不跨未核实和缺期，默认窗�
   } : { ...r, gapBefore: i === 6 })
   const scope = liveQuestionRows('最近3期选一注', rows.slice(-2), rows)
   expect(scope).toEqual(rows.slice(5, 9))
+  expect(recentVerifiedRows(rows, 3)).toEqual(scope)
+  expect(continueLocal('那最近三期呢？', local, rows)).toEqual({ ...local, rows: scope })
+  expect(continueLocal('那换成近九期呢？', local, rows)).toContain('只有 8 期')
   if (typeof scope === 'string') throw Error(scope)
   expect(analysisFacts(scope)).toMatchObject({ verified: 3, skipped: 1, gaps: 1, comparableDraws: 0 })
   expect(liveQuestionRows('最近9期选一注', rows, rows)).toContain('只有 8 期')
   expect(liveQuestionRows('分析最近一期', rows, rows)).toEqual([rows[8]])
   expect(liveQuestionRows('请帮我分析', rows.slice(-1), rows)).toContain('暂无')
   expect(analysisFacts(rows.slice(-1))).toBeUndefined()
+})
+
+it('近期窗口在历史不足或跨度超过 100 行时给出提示', () => {
+  for (const value of [0, -1, 1.5, Number.NaN, Infinity, all.length + 1]) {
+    expect(typeof recentVerifiedRows(all, value)).toBe('string')
+  }
+  const longer = Array.from({ length: 101 }, (_, i): Draw => ({
+    ...all[0], code: String(2026001 + i), resultState: i === 1 ? 'review' : 'verified',
+  }))
+  expect(recentVerifiedRows(longer, 100)).toContain('最多')
+  expect(recentVerifiedRows(longer, 99)).toEqual(longer.slice(2))
 })
 
 it('与后端固定 10、20、30 期均值和连续期对独立对照', () => {

@@ -1,5 +1,5 @@
 import type { components } from '../data/api.generated'
-import { textProblem } from './assistantQuestion'
+import { livePeriodPattern, textProblem } from './assistantQuestion'
 import { digits } from './chart'
 import type { Draft } from './picker'
 import { toTicket, type Ticket } from './tickets'
@@ -77,8 +77,10 @@ export function matchesEdit(old: Ticket, edit: Edit, next: Ticket | null) {
 
 const oneBall = '每次请改一颗球，例如「把红球 03 换成 09」或「换个蓝球」。'
 const noTicket = '当前对话没有可引用的候选号，请先生成一注或选择有号码的回复。'
+const unchanged = /(?:保持|保留|固定|(?:别|不要|不)(?:动|改|换))(?:全部|所有|原来?的?|六个)?[红蓝]球(?!\d)|[红蓝]球(?:都|保持|全部|先)?(?:别|不要|不)(?:变|动|改|换)(?!成|为|到|\d)/g
 
 function parseEdit(line: string, old: Ticket): Edit | string {
+  if (/(?:别|不要|不用|不)(?:改|换|调)(?:成|为|到)/.test(line)) return '请明确要更换的球色和目标号码。'
   const [left, right, extra] = line.split(/换(?:成|为|到)|改(?:成|为)|调成/)
   const before = left.match(/\d+/g) ?? []
   const after = right?.match(/\d+/g) ?? []
@@ -98,14 +100,13 @@ function parseEdit(line: string, old: Ticket): Edit | string {
 // user selects a card or uses an explicit conversational reference.
 export function followQuestion(question: string, rules: Rules, available: Reference[],
   selected?: Reference): Follow | string | undefined {
-  const line = question.normalize('NFKC').replace(/\s/g, '')
-    .replace(/(?:近|过去|最新|最后|这|前)的?\d+期/g, '')
+  const line = question.normalize('NFKC').replace(/\s/g, '').replace(livePeriodPattern, '')
   // “保留红球，蓝球换成 07” names both colours but asks for a single edit.
   // Do not drop a numbered rule; conflicting instructions need clarification.
-  const change = line.replace(/(?:保持|保留|固定)(?:全部|所有|原来?的?|六个)?[红蓝]球(?!\d)|[红蓝]球(?:都|保持|全部)?(?:不变|不动|不改|不换)/g, '')
+  const change = line.replace(unchanged, '')
   const editing = /换|改成|改为|调成|改掉/.test(change) && /红|蓝|\d|其他不变|其余不变|换一个/.test(change) ||
     /(?:不喜欢|去掉|不要|排除).*\d/.test(change) && (!!selected || /上一?注|这注|那注|刚才|不变|保留|不动/.test(change))
-  const ticket = editing || /(?:上|这|那|刚才的|刚刚的)一?(?:注|组)|为什么(?:会)?选|为啥选|为何选|刚[刚才].*(?:球|号码|选)/.test(line)
+  const ticket = editing || /(?:上|这|那|刚才的|刚刚的)一?(?:注|组)|(?:为什么|为啥|为何)(?:[红蓝]球)?(?:会)?选|刚[刚才].*(?:球|号码|选)/.test(line)
   const refers = ticket || /上(?:一?[条轮次]|文)|刚刚|刚才|你说的|这个回答|这段话|再详细|继续(?:说|分析|解释)|接着说|^为什么[呢吗?。!]*$/.test(line)
   if (!refers && !selected) return
   const reference = selected ?? (ticket ? [...available].reverse().find(r => r.candidate) : available.at(-1))
@@ -114,5 +115,9 @@ export function followQuestion(question: string, rules: Rules, available: Refere
   if (!editing || !reference.candidate) return { reference }
   const edit = parseEdit(change, reference.candidate)
   if (typeof edit === 'string') return edit
+  const keep = line.match(unchanged)
+  if (keep?.some(clause => clause.includes(edit.color === 'red' ? '红' : '蓝'))) {
+    return '要更换的球色也被要求保留，请核对后再试。'
+  }
   return editProblem(reference.candidate, edit, rules) || { reference, edit }
 }

@@ -62,6 +62,23 @@ it('自动换号与连续指定替换始终使用最近候选，手动引用可�
   expect(matchesEdit(next, blue, { ...ticket, blue: 7 })).toBe(false)
 })
 
+it.each(['红球别动，蓝球改成09', '红球不要动，蓝球改成９', '别动红球，蓝球换成09',
+  '红球都别改，蓝球换成09', '看看 20 期走势，红球别动，蓝球改成 09'])(
+  'AI01 不动红球与只改蓝球是同一条单球指令 %s', text => {
+    const result = { reference: first, edit: { color: 'blue', remove: 1, replace_with: 9 } }
+    expect(followQuestion(text, draft, recent)).toEqual(result)
+    expect(followQuestion(text, draft, [])).toContain('没有可引用的候选号')
+    expect(followQuestion(text, { ...draft, excluded: { reds: [], blues: [9] } }, recent)).toContain('已排除')
+  })
+
+it('指定保留的球色不能被隐式换掉', () => {
+  expect(followQuestion('蓝球别动，红球03换成09', draft, recent)).toEqual({ reference: first, edit })
+  expect(followQuestion('红球别动，把03换成09', draft, recent)).toContain('被要求保留')
+  expect(followQuestion('不要动蓝球，蓝球改成09', draft, recent)).toContain('被要求保留')
+  expect(followQuestion('蓝球别换成09', draft, recent)).toContain('请明确')
+  expect(followQuestion('保留红球03，蓝球改成09', draft, recent)).toContain('每次请改一颗球')
+})
+
 it.each([
   ['把01换成08', '注明红球或蓝球'], ['把红球08换成12', '没有这颗球'],
   ['红球03换成02', '重复'], ['蓝球换成17', '蓝球范围'], ['红球03换成00', '红球范围'],

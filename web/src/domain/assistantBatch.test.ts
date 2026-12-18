@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { batchInstruction, enoughCombinations } from './assistantBatch'
+import { batchInstruction, enoughCombinations, singlePickInstruction } from './assistantBatch'
 import { createHistory, type Draft } from './picker'
 
 const draft: Draft = {
@@ -46,9 +46,57 @@ it('将明确的必选和排除号码应用于每一注，原稿不变', () => {
   expect(draft).toEqual(before)
 })
 
-it.each(['0注', '生成六注', '来 3.5 注', '请给我-2注', '生成二至五注', '生成2注或3注', '推荐100组'])(
+it.each(['0注', '生成六注', '来 3.5 注', '请给我-2注', '生成二至五注', '生成2注或3注', '推荐100组',
+  '只分析走势，不要推荐三注', '不要给我4组'])(
   '拒绝范围、歧义和不合法注数 %s', text => {
     expect(batchInstruction(text, draft, true)).toContain('2 至 5')
+  })
+
+const empty = createHistory({ reds: [], blue: null }).present
+
+it('单注和多注共用条件，明确的期数保留在提问原文中', () => {
+  const before = structuredClone(draft)
+  for (const [amount, parse] of [['一注', singlePickInstruction], ['两注', batchInstruction]] as const) {
+    const text = '根据最近20期，保留红球08和16，排除蓝球05，给我' + amount
+    const result = parse(text, draft, true)
+    expect(result).toMatchObject({ action: 'ask', label: text, draft: {
+      locked: { reds: [8, 9, 16], blue: null }, pick: { reds: [8, 9, 16], blue: null },
+      excluded: { reds: [4], blues: [2, 5] },
+    } })
+    expect(result).not.toHaveProperty('follow')
+  }
+  expect(draft).toEqual(before)
+})
+
+it('球色可以写在动词前或号码后，同号不同色不冲突', () => {
+  expect(singlePickInstruction('想参考这二十期来一注，红球08必须有，蓝球别选08', empty, true))
+    .toMatchObject({ action: 'ask', draft: { locked: { reds: [8] }, excluded: { reds: [], blues: [8] } } })
+  expect(singlePickInstruction('给我来一注红球全是奇数的，蓝球一定是16。', empty, true))
+    .toMatchObject({ action: 'ask', draft: { locked: { reds: [], blue: 16 } } })
+  expect(batchInstruction('我要两注，不要4和7做蓝球', empty, true))
+    .toMatchObject({ action: 'suggest', count: 2, draft: { excluded: { reds: [], blues: [4, 7] } } })
+  expect(batchInstruction('我想要四注，保留红球10，蓝球避开08，尽可能分散些。', empty, true))
+    .toMatchObject({ action: 'ask', count: 4, draft: { locked: { reds: [10] }, excluded: { blues: [8] } } })
+  expect(batchInstruction('我想守号，给我来两组，每一组必须有红球08和16，蓝球固定03。', empty, true))
+    .toMatchObject({ count: 2, draft: { locked: { reds: [8, 16], blue: 3 } } })
+})
+
+it.each(['给我两注，不要3连号', '给我两注，不要 3 个连号', '给我两注，奇偶不要3比3'])(
+  '数量与形态以原文发送，不误当号码 %s', text => {
+    expect(batchInstruction(text, empty, true)).toMatchObject({ action: 'ask', label: text, count: 2, draft: empty })
+  })
+
+it.each(['给我一注，取近20期次数最多的6个红球和1个蓝球，同次数取小号。',
+  '我想要一注红球三区各取两个、蓝球取偶数，给我看看搭配思路。', '近20期给我一注，不要3连号',
+  '根据近20期，给我一注，能避开上期号码吗', '按我的偏好选一注', '给我一注，不要解释'])('单注无显式条件时保留原有处理 %s', text => {
+  expect(singlePickInstruction(text, empty, true)).toBeUndefined()
+})
+
+it.each(['保留红球08，排除红球08，给我一注', '推荐一注，排除04和17做蓝球',
+  '来一注，保留红球８至１２', '来一注，排除红球04做蓝球', '给我一注，保留红球08，手机号13800000000',
+  '给我一注，不想排除蓝球08', '给我一注，不要固定红球16'])(
+  '单注的冲突、无效、不明条件和敏感信息不会发出 %s', text => {
+    expect(typeof singlePickInstruction(text, empty, true)).toBe('string')
   })
 
 it.each(['保留红球34，选三注', '来三注，保留红球04', '来3注，排除红球09', '推荐 2 注，蓝球 09',
@@ -60,7 +108,8 @@ it.each(['保留红球34，选三注', '来三注，保留红球04', '来3注，
 
 it.each(['选一注', '按偏好选一组', '对比近10期和前10期', '比较三种策略', '按热号策略选两注', '按均衡选三注',
   '看看第 2 注', '比较第一注和第二注', '本期号码单存了3注', '近 3 期蓝球开出多少次', '把上一注的蓝球换成 02',
-  '请给我三注，比较一下', '这注为什么推荐红球 03', '免费生成3注'])('保留原有单注、策略及本机查询入口 %s', text => {
+  '按分散选三注', '用分散策略选两组', '给我均衡和分散各两注', '请给我三注，比较一下',
+  '这注为什么推荐红球 03', '免费生成3注'])('保留原有单注、策略及本机查询入口 %s', text => {
   expect(batchInstruction(text, draft, true)).toBeUndefined()
 })
 

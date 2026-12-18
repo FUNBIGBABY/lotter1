@@ -1,5 +1,5 @@
 import type { Reference } from './assistantFollow'
-import { periodCount, textProblem } from './assistantQuestion'
+import { livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { hasResult, type Draw } from './draw'
 import { shapeMetric, type TrendQuery } from './trendQuery'
 import { trendStats } from './trendStats'
@@ -7,8 +7,7 @@ import { trendStats } from './trendStats'
 export type Bounds = { from: string; to: string }
 
 const compact = (s: string) => s.normalize('NFKC').replace(/\s/g, '').replace(/[。!?]+$/, '')
-const countPattern = /(?:近|过去|过往|最新|最后|这|前|上|换成|改用|换到|改成|根据|基于|参考|分析|解读)的?(?!\d{7}期)([-负.\d零一二三四五六七八九十百千两]+)期/g
-const spanPattern = /第?(\d{7})期?(?:至|到|[-~—–])第?(\d{7})期?/g
+const spanPattern = /(?<!\d)第?(\d{7})期?(?:至|到|[-~—–])第?(\d{7})期?(?!\d)/g
 const hint = '请指定一个有效的样本范围，例如「近 20 期」。对比两个时段可以问「近 10 期和前 10 期有什么变化」。'
 const verified = (row: Draw) => row.resultState === 'verified' && hasResult(row)
 
@@ -19,27 +18,38 @@ export function boundedRows(all: readonly Draw[], bounds: Bounds) {
   return all.slice(first, last + 1)
 }
 
-// A range sent to the API is inclusive. Preserve intervening unverified rows
-// so the two implementations cannot accidentally compare non-adjacent draws.
+// Count actual results, but preserve intervening gaps and unverified rows.
+// Both local statistics and the API use this inclusive issue range.
+export function recentVerifiedRows(all: readonly Draw[], count: number): readonly Draw[] | string {
+  if (!Number.isInteger(count) || count <= 0) return hint
+  let found = 0, end = 0
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (!verified(all[i])) continue
+    if (!found) end = i + 1
+    found++
+    if (found === count) {
+      return end - i > 100 ? '单次分析最多使用本机已加载的 100 期。' : all.slice(i, end)
+    }
+  }
+  return '本机已加载的历史中只有 ' + found + ' 期已核实开奖，无法取近 ' + count + ' 期。请缩小范围。'
+}
+
 export function liveQuestionRows(text: string, visible: readonly Draw[], all: readonly Draw[], reference?: Reference) {
   const problem = textProblem(text)
   if (problem) return problem
   const line = compact(text)
   const spans = [...line.matchAll(spanPattern)]
   const withoutSpans = line.replace(spanPattern, '')
-  const counts = [...withoutSpans.matchAll(countPattern)]
-  const rest = withoutSpans.replace(countPattern, '')
-  const issues = [...rest.matchAll(/第?(\d{7})期/g)]
+  const counts = [...withoutSpans.matchAll(livePeriodPattern)]
+  const rest = withoutSpans.replace(livePeriodPattern, '')
+  const issuePattern = /(?<!\d)第?(\d{7})期/g
+  const issues = [...rest.matchAll(issuePattern)]
   if (counts.length + spans.length + issues.length > 1 ||
-    /(?:近|过去|最新|最后|前|上)(?:的)?[+\d零一二三四五六七八九十百千两负.至到~–—-]+期/.test(rest) ||
-    /第\d+期/.test(rest.replace(/第?\d{7}期/g, '')) || /(?:近|过去|前|上)\d+[-至到~]\d+期/.test(line)) return hint
+    /(?:第|近|过去|最新|最后|前|上)(?:的)?[+\d零一二三四五六七八九十百千两负.至到~–—-]+期/.test(rest.replace(issuePattern, '')) ||
+    /[\d零一二三四五六七八九十百两]期?[至到~–—或和-][\d零一二三四五六七八九十百两]+期/.test(withoutSpans)) return hint
   let rows: readonly Draw[] | undefined = visible
   if (counts.length) {
-    const n = periodCount(counts[0][1])
-    if (!Number.isInteger(n) || n <= 0) return hint
-    const valid = all.filter(verified)
-    if (n > valid.length) return '本机已加载的历史中只有 ' + valid.length + ' 期已核实开奖，无法取近 ' + n + ' 期。请缩小范围。'
-    rows = all.slice(all.indexOf(valid[valid.length - n]), all.indexOf(valid.at(-1)!) + 1)
+    return recentVerifiedRows(all, periodCount(counts[0][1]))
   } else if (spans.length || issues.length) {
     rows = boundedRows(all, { from: spans[0]?.[1] ?? issues[0][1], to: spans[0]?.[2] ?? issues[0][1] })
     if (!rows) return '所查期号不在本机已加载的范围内，或起止期号顺序有误。'
@@ -74,12 +84,10 @@ export function asksForInterpretation(text: string) {
 export function continueLocal(text: string, last: TrendQuery, all: readonly Draw[]): TrendQuery | string | undefined {
   if (last.ticket || last.kind === 'overlap' || !continuesAnalysis(text)) return
   const line = compact(text)
-  const count = [...line.matchAll(countPattern)][0]
+  const count = [...line.matchAll(livePeriodPattern)][0]
   if (count) {
-    const n = periodCount(count[1])
-    if (!Number.isInteger(n) || n <= 0) return hint
-    if (n > all.length) return '本机最多可查 ' + all.length + ' 期，请缩小查询范围。'
-    return { ...last, rows: all.slice(-n) }
+    const rows = recentVerifiedRows(all, periodCount(count[1]))
+    return typeof rows === 'string' ? rows : { ...last, rows }
   }
   const metric = shapeMetric(line)
   if (metric) return { kind: 'shape', rows: last.rows, metric }
