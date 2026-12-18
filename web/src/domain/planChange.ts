@@ -18,15 +18,23 @@ const compareHint = '请对比同一组的两个版本，例如「对比第 1 �
 const ordinal = /第([+负.\d零一二三四五六七八九十百千两-]+)个?(组|套|方案|注|版本?)/g
 const beforeAfter = /(?:修改|改动|改号|换号|换球|更改|调整|改|换)之?([前后])/g
 const first = /原(?:始)?版(?:本)?|(?:最初|最早|初始)的?(?:一版|版本?)|初版/
+// A request to leave the remaining tickets alone is not another edit.
+// Require an explicit "other" scope, so "别改第二注" is never discarded.
+const others = '(?:其[余他它]|剩下|另外)[一二两三四1-4]?注'
+const unchanged = new RegExp('(?:(?:别|不要|不用)(?:改|动|换)' + others + '|' +
+  others + '(?:都|全部)?(?:不变|别动|不要动|别改|不要改|别换|不要换))$')
 
 function readEdit(query: PlanChange, words: string): PlanChange {
   const fail = (notice = editHint): PlanChange => ({ kind: 'edit', notice })
   if (!query.position) return fail()
   const keep = /(?:保持)?(?:其[余他它]|别的|剩下|另外)(?:[五六56][个颗]?|各)?(?:号码|球|[红蓝]球|注)?(?:都|全部)?(?:保持)?(?:原样|不变|别动|不动|不要动|别改|不改|不要改|别换|不换|不要换)/g
   const same = /([红蓝])球(?:都|全部)?(?:保持)?(?:不变|别动|不动|不要动|别改|不改|别换|不换)/g
-  const changes = words.replace(keep, '')
+  const changes = words.replace(/吗$/, '').replace(unchanged, '').replace(keep, '')
   const line = changes.replace(same, '')
+    .replace(/^(?:挺好|很好|不错|挺不错|蛮好|很满意|挺满意)/, '')
+    .replace(/^(?:能不能|可不可以|能否|可以|能)(?:帮我|给我)?/, '')
     .replace(/^(?:只(?:需要|要|用)?|仅|就)?(?:把|将|给)?(?:只|仅)?/, '')
+    .replace(/^它(?=[红蓝]球)/, '')
     .replace(/^(?:修改|更改|改|替换|换|调整|调)([红蓝]球?(?:\d{1,2})?)(?:为|成|到|至)/, '$1改成')
     .replace(/^(?:更换|换掉|换|改)(?:[一1]?[个颗]|一下)?([红蓝]球?)$/, '$1换掉')
     .replace(/^换掉([红蓝]球?\d{1,2})$/, '$1换掉')

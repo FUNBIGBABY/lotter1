@@ -42,6 +42,11 @@ const explanations = [
   /why(?:didyou)?(?:choose|pick|select|this|those)|explain(?:this|that|the)(?:ticket|pick)/,
 ]
 const generic = /^(?:为什么|为啥|为何|(?:再)?(?:详细)?解释(?:一下)?|说说理由|说说思路|怎么选的|如何选的|why)[呢吗。!?]*$/
+// Strip only a complete sample prefix and questions the server can answer
+// from the resulting ticket. Keep the full label for consent and validation.
+const sample = /^(?:请)?(?:根据|参考|按照?|结合)?(?:最近|近|过去)[\d零一二三四五六七八九十百两]+期(?:的)?(?:走势)?[,。]?/
+const leader = /[,。]?(?:并|再)?(?:告诉我|说说|看看)?这[一1]?注(?:里|中|的)?红球(?:中|里)?(?:哪个|哪颗|哪几个)(?:出现|开出)(?:次数)?最多[。!?]*$/
+const certainty = /[,。](?:选到|选了)?(?:就)?(?:一定|肯定|必定|保证)(?:能|会)?中(?:大|头)?奖(?:吗|么)?[。!?]*$/
 const simple = /^(?:请|请你|能否|可以)?(?:让|请)?(?:助手|ai|deepseek)?(?:帮我|给我|为我|我想要|我想|我要)?(?:随机|直接|随便)?(?:给我|选出?|挑|生成|推荐|来|配|机选)?[一1][注组](?:双色球)?(?:号码|球码)?(?:吧|好吗|可以吗|谢谢|吗)?[。!?]*$/i
 const noPick = '当前没有可引用的单注，请先生成一注或点选有号码的答复。'
 export const previousUnavailable = '紧邻的上期未核实或有缺口，不能用更早的开奖代替。请先核实开奖。'
@@ -98,7 +103,8 @@ export function toolInstruction(text: string, ctx: Context, batch: boolean): Ins
     return { action: 'ask', label, draft: effective, tool: { task: 'avoid_previous', previous: last } }
   }
   if (batch || editing) return
-  if (!selected && simple.test(line) && /(?:[帮给为]我|随机|机选|助手|deepseek|ai|随便|选|挑|来|生成|推荐|配)/.test(line)) {
+  const request = line.replace(sample, '').replace(/^这次/, '').replace(leader, '').replace(certainty, '')
+  if (selected === undefined && simple.test(request) && /(?:[帮给为]我|随机|机选|助手|deepseek|ai|随便|选|挑|来|生成|推荐|配)/.test(request)) {
     return { action: 'ask', label, draft, tool: { task: 'generate_ticket' } }
   }
 }

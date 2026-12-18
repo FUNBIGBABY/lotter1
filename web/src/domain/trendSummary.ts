@@ -47,6 +47,12 @@ export function trendAnswer(query: TrendQuery, stats: TrendStats) {
   const { summary, draws, reds, blues, redHeat, blueHeat } = stats
   if (!summary) return '所选范围没有可用的已核实开奖，请调整范围。'
   const { kind, color, ball, metric, ticket } = query
+  if (kind === 'frequency' && query.pair) {
+    const { red, blue } = query.pair
+    return '红球 ' + digits(red) + ' 开出 ' + reds[red - 1].count + ' 次，蓝球 ' + digits(blue) +
+      ' 开出 ' + blues[blue - 1].count + ' 次。每期从 33 个红球中开出 6 个，从 16 个蓝球中开出 1 个。' +
+      '两种球的抽取比例不同，短期次数也会波动。过去的热号不代表下期更容易开出。'
+  }
   if (kind === 'overlap' && ticket) {
     const matches = historyMatches(stats, ticket)
     return matches ? matchInfo(matches) : '请核对这注号码。'

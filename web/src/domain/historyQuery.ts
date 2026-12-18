@@ -80,6 +80,7 @@ HistoryRequest | string | undefined {
   if (!line || otherTask.test(line) || optOut.test(line) || isBallEdit(line) || (shape && shape !== 'repeat')) return
   const explicit = provider.test(line) || analysis.test(line)
   if (!previous && local && explicit && generic.test(line)) {
+    if (local.pair) return '请指定要解读的一个号码和球色。'
     if (local.kind === 'overlap' || (local.kind === 'shape' && local.metric !== 'repeat')) {
       return '本次解读支持开奖频次、遗漏、重号或逐期开奖，请重新指定指标和范围。'
     }

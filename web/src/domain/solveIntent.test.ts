@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { previewHistory } from '../data/preview'
 import { liveQuestionRows } from './liveAnalysis'
+import { solutionOutcomes } from './solveCheck'
 import { localSolveOnly, solveIntent, solveSampleText, type SolveSpec } from './solveIntent'
 
 it('只在用户限定本机时隐藏解读选项，排除号码不影响判断', () => {
@@ -14,6 +15,65 @@ it('只在用户限定本机时隐藏解读选项，排除号码不影响判断'
 
 type Rule = SolveSpec['rules'][number]
 const rule = (kind: Rule['kind'], values: number[] = [], target = 0, soft = false): Rule => ({ kind, values, target, soft })
+
+it.each([
+  '根据近50期帮我选一注，红球要三个小号三个大号，小号是01到16，大号是17到33，蓝球选奇数。',
+  '给我一注，大号指17至33，小号指1至16，大小比1:1，蓝球选单',
+])('只接受与本机统计一致的大小号区间 %s', text => {
+  expect(solveIntent(text)).toEqual({ count: 1, rules: [rule('small', [3]), rule('blue_odd', [1])] })
+})
+
+it.each([
+  ['给我两注，一注红球都小于17，另一注红球都比16大。别两注长得一模一样。', [rule('small', [6], 1), rule('small', [0], 2)]],
+  ['请来2组：1组红球都大于十六，另外1组红球都比十七小。', [rule('small', [0], 1), rule('small', [6], 2)]],
+  ['我想要两注，头一注留红球06和18，第二注蓝球固定12。', [rule('keep_red', [6, 18], 1), rule('keep_blue', [12], 2)]],
+  ['选两注，首注留下红球08，第二注别带蓝球12', [rule('keep_red', [8], 1), rule('avoid_blue', [12], 2)]],
+  ['两注，第一注蓝球12，第二注蓝球05，任意两注红球别有重号', [
+    rule('keep_blue', [12], 1), rule('keep_blue', [5], 2), rule('overlap', [0]),
+  ]],
+] as const)('两注中的位置与总注数分开 %s', (text, rules) => {
+  expect(solveIntent(text)).toEqual({ count: 2, rules })
+})
+
+it('两个蓝球各用一次时保留两种排列，红球重号约束按整组验证', () => {
+  const spec = solveIntent('帮我配两注，蓝球一个用05一个用12，红球别有重号。')
+  expect(spec).toEqual({ count: 2, rules: [rule('keep_blue', [5, 12]), rule('distinct_blue'), rule('overlap', [0])] })
+  if (!spec || typeof spec === 'string') throw new Error('未识别整组要求')
+  const outcomes = (blue: number, other: number, first = 7) => solutionOutcomes(spec, [
+    { reds: [1, 2, 3, 4, 5, 6], blue }, { reds: [first, 8, 9, 10, 11, 12], blue: other },
+  ], null, { sample_size: 1, red_counts: [], blue_counts: [] })
+  expect(outcomes(5, 12)).toEqual([true, true, true])
+  expect(outcomes(12, 5)).toEqual([true, true, true])
+  expect(outcomes(5, 5)).toEqual([true, false, true])
+  expect(outcomes(5, 13)).toEqual([false, true, true])
+  expect(outcomes(5, 12, 1)).toEqual([true, true, false])
+})
+
+it('分配蓝球不能覆盖后续针对指定注的冲突条件', () => {
+  expect(solveIntent('选两注，蓝球一个取03，另一个取08，第一注固定蓝球16')).toEqual({
+    count: 2, rules: [rule('keep_blue', [3, 8]), rule('distinct_blue'), rule('keep_blue', [16], 1)],
+  })
+})
+
+it('连号上限不能代替希望有一对连号的要求', () => {
+  expect(solveIntent('我就想买一注，和值在90到100之间，最好带一对连号，蓝球要双数。')).toContain('无法指定')
+  expect(solveIntent('我就想买一注，和值在90到100之间，蓝球要双数。')).toEqual({
+    count: 1, rules: [rule('sum', [90, 100]), rule('blue_odd', [0])],
+  })
+})
+
+it.each([
+  '来一注，小号是1到17，大号是18到33，三小三大', '给我两注，小号是1到16，蓝球不同',
+  '给我两注，尽量小号是1到16，三小三大', '给我两注，一注偏小，一注偏大。两注的蓝球不能相同。',
+  '给我三注，一注红球都小于17，另一注红球都比16大', '给我两注，一注红球都小于18，另一注全大',
+  '给我一注，红球别有重号', '来两注，参考上期，蓝球一个用05一个用12，红球别有重号',
+  '给我三注，蓝球一个用05一个用12', '给我两注，蓝球一个用05一个用17',
+  '给我两注，第一注蓝球一个用05一个用12', '给我两注，蓝球一个用05一个用05',
+  '给我两注，蓝球尽量一个用05一个用12', '给我两注，不要蓝球一个用05一个用12',
+  '选两注，头一注留08，第二注保留红球16', '给我两注，首注别留红球01',
+])('未指定边界或条件不能完整表达时先澄清 %s', text => {
+  expect(solveIntent(text)).toEqual(expect.any(String))
+})
 
 it.each([
   ['蓝球不要08和红球01', [rule('avoid_blue', [8]), rule('avoid_red', [1])]],
@@ -93,6 +153,8 @@ it('每注和指定注分别编码，软要求不改变后续条件', () => {
 })
 
 it.each([
+  ['参考近20期给我一注，红球里不要有连起来的，蓝球要奇数。', [rule('run', [1]), rule('blue_odd', [1])]],
+  ['要红球都是偶数，还要三奇三偶，给我一注。', [rule('odd', [0]), rule('odd', [3])]],
   ['近20期帮我挑一注，别有连号', [rule('run', [1])]],
   ['请根据最近20期中奖球，帮我预测一注，和值95-105，不要连续号码，顺便说说思路', [rule('sum', [95, 105]), rule('run', [1])]],
   ['我想要一注红球三区各取两个、蓝球取偶数，给我看看搭配思路。', [rule('zones', [2, 2, 2]), rule('blue_odd', [0])]],
@@ -116,7 +178,11 @@ it.each([
 })
 
 it.each([
+  ['麻烦选五注，每注三奇三偶，红球和值在95到105之间，蓝球不能重复，任意两注最多重两个红球。顺带讲讲搭配。',
+    5, [...five.slice(0, 2), rule('distinct_blue'), rule('overlap', [2])]],
   ['给我两注，不要3连号', 2, [rule('run', [2])]],
+  ['给我两注，红球别有重号，蓝球一个用03一个用13', 2,
+    [rule('overlap', [0]), rule('keep_blue', [3, 13]), rule('distinct_blue')]],
   ['生成三注，红球不要重复，蓝球也不要重复', 3, [rule('overlap', [0]), rule('distinct_blue')]],
   ['避开上期来两注', 2, [rule('avoid_previous')]],
   ['给我三注，避开上一期，蓝球不能相同', 3, [rule('avoid_previous'), rule('distinct_blue')]],
@@ -155,4 +221,8 @@ it.each([
   '给我三组不同的号码', '帮我选3注不同的号码',
 ])('不接管普通选号、回看、编辑和查数 %s', text => {
   expect(solveIntent(text)).toBeUndefined()
+})
+
+it('偏大或偏小需要写明个数，不能把分注条件误读为新的注数', () => {
+  expect(solveIntent('请给我两注，一注偏小，一注偏大。两注的蓝球不能相同。')).toContain('大小个数')
 })

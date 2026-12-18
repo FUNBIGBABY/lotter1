@@ -122,7 +122,7 @@ async function exercise(mobile) {
     await button(banner, '返回助手').click()
     expect(sent).toHaveLength(1)
 
-    await type('根据近20期给我一注双色球')
+    await type('根据近20期给我一注双色球，考虑冷热搭配')
     const checked = await confirm()
     expect(checked.error?.code).toBeUndefined()
     expect(checked.result.explanation).toContain('原说明未通过核验')
@@ -130,7 +130,7 @@ async function exercise(mobile) {
     await expect(cards.last().locator('.ball')).toHaveText(balls)
     await expect(cards.last().locator('.chat-answer')).toContainText('和值 62')
     for (const [question, code, message] of [
-      ['参考近10期帮我挑一注双色球', 'INVALID_TICKET', '号码格式'],
+      ['参考近10期帮我挑一注双色球，考虑冷热搭配', 'INVALID_TICKET', '号码格式'],
       ['双色球怎么玩呢', 'INVALID_EXPLANATION', '说明未通过核验'],
     ]) {
       await type(question)

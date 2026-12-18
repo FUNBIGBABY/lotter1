@@ -55,11 +55,11 @@ _DISCLAIMER = re.compile(
     rf"(?:提高|提升|增加){_ODDS}"
 )
 _ASK_PICK = re.compile(
-    r"(?:给我|提供|生成|推荐|来|挑|配|选择?|换|想要|求|预测)(?:个|出|最有可能的?|概率最高的?)?[一1][注组期]"
+    r"(?:给我|提供|生成|推荐|来|挑|配|凑|选择?|换|想要|求|预测)(?:个|出|最有可能的?|概率最高的?)?[一1][注组期]"
     r"|(?:pick|generate)(?:a)?new"
 )
 _DECLINE_PICK = re.compile(
-    r"(?:无需|不必|不想|不用|不需要|不要|不能|请勿|别)(?:再|帮我|给我)?(?:给|配|挑|生成|选|推荐|提供|换|预测|来)"
+    r"(?:无需|不必|不想|不用|不需要|不要|不能|请勿|别)(?:再|帮我|给我)?(?:给|配|挑|凑|生成|选|推荐|提供|换|预测|来)"
     r"|只(?:解释|说明|分析|说理由)"
 )
 
@@ -224,9 +224,11 @@ _EVENT = re.compile(
     rf"(连号|重号)(?:的)?(?:期数|次数|期对数|出现|开出|共计|合计|有|共|为|:|了|的)*"
     rf"(?P<count>{_COUNT})(?:/(?P<denominator>{_COUNT})|期|对|次)"
 )
-_EVENT_BEFORE = re.compile(rf"(?P<count>{_COUNT})(?:期|对)(?:含有|含|有|出现了?|开出)(连号|重号)")
+_EVENT_BEFORE = re.compile(rf"(?P<count>{_COUNT})(?:期|对(?:相邻期)?)(?:含有|含|有|出现了?|开出)(连号|重号)")
 _SAMPLE_SIZE = re.compile(rf"(?:样本(?:数|量)?|(?<!未)(?:已)?核实)(?:了|为|有|共|只有|仅|:)*({_COUNT})期")
 _ADJACENT = re.compile(rf"(?:可比(?:较)?(?:的)?(?:相邻)?(?:期对数)?|可对比)(?:为|有|共|:)*({_COUNT})对")
+_REPEAT_BALLS = re.compile(rf"重号\s*(?:出现|合计|共计|共有|为|有|共|:|：)?\s*({_COUNT})\s*[个枚颗]")
+_REPEAT_CLAUSE = re.compile(r"(?:^|(?<=[，,。；;、\n]))[ \t]*" + _REPEAT_BALLS.pattern + r"(?=\s*[,，。；;、\n]|$)")
 _HISTORY_FIELD = re.compile(
     rf"(?:最近|近|过去|这)({_COUNT})期(?:内|中|的|里|,)*(?:红球)?(?:{_SUMMARY_VALUE})?"
     r"(?:和值|跨度|奇偶|连号|重号|小大|大小|三区)"
@@ -293,6 +295,20 @@ def _grouped_counts(compact: str, stats: "DrawFrequencies") -> None:
                     raise ValueError("回答中的分组频次与核实数据不符")
 
 
+def clarify_repeat_unit(text: str, data: "DrawAnalysis") -> str:
+    """We know how many adjacent pairs overlap, not the total number of repeated balls."""
+    repeated, total = data.repeat
+
+    def clarify(match: re.Match) -> str:
+        if not total or _count(match[1]) != repeated:
+            raise ValueError("重号统计无法核实")
+        return f"有 {repeated} 对相邻期出现重号"
+
+    # Repair only a standalone aggregate with the exact checked numerator.
+    # Per-draw claims, e.g. “每期重号有两个”, are never supported by this data.
+    return _REPEAT_CLAUSE.sub(clarify, text)
+
+
 def validate_analysis(text: str, stats: "DrawFrequencies", data: "DrawAnalysis", candidate: "Candidate | None",
                       previous: "Candidate | None") -> None:
     """Verify common explicit claims, without treating candidate shapes as historical aggregates."""
@@ -320,6 +336,7 @@ def validate_analysis(text: str, stats: "DrawFrequencies", data: "DrawAnalysis",
         return previous if targets[-1]["old"] else candidate or previous
 
     check(not re.search(rf"遗漏(?:了|已|为|达|:)*{_COUNT}期", compact))
+    check(not _REPEAT_BALLS.search(compact) and not re.search(rf"{_COUNT}[个枚颗]重号", compact))
     for count in _HISTORY_FIELD.findall(compact):
         check(_count(count) in (size, size + data.skipped))
     for count in _SAMPLE_SIZE.findall(compact):

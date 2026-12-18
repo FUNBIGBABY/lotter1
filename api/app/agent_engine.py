@@ -26,9 +26,14 @@ _POLICY = (
     "拿到方案事实后，如需回答，仅输出 JSON 对象 {\"answer\":\"简短中文解释\"}。"
     "只依据事实说清搭配特点，不推断当时的心理或未来结果。具体数值和期号由网页补充，"
     "解释不要列数字、号码、工具名，不要给出改号建议或中奖承诺。"
-    "说明用户条件如何限制组合，或解释指标的含义。不要自行判断指标居中、偏大、冷热或走势。"
+    "只解释指标的含义。不要推断用户指定了什么或当初为何选号，不评价冷热、走势或高低。"
 )
 _WHY = re.compile("原因|解释|理由|思路|依据|为什么|为啥|为何|分析一下|说说|说明|why|explain", re.I)
+_UNVERIFIED = re.compile(
+    r"限定|指定|锁定|必选|排除|固定[红蓝]|偏好|偏爱|特意|刻意|当初|初衷|本意|为了|看好|"
+    r"(?:你|您|用户|玩家).{0,10}(?:要求|选择|希望|想要|设置|挑选)|"
+    r"(?:频次|次数|出现|开出|概率|走势).{0,12}(?:较多|较少|较高|较低|居多|偏多|偏少|最多|最少|最高|最低|活跃)"
+)
 _BRIEF = re.compile(
     r"(?:^|[,。!?;\n])(?:请)?(?:(?:只|仅)(?:给我?|看|要|显示|返回|输出)(?:一下)?(?:号码|球号|数字)"
     r"(?:就好|即可|就行|吧)?|(?:不要|不用|无需|不需要|别)(?:再)?(?:解释|说明|分析|给出理由))(?=$|[,。!?;\n])"
@@ -63,6 +68,10 @@ def _comment(ctx: SuggestionContext, ticket: Candidate, answer: str | None) -> s
     if not answer or not answer.strip() or len(answer) > 320:
         raise ValueError
     plain = without_disclaimer("".join(unicodedata.normalize("NFKC", answer).split()))
+    # The model sees a verified ticket and its facts, not a transcript of
+    # why a user chose it. Specific constraints are explained locally.
+    if _UNVERIFIED.search(plain):
+        raise ValueError
     if re.search(r"\d|[零一二三四五六七八九十]{1,}[号至比]|[改换替调]成|替换|换号|重选|另选|推荐号码|"
                  r"下期会|更有可能|更可能|概率更高|必中|中奖率|工具调用|tool_call|reasoning_content|"
                  r"居中|中等|适中|不偏不倚|偏[高低大小冷热]|[冷热]号|[冷热]门|处于中间|接近平均", plain, re.I):

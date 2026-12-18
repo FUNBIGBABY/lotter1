@@ -69,7 +69,7 @@ export function liveQuestionRows(text: string, visible: readonly Draw[], all: re
 // Short follow-ups only use the most recent eligible reply. A signed
 // selection and an explicit cancellation both take priority over inference.
 export function continuesAnalysis(text: string) {
-  const line = compact(text)
+  const line = compact(text).replace(/^(那么?)?只看(?=近|最近|过去)/, '$1看')
   return /^(?:那么?|如果|再|还是|这次)?(?:(?:换成|改成|改用|换到)(?:最近|近|过去|最新|这)?|(?:看|用|按)?(?:最近|近|过去|最新|这))的?[-负.\d零一二三四五六七八九十百千两]+期(?:的)?(?:呢|看看|试试|怎么样|再分析一下|会怎样|又如何)?$/.test(line) ||
     /^(?:那|那么|再看|再看看|再说说|再讲讲|还有)?(?:红球?|蓝球?|奇偶|大小|三区|连号|重号|跨度|和值|冷热|遗漏)\d{0,2}(?:呢|怎么样|如何)$/.test(line) ||
     /^(?:能否|可以|请|帮我|再|继续|接着|能不能|详细|具体|深入|多|更|展开|进一步)*(?:解释|分析|说说|说|讲讲|讲|展开|解读|补充|举例)(?:一点|一下|点|些|吗|呢|原因|理由|看看|这个|刚才的回答)*$/.test(line) && /再|继续|接着|展开|进一步|详细|具体|深入/.test(line) ||
@@ -94,7 +94,7 @@ export function continueLocal(text: string, last: TrendQuery, all: readonly Draw
   const metric = shapeMetric(line)
   if (metric) return { kind: 'shape', rows: last.rows, metric }
   if (/遗漏|冷热/.test(line)) {
-    return { ...last, kind: line.includes('遗漏') ? 'omission' : 'frequency' }
+    return { ...last, pair: undefined, kind: line.includes('遗漏') ? 'omission' : 'frequency' }
   }
   const ball = line.match(/([红蓝])球?(\d{1,2})?/)
   if (ball) {

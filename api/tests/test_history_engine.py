@@ -83,6 +83,8 @@ async def test_invalid_read_withholds_card_and_does_not_retry(offline, bad):
     reply(answer="必出"), reply(answer=ANSWER, extra={"candidate": None}), httpx.ReadTimeout("unknown"),
     reply(answer="红球八从未开出。"), reply(answer="红球壹拾贰位列榜首。"),
     reply(answer="本次未出现任何重号。"), reply(answer="红球三十三和蓝球七是未来首选。"),
+    reply(answer="两段已核实期数并不相同，须先按各自期数折算出率再对比。"),
+    reply(answer="主段和基准段样本量不同，需折算出现率。"),
 ])
 async def test_bad_optional_comment_keeps_verified_facts(offline, bad):
     offline.side_effect = [reply(READ), bad]
@@ -90,6 +92,14 @@ async def test_bad_optional_comment_keeps_verified_facts(offline, bad):
     assert card.history_result.requests == offline.call_count == 2 and card.history_result.fallback
     assert "蓝球" in card.explanation and "必出" not in card.explanation
     assert PersonalBudget().snapshot()["held_micro_cny"] == (32768 if isinstance(bad, Exception) else 0)
+
+
+@pytest.mark.anyio
+async def test_conditional_sample_size_advice_is_not_a_claim(offline):
+    note = "各段已核实期数不等时，直接比出现次数会失真。"
+    offline.side_effect = [reply(READ), reply(answer=note)]
+    card = await deliver(*session(), query())
+    assert not card.history_result.fallback and note in card.explanation
 
 
 @pytest.mark.anyio

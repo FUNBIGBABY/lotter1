@@ -89,6 +89,7 @@ function editLine(text: string) {
   return text.normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '')
     .replace(/(?:换成|改成|换到)(?=最近|近|过去|最新)/g, '').replace(livePeriodPattern, '')
     .replace(/换[一1][注组]/g, '')
+    .replace(/(?:六个|全部)?([红蓝]球)(?:都|全部)?保留(?=[,;。!?]|$)/g, '$1不动')
     .replace(/(?:其[余它他]|别的|另外|剩下)的?(?:[五六56][颗个]?)?(?:号码|红球|球)?(?:都|全部)?(?:保持)?(?:别|不要|不)[变动改换](?!成|为|到|\d)/g, '其余不变')
 }
 

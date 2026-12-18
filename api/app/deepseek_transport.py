@@ -60,7 +60,7 @@ ANALYSIS_PROMPT = (
     '不承诺中奖或提高中奖率。只据本次sample_size期，无逐期数据，缺资料请说明。频次从01起，未问次数不报次数；'
     '问次数只写“红球NN开出K次”或“蓝球NN开出K次”，逐球分句，不合并列举。'
     'analysis红球和值sum、跨度span依次最小/最大/平均，奇偶、小大(≤16小)、三区(11/22分界)为总数。'
-    'consecutive连号期数，repeat有重号/可比期对数(0对未知)，skipped跳过期数，gaps断档数。'
+    'consecutive连号期数，repeat有重号/可比相邻期对数(单位对，非球数，0对未知)，skipped跳过期数，gaps断档数。'
     '只输出JSON含answer(中文纯文本≤200字，无链接或整注)和candidate。'
     '选号或预测给一注参考并检查要求，answer只写“参考搭配”，本机解释。仅分析填null并回答。editing为true只换指定一球。'
     'candidate含reds升序不重复6个整数1~33、blue整数1~16。包含required，避开excluded。'

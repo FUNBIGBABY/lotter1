@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI10 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI11 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI11 综合复测](#ai11)**　临时库演练整组改号到恢复，离线评分按整项计算。
 
 **[AI10 回复核验](#ai10)**　个人版单独检查号码和说明，明确选号时可保留经核验的号码并重算说明。浏览器查看高亮和导出号码不新增请求。
 
@@ -343,6 +345,24 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai11"></a>
+## AI11 离线复核
+
+个人版普通单注工具沿用 `generate_ticket` 权限。保留完整原文、确认范围和号码条件。只读解释核对原候选，新注内最高频及是否保证中奖由服务端回答。遇到未通过核验的可选历史解读，仍可交付已核实的数据。未放宽号码、身份、范围或扣费检查。
+
+在 api 目录运行 `python -m tests.check_live_questions --journey --pg-bin <临时测试用的 PostgreSQL bin 目录> --browser chrome`，再换成 `webkit`。通过临时个人库和模拟供应商运行桌面与手机尺寸，覆盖五注求解、指定改号、高亮、匿名 PNG、撤销、对比、找回、临时会话隔离与刷新。此命令不发送真实模型请求。
+
+[评分器](./tests/agent_evaluation.py)仅接收逐步脱敏的 JSONL，每行一个对象，字段如下。任何多余字段、重复键、步骤缺失或重复均报错。运行 `python -m tests.agent_evaluation results.jsonl --expect-tasks 87 --expect-turns 122` 检查本轮首测分母。
+
+| 字段 | 含义 |
+| --- | --- |
+| group, task, step, steps | baseline、novel、modes 三选一，组内任务编号、步骤序号、预计总步数均为正整数。每个配置一项独立任务。 |
+| mode, route, grade | quick / smart / deep / local，local / direct / tool，full / partial / miss / blocked。由复核者独立评分。 |
+| ms, rss_kib | 等待毫秒、进程峰值工作集 KiB。 |
+| calls, failed, micro_cny, held_micro_cny | 本步外发、失败、估算费用和未决金额，费用单位为百万分之一元。纯本机步骤四项均为零。 |
+
+按组内任务汇总，含一次实际外发就算使用过模型，所有步骤都完整才算完成。跨路径任务会在途经的各分类中出现，不能相加作总数。分组结果及局限见[实测记录](../docs/AI_UPGRADE.md#ai11)。
 
 <a id="ai10"></a>
 ## AI10 号码与说明核验

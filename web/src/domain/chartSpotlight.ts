@@ -29,6 +29,7 @@ export function localSpotlight(query: SpotlightQuery, source: TrendQuery, all: r
   const color = query.color ?? ball?.color ?? source.color
   const number = query.number ?? ball?.number
   if (!color || number == null) return specify
+  if (source.pair && source.pair[color] !== number) return '这颗球与原查询不同，请重新查询。'
   if ((source.color && source.color !== color) || (ball && (color !== ball.color || number !== ball.number))) {
     return '这颗球与原查询不同，请重新查询。'
   }

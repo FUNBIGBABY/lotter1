@@ -1,6 +1,8 @@
 """Structured suggestions, opt-in questions and bounded reply references."""
 
 import asyncio
+import re
+import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from math import comb
@@ -14,8 +16,8 @@ from .history_tools import HistoryPlan, HistoryQuery, HistoryResult
 from .assistant_analysis import DrawAnalysis, summarize
 from .ticket_facts import ticket_facts, validate_batch_request, validate_ticket_request
 from .assistant_runtime import Declined
-from .assistant_text import (UnsafeText, asks_for_ticket, screen_answer, validate_analysis, validate_counts,
-                             validate_edit_description, validate_question)
+from .assistant_text import (UnsafeText, asks_for_ticket, clarify_repeat_unit, screen_answer, validate_analysis,
+                             validate_counts, validate_edit_description, validate_question)
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .solve_models import SolveSpec
@@ -490,10 +492,15 @@ def checked_reply(context: SuggestionContext, raw: object) -> tuple[Picks, str |
         raise invalid from None
     except ValueError:
         raise bad_text from None
+    answer = result.answer
     try:
         validate_counts(plain, stats, context.question)
         if context.analysis:
-            validate_analysis(result.answer, stats, context.analysis, result.candidate,
+            if agent and not picks:
+                answer = clarify_repeat_unit(answer, context.analysis)
+                if answer != result.answer:
+                    screen_answer(answer, context.question, agent=True)
+            validate_analysis(answer, stats, context.analysis, result.candidate,
                               context.previous.candidate if context.previous else None)
     except ValueError:
         # A bad number in optional commentary never relaxes a ticket rule.
@@ -502,7 +509,7 @@ def checked_reply(context: SuggestionContext, raw: object) -> tuple[Picks, str |
         if agent and picks and requested and (context.count or context.analysis):
             return picks, RECHECK_NOTICE
         raise bad_text from None
-    return picks, result.answer
+    return picks, answer
 
 
 def _check_picks(context: SuggestionContext, result: ModelReply, invalid: ApiError) -> Picks:
@@ -541,6 +548,49 @@ def _check_picks(context: SuggestionContext, result: ModelReply, invalid: ApiErr
     return candidate
 
 
+_ASK_WHY = re.compile(r"为什么|为啥|为何|怎么选|理由|搭配思路|选号思路|选择依据")
+_ASK_LEADER = re.compile(
+    r"(?:红球|红号|六红|6红).{0,20}(?:出现|开出|频次|次数)(?:次数)?(?:最多|最高)|(?:次数最多|频次最高).{0,12}(?:红球|红号)"
+)
+_ASK_CERTAINTY = re.compile(r"(?:保证|确保|一定|必定|肯定|百分之百|100%).{0,8}中(?:大|头)?奖|必中")
+
+
+def pick_observations(ctx: SuggestionContext, pick: Candidate, *, original: bool = False) -> str:
+    """Explain only checkable features, with ranks local to these six reds."""
+    if not ctx.agent_mode or ctx.editing:
+        return ""
+    line = "".join(unicodedata.normalize("NFKC", ctx.question).split())
+    notes = []
+    if _ASK_CERTAINTY.search(line):
+        notes.append("不能保证中奖，历史统计仅供参考。")
+    why = _ASK_WHY.search(line) and not re.search(r"(不用|无需|不要|别|不必|不需要)(解释|说明|说|给出理由)", line)
+    if why and not original:
+        rules = []
+        if ctx.required_reds:
+            rules.append("保留红球 " + "、".join(f"{n:02}" for n in ctx.required_reds))
+        if ctx.required_blue:
+            rules.append(f"固定蓝球 {ctx.required_blue:02}")
+        if ctx.excluded_reds or ctx.excluded_blues:
+            rules.append("避开排除号码")
+        if rules:
+            notes.append("本注按条件" + "，".join(rules) + "。")
+    if original and why and "蓝" in line:
+        hits = ctx.blue_counts[pick.blue - 1]
+        rank = 1 + sum(n > hits for n in ctx.blue_counts)
+        notes.append(f"按样本开出次数，本注蓝球在全部蓝球中排第 {rank}。")
+    if (why and ("蓝" not in line or "红" in line)) or _ASK_LEADER.search(line):
+        peak = max(ctx.red_counts[n - 1] for n in pick.reds)
+        leaders = [f"{n:02}" for n in pick.reds if ctx.red_counts[n - 1] == peak]
+        if peak:
+            label = "并列最多，各" if len(leaders) > 1 else "最多，"
+            notes.append(f"本注六个红球中，{'、'.join(leaders)} 在样本内出现次数{label}为 {peak} 次。")
+        else:
+            notes.append("本注六个红球在样本内均未开出。")
+    if why:
+        notes.append("这些数据只能说明组合特点，无法还原选中原因或预测下期。")
+    return "".join(notes)
+
+
 def explain_picks(context: SuggestionContext, picks: Candidate | list[Candidate]) -> str:
     """Compose the displayed and signed explanation from the final verified cards."""
     if isinstance(picks, list):
@@ -563,7 +613,7 @@ def explain_picks(context: SuggestionContext, picks: Candidate | list[Candidate]
             prefix = f"红球 {removed:02} 换成 {added:02}，其余号码不变。"
     return (prefix + f"本注红球和值 {facts.total}，跨度 {facts.span}，奇偶 {facts.odd}:{6 - facts.odd}。"
             f"所选 {context.sample_size} 期内，蓝球 {picks.blue:02} 开出 {blue_hits} 次，"
-            f"按次数从多到少排第 {blue_rank}。")
+            f"按次数从多到少排第 {blue_rank}。" + pick_observations(context, picks))
 
 
 def explain(context: SuggestionContext, *, simulated: bool = True) -> str:

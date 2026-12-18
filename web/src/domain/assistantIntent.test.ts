@@ -6,6 +6,8 @@ import { routeAssistant } from './assistantIntent'
 import type { Draw } from './draw'
 import { liveQuestionRows } from './liveAnalysis'
 import { createHistory } from './picker'
+import { trendAnswer } from './trendSummary'
+import { trendStats } from './trendStats'
 
 // Keep a pending issue at the end: a 20-row chart contains only 19 results.
 const all: Draw[] = previewHistory.map((r, i) => i === previewHistory.length - 1
@@ -24,6 +26,65 @@ const ready = [...all.slice(0, -2), previous]
 const tools = { previousCode: previous.code }
 const agent = { ...ctx, all: ready, history: ready.slice(-10), tools }
 const followAgent = { ...thread, tools }
+
+it.each(['最近20期红球10和蓝球08分别开过几次？解释一下为什么不能只看热号来选。',
+  '最近二十期中，蓝球 08 和红球 10 各开了几次？能解释一下这两个次数的差别吗？'])(
+  '同一段内的红蓝球次数分开在本机核对 %s', question => {
+    const route = routeAssistant(question, { ...agent, solver: tools })
+    if (route.kind !== 'lookup' || typeof route.value === 'string') throw Error('未在本机查数')
+    const rows = ready.slice(-20)
+    expect(route.value).toEqual({ kind: 'frequency', rows, pair: { red: 10, blue: 8 } })
+    const answer = trendAnswer(route.value, trendStats(rows)!)
+    expect(answer).toContain('红球 10 开出 ' + rows.filter(row => row.reds.includes(10)).length + ' 次')
+    expect(answer).toContain('蓝球 08 开出 ' + rows.filter(row => row.blue === 8).length + ' 次')
+    expect(answer).toContain('热号不代表')
+  })
+
+it('查询不混入新选号或其他范围，用原对比范围切换颜色', () => {
+  const paired = routeAssistant('近15期和之前15期比，哪些红球升温？', agent)
+  if (paired.kind !== 'comparison' || typeof paired.value === 'string') throw Error('缺少对比')
+  const context = { ...agent, recent: { periods: paired.value } }
+  expect(routeAssistant('换蓝球再看看呢？', context)).toMatchObject({ kind: 'comparison',
+    value: { color: 'blue', recent: paired.value.recent, baseline: paired.value.baseline } })
+  expect(routeAssistant('换蓝球再看看呢？', agent).kind).not.toBe('comparison')
+  expect(routeAssistant('红球08和蓝球01各开了几次？给我配一注', agent).kind).not.toBe('lookup')
+  expect(routeAssistant('近10期红球08和蓝球17分别开了几次？', agent)).toMatchObject({
+    kind: 'lookup', value: expect.stringContaining('蓝球范围') })
+  expect(routeAssistant('想了解上次开奖的红球和蓝球，不用帮我买。', agent))
+    .toMatchObject({ kind: 'lookup', value: { kind: 'draws', rows: [previous] } })
+  for (const previousCode of [null, all.at(-1)!.code]) {
+    expect(routeAssistant('想了解上次开奖号码', { ...agent, tools: { previousCode } }))
+      .toMatchObject({ kind: 'lookup', value: expect.stringContaining('尚未核实') })
+  }
+})
+
+it('口语保留、排除和明确换色只改指定球', () => {
+  const question = '给我凑一注，这回红球务必留下09和23，蓝球别来07，参考近30期。'
+  expect(routeAssistant(question, { ...agent, solver: tools })).toMatchObject({ kind: 'instruction',
+    value: { action: 'ask', label: question, draft: { locked: { reds: [9, 23] }, excluded: { blues: [7] } } } })
+  expect(routeAssistant('给我凑一注，别留下红球 05', agent)).toMatchObject({ value: expect.any(String) })
+  for (const reject of ['别把红球08留着', '别再留下红球08', '不要把红球08给我留着']) {
+    expect(routeAssistant('给我凑一注，' + reject + '，蓝球别来07', agent)).toMatchObject({ value: expect.any(String) })
+  }
+  expect(routeAssistant('给我一注，蓝球固定为14', agent)).toMatchObject({ value: { draft: { locked: { blue: 14 } } } })
+  expect(routeAssistant('只改蓝球，02改成01，六个红球都保留。', followAgent)).toMatchObject({
+    value: { follow: { reference, edit: { color: 'blue', remove: 2, replace_with: 1 } } } })
+  expect(routeAssistant('只改蓝球，02改成01，蓝球都保留。', followAgent)).toMatchObject({ value: expect.any(String) })
+})
+
+it('识别先生成再核对，而非追问旧注，完整排序请求留在本机', () => {
+  const ask = '请按最近100期走势推荐一注，并告诉我这一注红球里哪个出现次数最多。'
+  const result = routeAssistant(ask, { ...agent, solver: tools })
+  expect(result).toMatchObject({ kind: 'instruction', value: { action: 'ask', label: ask, tool: { task: 'generate_ticket' } } })
+  expect(result.value).not.toHaveProperty('follow')
+  for (const optOut of ['不要调用AI', '别用DeepSeek']) {
+    expect(routeAssistant(optOut + '，' + ask, agent)).toMatchObject({ kind: 'lookup', value: expect.any(String) })
+  }
+  expect(routeAssistant('按最近三十期的频次，选出最常出现的六红一蓝，有并列就选号码大的。', agent))
+    .toMatchObject({ kind: 'ranking', value: { statistics: { sample_size: 30 } } })
+  expect(routeAssistant('那只看最近十二期呢？', followAgent))
+    .toMatchObject({ kind: 'instruction', value: { follow: { reference } } })
+})
 
 it('普通和历史条件单注按原样本再次确认，新增要求不暗中改为普通付费选号', () => {
   const spec = { count: 1, rules: [{ kind: 'odd' as const, soft: false, values: [3], target: 0 }] }
@@ -127,7 +188,8 @@ it('连续解释时追溯被解释的原注，普通答复不带出此前的候�
   expect(routeAssistant('再详细解释一下', context).value).not.toHaveProperty('tool')
 })
 
-it.each(['帮我随机生成一注', '让助手给我选一注', '给我一注'])('只在真实预算模式为明确的普通单注启用工具 %s', text => {
+it.each(['帮我随机生成一注', '让助手给我选一注', '给我一注', '请参考最近20期，帮我选一注双色球',
+  '这次给我选一注，选到就一定能中大奖吗？'])('只在真实预算模式为明确的普通单注启用工具 %s', text => {
   expect(routeAssistant(text, agent).value).toMatchObject({ action: 'ask', label: text, tool: { task: 'generate_ticket' } })
   for (const context of [ctx, { ...agent, deepseek: false }, { ...agent, live: false }]) {
     expect(routeAssistant(text, context).value).not.toHaveProperty('tool')

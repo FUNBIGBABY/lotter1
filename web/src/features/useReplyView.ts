@@ -41,7 +41,7 @@ export function useReplyView(props: TrialProps, chat: {
   const quoted = selected && thread.find(turn => turn.reference === selected)
   const lastPick = selected === undefined ? latest.find(turn => turn.ticket || turn.tickets) : quoted || undefined
   const only = style.numbersOnly && !style.text
-  const local = !!query || (only && (!!lastPick || selected !== undefined || thread.length > 0))
+  const local = !!query || (only && (!!chat.recent || selected !== undefined || thread.length > 0))
   const blocked = chat.busy || props.paused
   function highlight(turn: Turn | undefined, input: SpotlightQuery, compact?: boolean, typed = false) {
     if (blocked || !onSpotlight) return

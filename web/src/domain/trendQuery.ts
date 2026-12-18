@@ -8,6 +8,7 @@ export type TrendQuery = {
   rows: readonly Draw[]
   color?: Color
   ball?: { color: Color; number: number }
+  pair?: { red: number; blue: number }
   metric?: 'sum' | 'span' | 'odd' | 'size' | 'zone' | 'consecutive' | 'repeat'
   ticket?: Ticket
   source?: string
@@ -38,6 +39,22 @@ export function shapeMetric(text: string) {
 }
 
 const boundsHint = '请指定一个有效范围，例如「近 10 期」或「2026132 至 2026141 期」。'
+
+// A single-window two-colour count is fully answerable from local data.
+// Match the whole question so extra instructions never get silently dropped.
+export function pairedFrequency(text: string, history: readonly Draw[], all: readonly Draw[],
+  recentRows: NonNullable<Context['recentRows']>): TrendQuery | string | undefined {
+  const line = text.normalize('NFKC').replace(/\s/g, '')
+  const match = /^(?:请|帮我|请帮我)?(?:查一下|查查|统计一下)?(?:(?:最近|近|过去)([\d零一二三四五六七八九十百两]+)期(?:中|内|里)?[,。]?)?([红蓝])球?(\d{1,2})(?:和|与|、|跟)([红蓝])球?(\d{1,2})(?:分别|各)?(?:开过|开了|开出过?|出现过?|出了)(?:几|多少)次[,。!?]*(?:(?:请|能)?(?:解释|说说)(?:一下)?(?:为什么不能只看热号来选|这两个次数的差别|差别|区别)(?:吗)?[。!?]*)?$/.exec(line)
+  if (!match || match[2] === match[4]) return
+  const problem = textProblem(text)
+  if (problem) return problem
+  const red = Number(match[2] === '红' ? match[3] : match[5])
+  const blue = Number(match[2] === '蓝' ? match[3] : match[5])
+  if (red < 1 || red > 33 || blue < 1 || blue > 16) return '红球范围为 01–33，蓝球范围为 01–16。'
+  const rows = match[1] ? recentRows(all, periodCount(match[1])) : history
+  return typeof rows === 'string' ? rows : { kind: 'frequency', rows, pair: { red, blue } }
+}
 const ticketHint = '请提供一注完整号码，例如「01 02 03 04 05 06 + 07」，红球不能重复。'
 // Include invalid values so e.g. "近 -1 期" produces an error, not a default window.
 const periodWindow = /(?:近|过去|过往|最新|最后|这|前|上)的?\s*([-负.\d零一二三四五六七八九十百千两]+)\s*期/g

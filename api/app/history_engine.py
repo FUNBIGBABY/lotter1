@@ -22,7 +22,7 @@ _POLICY = (
     "不猜测未核实的数据、不预测、不选号、不提工具或操作建议。"
 )
 _GUIDE = {
-    "frequency": "结合样本量，解释为什么要按各段的已核实期数折算出现率，以及短期波动的局限。",
+    "frequency": "解释为什么要按各段的已核实期数折算出现率，以及短期波动的局限。不要断言各段样本量相同或不同。",
     "omission": "解释遗漏从末尾连续核实段倒数，何时只能确定下限。不写具体球号或遗漏值。",
     "repeat": "解释重号的分母为何只算段内相邻且均核实的期对，不报告本次是否出现。",
     "draws": "解释如何对照逐期明细，强调独立开奖的含义。严禁列举任何球号或期号。",
@@ -48,6 +48,11 @@ def _comment(ctx: SuggestionContext, answer: str | None) -> str:
     # These refer to neighbours, not a claimed sample size or ball number.
     screened = re.sub(r"上一期|下一期|同一期|相邻两期|连续两期|前后两期", "相邻期", text)
     if (len(question) >= 8 and question in text) or _UNSUPPORTED.search(without_disclaimer(screened)):
+        raise ValueError
+    # A method note may explain differing denominators conditionally. Facts
+    # about the actual windows belong to the verified summary, not the model.
+    if re.search(r"(?:期数|样本量|样本数|样本大小|样本长度)(?:并|是|并非|并不|都|完全|有|存在)*"
+                 r"(?:不相同|不同|不等|不一致|相同|相等|一致|差异)(?!时|的情况下)", answer):
         raise ValueError
     validate_answer(answer, ctx.frequencies(), ctx.question, agent=True)
     return answer.strip()

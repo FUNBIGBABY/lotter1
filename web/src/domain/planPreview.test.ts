@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Turn } from '../features/AssistantChat'
 import { createHistory } from './picker'
-import type { PlanChange } from './planChange'
+import { parsePlanChange, type PlanChange } from './planChange'
 import { previewChange, reevaluate } from './planPreview'
 import { checkSolution } from './solveCheck'
 
@@ -49,6 +49,18 @@ it('换一颗红球后重新排序，保持其他红球、蓝球和注序不变'
   expect(previewChange(source, red, draft)).toEqual([
     tickets[0], { reds: [1, 12, 16, 17, 21, 30], blue: 2 }, tickets[2],
   ])
+})
+
+it('口语改号只创建预览，指定和自动换球都保留原版并复核冲突', () => {
+  const snapshot = structuredClone(source)
+  const specified = parsePlanChange('第二注挺好的，能把它的蓝球换成16吗？')!
+  const automatic = parsePlanChange('换掉第二注的蓝球，别改另外两注。')!
+  const exclude = { ...draft, excluded: { reds: [], blues: [4, 16] } }
+  expect(previewChange(source, specified, draft)).toEqual([tickets[0], { ...tickets[1], blue: 16 }, tickets[2]])
+  expect(previewChange(source, specified, exclude)).toContain('排除')
+  expect(previewChange(constrained(rule('distinct_blue')), automatic, exclude))
+    .toEqual([tickets[0], { ...tickets[1], blue: 5 }, tickets[2]])
+  expect(source).toEqual(snapshot)
 })
 
 it.each([

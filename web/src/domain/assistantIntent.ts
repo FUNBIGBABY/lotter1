@@ -13,7 +13,7 @@ import { preferenceIntent, type Intent } from './preferences'
 import { rankedPick, type RankedPick } from './rankedPick'
 import { strategyIntent, type StrategyIntent } from './strategyIntent'
 import { toTicket, type Ticket } from './tickets'
-import { trendQuery, type TrendQuery } from './trendQuery'
+import { pairedFrequency, trendQuery, type TrendQuery } from './trendQuery'
 
 type Context = ReturnType<typeof assistantContext> & {
   live: boolean
@@ -40,8 +40,8 @@ export type AssistantRoute =
 // a positive generation request takes precedence over a metric like 连号.
 function wantsNewPick(line: string) {
   if (/生日|记住|偏好|号码单|已存|查重|本机|免费|第.+[注组]|(?:上|这|那)一?[注组]|刚才|刚刚|不变|不动|别动|换掉|改成|改为/.test(line)) return false
-  if (/(?:不用|不想|不要|别|无需)(?:再|给我|帮我)?(?:挑|配|选|生成|推荐|给|来)(?![红蓝\d])|只(?:想)?(?:查|看|统计|分析)/.test(line)) return false
-  return /(?:挑|选|配|来|生成|推荐|给我|想要|求|预测|买)(?:个|出)?[一1][注组]|(?:帮我|给我|为我)(?:挑|配|选)(?!的|过)|生成一期|预测最有可能的[一1]注/.test(line)
+  if (/(?:不用|不想|不要|别|无需)(?:再|给我|帮我)?(?:挑|配|选|凑|生成|推荐|给|来)(?![红蓝\d])|只(?:想)?(?:查|看|统计|分析)/.test(line)) return false
+  return /(?:挑|选|配|凑|来|生成|推荐|给我|想要|求|预测|买)(?:个|出)?[一1][注组]|(?:帮我|给我|为我)(?:挑|配|选)(?!的|过)|生成一期|预测最有可能的[一1]注/.test(line)
 }
 
 const sameRules = /(?:同样|相同|一样)的?(?:要求|条件|规则)|(?:要求|条件|规则)(?:照旧|一样|不变|相同|同上)|(?:沿用|照搬|照|按|用)(?:上次|上一?[注组]|刚才|之前|原来|刚刚)的?(?:要求|条件|规则)/
@@ -98,6 +98,21 @@ export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   if (live && line) {
     const ranking = rankedPick(text, history, all, draft, !!selected)
     if (ranking !== undefined) return { kind: 'ranking', value: ranking }
+    if (selected === undefined) {
+      if (/^(?:想了解|看看|查一下|请查一下)?(?:上次开奖|上一?期开奖)(?:的)?(?:红球和蓝球|号码|球号|红蓝球)(?:[,。]?不用帮我买)?[。!?]*$/.test(line)) {
+        const last = all.at(-1)
+        const previousCode = (ctx.tools ?? ctx.solver)?.previousCode
+        if (!last || last.code !== previousCode || last.resultState !== 'verified' || !hasResult(last)) {
+          return { kind: 'lookup', value: '上期开奖尚未核实，请稍后再查。' }
+        }
+        return { kind: 'lookup', value: { kind: 'draws', rows: [last] } }
+      }
+      const pair = pairedFrequency(text, history, all, recentVerifiedRows)
+      if (pair !== undefined) return { kind: 'lookup', value: pair }
+      // "换蓝球再看看" changes the subject of a comparison, not a ticket.
+      const color = recent?.periods && /^(?:那|那么)?换(?:成|到)?([红蓝])球再?看(?:看|一下)(?:呢|吧)?[。!?]*$/.exec(line)
+      if (color) return { kind: 'comparison', value: periodComparison(color[1] + '球呢', all, recent?.periods)! }
+    }
   }
   if (live && line && ctx.solver) {
     const spec = solveIntent(text)

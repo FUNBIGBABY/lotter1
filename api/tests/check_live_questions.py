@@ -95,8 +95,8 @@ def reply_response(request: httpx.Request) -> httpx.Response:
     # Only diagnosis and checked data may reach the UI or the archive.
     answer, candidate = {
         PICK: ("未承诺中奖或提高中奖率。", pick),
-        "根据近20期给我一注双色球": ("红球和值为199。", pick),
-        "参考近10期帮我挑一注双色球": ("参考搭配", dict(reds=[1, 1, 4, 5, 10, 12], blue=2)),
+        "根据近20期给我一注双色球，考虑冷热搭配": ("红球和值为199。", pick),
+        "参考近10期帮我挑一注双色球，考虑冷热搭配": ("参考搭配", dict(reds=[1, 1, 4, 5, 10, 12], blue=2)),
         "双色球怎么玩呢": ("保证中奖。", None),
     }[body["question"]]
     message = dict(role="assistant", content=json.dumps(dict(answer=answer, candidate=candidate)))
@@ -260,6 +260,7 @@ def main():
     mode.add_argument("--solve", action="store_true", help="Exercise AI08 free solving and optional tool commentary")
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
+    mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -278,7 +279,8 @@ def main():
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            agent = args.agent or args.tools or args.plans or args.history or args.solve or args.revisions or args.replies
+            agent = (args.agent or args.tools or args.plans or args.history or args.solve or args.revisions
+                     or args.replies or args.journey)
             assistant = personal_assistant(False, provider_fixture=True, live=agent)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
@@ -305,10 +307,12 @@ def main():
                     script = "scripts/check-agent-revisions.mjs"
                 if args.replies:
                     script = "scripts/check-agent-replies.mjs"
+                if args.journey:
+                    script = "scripts/check-agent-journey.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            if args.revisions:
+            if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
             elif args.replies:
                 assert budget["attempts"] == 8 and budget["success"] == 4

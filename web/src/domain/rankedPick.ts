@@ -21,6 +21,8 @@ export function rankedPick(text: string, visible: readonly Draw[], all: readonly
   if (!/[6六][颗个枚]?红/.test(line)) return
   const tieRule = /(?:同次数|同频|次数(?:一样|相同)|频次相同|并列|同样多)(?:时|则|就)?(?:优先)?(?:选择?|取|排|用|挑)?较?([大小])号/
   const cleaned = line.replace(/最近/g, '近').replace(livePeriodPattern, '').replace(/[,。!?;、]/g, '')
+    .replace(/有?并列(?:时)?就?选号码([大小])的?$/, '并列取$1号')
+    .replace(/的?频次选出最常出现的/, '出现次数最多的')
   const tie = cleaned.match(tieRule)?.[1] === '大' ? 'large' : 'small'
   const request = cleaned.replace(tieRule, '')
     .replace(/请|帮我|给我|为我|我想要?|根据|按照?|参考|开奖|(?:选|取|挑|来|生成|推荐|组成|凑出)(?:出)?|[一1]注|双色球|号码|吧|可以吗/g, '')

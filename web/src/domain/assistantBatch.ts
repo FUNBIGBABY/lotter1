@@ -68,7 +68,7 @@ export function singlePickInstruction(text: string, draft: Draft, deepseek: bool
 // by a unit (期, 连号, 比, 个…) describes something else, not a ball.
 const ball = String.raw`(?:[红蓝]球?\s*)?\d{1,2}(?!\d)`
 const values = String.raw`${ball}(?:[\s,、和]+${ball})*`
-const verbs = /保留|带上|锁定|固定|必须有|必须是|一定是|排除|避开|别选|不能有|不要(?=\s*[红蓝\d])/
+const verbs = /保留|留下|留着|带上|锁定|固定(?:为)?|必须有|必须是|一定是|排除|避开|别选|别来|不能有|不要(?=\s*[红蓝\d])/
 const rule = new RegExp(
   String.raw`(?:([红蓝]球?)\s*)?(${verbs.source})\s*(${values})(?:\s*(?:作为|做|当|作)\s*([红蓝]球))?` +
   String.raw`(?=\s*(?:$|[,、;。]|并|再|请|帮|给|来|选|生成|推荐|补齐|补全))`, 'g')
@@ -76,14 +76,16 @@ const rule = new RegExp(
 function pickWithRules(label: string, line: string, draft: Draft, deepseek: boolean,
   count?: number, memory = false): Instruction | string | undefined {
   const keep = /保留(?:本行|当前)?(?:已选|手选|试选)|补齐|补全/.test(line)
-  if (/(?:不[要用必想能]?|别|取消|无需)\s*(?:保留|锁定|固定|带上|排除|避开|一定是|必须有|必须是)/.test(line)) return ruleHint
+  if (/(?:不[要用必想能]?|别|取消|无需)\s*(?:再|给我|帮我|把|将|让|\s|[红蓝球\d、和])*(?:保留|留下|留着|锁定|固定|带上|排除|避开|一定是|必须有|必须是)/.test(line)) return ruleHint
   const base = keep ? draft : { ...draft, pick: draft.locked }
   let rest = line.replace(/保留(?:本行|当前)?(?:已选|手选|试选)(?:号码)?/g, '')
+    .replace(/([红蓝]球?)\s*(?:务必|必须|一定要)\s*(?=留下|保留)/g, '$1')
+    .replace(/([红蓝]球?\s*\d{1,2})\s*(?:给我)?留着(?=\s*[,。;!?]|$)/g, '保留$1')
     .replace(/([红蓝]球?\s*\d{1,2}(?:[\s,、和]+\d{1,2})*)\s*(必须有|必须保留|不能有)/g, '$2$1')
   const rules: string[] = []
   rest = rest.replace(rule, (full, before, verb, list: string, after) => {
     if ((before && after) || ((before || after) && /[红蓝]/.test(list))) return full
-    const action = /排除|不要|避开|别选|不能有/.test(verb) ? '排除' : '保留'
+    const action = /排除|不要|避开|别选|别来|不能有/.test(verb) ? '排除' : '保留'
     const numbers = (before || after || '') + list
     for (const group of numbers.split(/[\s,、和]+(?=[红蓝])/)) rules.push(action + group)
     return ''

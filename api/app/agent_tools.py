@@ -8,7 +8,7 @@ from math import comb
 from random import Random
 
 from .assistant_models import (Candidate, SuggestionContext, SuggestionInput, ToolTask, check_current,
-                               checked_candidate)
+                               checked_candidate, pick_observations)
 from .service import ApiError, View
 from .ticket_facts import frequency_order, frequency_ticket, ticket_facts, validate_ticket_request
 
@@ -284,4 +284,5 @@ def local_reason(plan: ToolPlan, ctx: SuggestionContext, pick: Candidate) -> str
         red = max(pick.reds, key=lambda n: ctx.red_counts[n - 1])
         detail = (f"红球 {red:02} 开出 {ctx.red_counts[red - 1]} 次，"
                   f"蓝球 {pick.blue:02} 开出 {ctx.blue_counts[pick.blue - 1]} 次")
-    return lead + shape + f"所选 {ctx.sample_size} 期内，{detail}。"
+    notes = pick_observations(ctx, pick, original=plan.task == "explain_ticket")
+    return lead + shape + f"所选 {ctx.sample_size} 期内，{detail}。" + notes
