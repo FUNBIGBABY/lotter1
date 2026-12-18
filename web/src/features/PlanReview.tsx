@@ -43,7 +43,8 @@ export function planRecords(turns: readonly Turn[], issue: string, generation: n
       issue: turn.archived?.issue ?? issue, generation: turn.archived?.generation ?? generation,
       from: bounds?.from ?? turn.range.split(' – ')[0], to: bounds?.to ?? turn.range.split(' – ').at(-1)!,
       sampleSize: turn.statistics?.sample_size, label: turn.range,
-      restricted: !!turn.memory, avoidPrevious: turn.toolResult?.task === 'avoid_previous',
+      restricted: !!turn.memory, avoidPrevious: turn.toolResult?.task === 'avoid_previous' ||
+        !!turn.solveResult?.spec.rules.some((rule, i) => rule.kind === 'avoid_previous' && turn.solveResult!.met[i]),
     })
   }
   return records

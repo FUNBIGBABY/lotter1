@@ -2287,6 +2287,8 @@
               "TOOL_CONFLICT",
               "TOOL_UNAVAILABLE",
               "INSUFFICIENT_COMBINATIONS",
+              "SOLVE_CONFLICT",
+              "SOLVE_LIMIT",
               "CONVERSATION_UNAVAILABLE",
               "CONVERSATION_NOT_FOUND",
               "VERSION_CONFLICT",
@@ -2790,6 +2792,146 @@
         "title": "SheetResponse",
         "type": "object"
       },
+      "SolveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "fallback": {
+            "title": "Fallback",
+            "type": "boolean"
+          },
+          "met": {
+            "items": {
+              "type": "boolean"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Met",
+            "type": "array"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Candidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_issue": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Issue"
+          },
+          "requests": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Requests",
+            "type": "integer"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/SolveSpec"
+          }
+        },
+        "required": [
+          "spec",
+          "met",
+          "previous_issue",
+          "previous",
+          "requests",
+          "fallback"
+        ],
+        "title": "SolveResult",
+        "type": "object"
+      },
+      "SolveRule": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "odd",
+              "small",
+              "zones",
+              "sum",
+              "span",
+              "run",
+              "blue_odd",
+              "keep_red",
+              "avoid_red",
+              "keep_blue",
+              "avoid_blue",
+              "overlap",
+              "distinct_blue",
+              "avoid_previous",
+              "frequency"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "soft": {
+            "title": "Soft",
+            "type": "boolean"
+          },
+          "target": {
+            "description": "0 为共用条件或整组关系，其余为从 1 开始的注序",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Target",
+            "type": "integer"
+          },
+          "values": {
+            "items": {
+              "maximum": 999.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 33,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "target",
+          "kind",
+          "values",
+          "soft"
+        ],
+        "title": "SolveRule",
+        "type": "object"
+      },
+      "SolveSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/SolveRule"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "rules"
+        ],
+        "title": "SolveSpec",
+        "type": "object"
+      },
       "StartTemporaryMemory": {
         "additionalProperties": false,
         "description": "明确开启本次临时对话的只读授权，发送空对象。",
@@ -3118,6 +3260,17 @@
             "description": "仅确认引用预览中的答复及号码时为 true",
             "title": "Reference Consent"
           },
+          "solve_spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SolveSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已确认的逐注及整组条件。省略模型模式及发送授权时仅在本机计算"
+          },
           "to_issue": {
             "pattern": "^[0-9]+$",
             "title": "To Issue",
@@ -3262,6 +3415,16 @@
           "simulated": {
             "title": "Simulated",
             "type": "boolean"
+          },
+          "solve_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SolveResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source": {
             "enum": [

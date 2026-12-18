@@ -16,10 +16,12 @@ from .assistant_runtime import Declined
 from .assistant_text import validate_analysis, validate_answer, validate_edit_description, validate_question
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
+from .solve_models import SolveSpec
 from .sync_models import Exclusions, Reds, Selection, check_selection
 
 if TYPE_CHECKING:
     from .agent_tools import ToolPlan
+    from .solve_engine import SolvePlan
 
 Action = Literal["complete", "suggest", "analyze", "ask"]
 ToolTask = Literal["avoid_previous", "explain_ticket", "generate_ticket"]
@@ -42,6 +44,25 @@ class SuggestionDraft(Model):
 class Candidate(Model):
     reds: Reds = Field(min_length=6, max_length=6)
     blue: Blue
+
+
+class SolveResult(Model):
+    spec: SolveSpec
+    met: list[bool] = Field(min_length=1, max_length=40)
+    previous_issue: Code | None
+    previous: Candidate | None
+    requests: int = Field(ge=0, le=2)
+    fallback: bool
+
+    @model_validator(mode="after")
+    def check_rules(self) -> Self:
+        if (len(self.met) != len(self.spec.rules)
+                or any(not passed and not rule.soft for passed, rule in zip(self.met, self.spec.rules))
+                or bool(self.previous_issue) != bool(self.previous)
+                or self.spec.needs_previous() != bool(self.previous)
+                or (self.requests == 0 and self.fallback)):
+            raise ValueError("方案与条件核算结果不符")
+        return self
 
 
 def distinct(candidates: list[Candidate]) -> list[Candidate]:
@@ -139,6 +160,8 @@ class SuggestionInput(Model):
                                        description="仅确认本轮工具、外发范围和最多请求次数后填写。不可用于多注或改球")
     history_query: HistoryQuery | None = Field(default=None, exclude_if=lambda value: value is None,
                                               description="本次授权的历史指标和可选对照范围。主段使用 from_issue 和 to_issue")
+    solve_spec: SolveSpec | None = Field(default=None, exclude_if=lambda value: value is None,
+                                        description="已确认的逐注及整组条件。省略模型模式及发送授权时仅在本机计算")
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
     analysis_consent: Literal[True] | None = Field(default=None, description="仅 ask 确认本次统计汇总或指定历史查询的外发范围时为 true")
@@ -169,6 +192,13 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.solve_spec:
+            if (self.action != "ask" or not self.draft or self.history_query or self.tool_task or self.reference
+                    or self.edit or self.solve_spec.count != (self.count or 1)
+                    or (self.agent_mode and not self.analysis_consent)
+                    or (not self.agent_mode and (self.message or self.provider_consent or self.question_consent
+                                                or self.analysis_consent or self.context_id))):
+                raise ValueError("请单独确认本次选号条件和计算方式")
         if self.history_query is not None:
             if (not self.agent_mode or self.action != "ask" or not self.analysis_consent
                     or self.tool_task or self.reference or self.edit or self.count or not self.draft
@@ -272,10 +302,16 @@ class SuggestionResult(ResponseBase):
     plan: PlanIdentity | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_result: ToolResult | None = Field(default=None, exclude_if=lambda value: value is None)
     history_result: HistoryResult | None = Field(default=None, exclude_if=lambda value: value is None)
+    solve_result: SolveResult | None = Field(default=None, exclude_if=lambda value: value is None)
     reference: ReplyReference | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def check_card(self) -> Self:
+        if self.solve_result:
+            if (self.source != "snapshot" or self.action != "ask" or self.simulated or self.tool_result
+                    or self.history_result or (self.candidates and self.candidate)
+                    or self.solve_result.spec.count != (1 if self.candidate else len(self.candidates or []))):
+                raise ValueError("条件选号与交付的号码卡不符")
         if self.history_result:
             recent = self.history_result.recent
             if (self.action != "ask" or self.simulated or self.source != "snapshot" or self.candidate
@@ -320,6 +356,7 @@ class SuggestionContext:
     task_id: str | None = None
     tool_plan: "ToolPlan | None" = None
     history_plan: HistoryPlan | None = None
+    solve_plan: "SolvePlan | None" = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -353,7 +390,8 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
 
     if not sample_size and data.action in ("analyze", "ask"):
         raise ApiError(409, "NO_VERIFIED_DRAWS", "所选范围暂无已核实的开奖，请调整范围")
-    if data.action == "ask" and not (data.question_consent and data.provider_consent and data.message):
+    if data.action == "ask" and not (data.solve_spec and not data.agent_mode) and not (
+            data.question_consent and data.provider_consent and data.message):
         raise ApiError(422, "INVALID_QUERY", "请确认本次问题和发送范围")
     draft = data.draft if data.action != "analyze" else None
     previous = None
@@ -375,7 +413,8 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
         question=data.message if data.action == "ask" else "",
         previous=previous, editing=data.edit is not None,
-        analysis=summarize(rows) if data.action == "ask" and data.analysis_consent and not data.history_query else None,
+        analysis=summarize(rows) if (data.action == "ask" and data.analysis_consent
+                                     and not data.history_query and not data.solve_spec) else None,
         count=data.count,
     )
     # Preferences have already been merged. Never reserve quota or loosen a

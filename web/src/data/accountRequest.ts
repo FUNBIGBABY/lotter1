@@ -3,7 +3,7 @@ import { live, personal } from '../trialModes'
 // Account requests must never follow a redirect or reuse a cached response.
 export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   csrf: string | undefined, input: object | undefined, signal: AbortSignal | undefined,
-  failure: (code?: string, retryAfter?: number) => Error,
+  failure: (code?: string, retryAfter?: number, detail?: string) => Error,
   options: { idempotencyKey?: string; keepalive?: boolean; timeoutMs?: number } = {}): Promise<T> {
   const controller = new AbortController()
   signal?.throwIfAborted()
@@ -36,8 +36,10 @@ export async function accountRequest<T>(path: string, method: 'GET' | 'POST' | '
       if (code === 'ACCOUNT_PAUSED' && path !== 'session') {
         window.dispatchEvent(new Event('shicai-account-paused'))
       }
-      throw failure(typeof code === 'string' ? code : undefined,
-        Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined)
+      const retryAfter = Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined
+      if ((code === 'SOLVE_CONFLICT' || code === 'SOLVE_LIMIT') && typeof body.error.message === 'string' &&
+          body.error.message.length <= 180) throw failure(code, retryAfter, body.error.message)
+      throw failure(typeof code === 'string' ? code : undefined, retryAfter)
     }
     return body
   } catch (error) {

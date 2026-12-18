@@ -25,6 +25,40 @@ const tools = { previousCode: previous.code }
 const agent = { ...ctx, all: ready, history: ready.slice(-10), tools }
 const followAgent = { ...thread, tools }
 
+it('普通和历史条件单注按原样本再次确认，新增要求不暗中改为普通付费选号', () => {
+  const spec = { count: 1, rules: [{ kind: 'odd' as const, soft: false, values: [3], target: 0 }] }
+  const source = { instruction: { action: 'ask' as const, draft }, ticket: candidate, reference, solveResult: { spec } }
+  for (const archived of [undefined, { issue: '2026142', generation: 1 }]) {
+    const current = { ...agent, solver: tools, ...assistantContext([{ ...source, archived }], '2026142', 1) }
+    for (const text of ['再来一注，同样的要求', '再给我一注', '按刚才的要求再来一注']) {
+      const route = routeAssistant(text, current)
+      expect(route).toMatchObject({ kind: 'instruction', value: { solve: { spec, sample: reference } } })
+      expect(route.value).not.toHaveProperty('follow')
+    }
+    expect(routeAssistant('再来一注，同样的要求，加上红球08', current).value)
+      .toEqual(expect.stringContaining('完整的新条件'))
+    expect(routeAssistant('同样的要求，再来一注', { ...current, selected: null }).value)
+      .toEqual(expect.stringContaining('取消引用'))
+  }
+})
+
+it('个人版生成整组只继承图上锁定，独立于引用和已选号码', () => {
+  const text = '参考近20期，避开上期，给我三注，每注三奇三偶，蓝球都不同。'
+  const current = { ...agent, solver: tools, draft: { ...draft, pick: candidate } }
+  for (const deepseek of [true, false]) {
+    expect(routeAssistant(text, { ...current, deepseek })).toMatchObject({
+      kind: 'instruction', value: { action: 'ask', count: 3, draft: { pick: draft.locked },
+        solve: { previous, spec: { count: 3 } } },
+    })
+  }
+  expect(routeAssistant(text, { ...current, selected: reference }).value).toEqual(expect.stringContaining('取消引用'))
+  for (const options of [{ all }, { solver: { previousCode: null } }]) {
+    expect(routeAssistant(text, { ...current, ...options }).value).toEqual(expect.stringContaining('未核实'))
+  }
+  expect(routeAssistant('给我三注，每注三奇三偶，第四注蓝球08', current).value)
+    .toEqual(expect.stringContaining('注序'))
+})
+
 it('个人版查数沿用本机单号卡，显式拒绝外发优先，旧卡不借用其他答复', () => {
   const local = routeAssistant('近20期红球08遗漏了几期', agent)
   if (local.kind !== 'lookup' || typeof local.value === 'string') throw Error('缺少本机统计')
@@ -195,6 +229,11 @@ const uniform = all.map((row, i) => row.resultState !== 'verified' ? row :
   { ...row, reds: [1, 4, 5, 10, 12, 33], blue: 1 + i % 2 })
 const ranked = { ...ctx, all: uniform, history: uniform.slice(-10) }
 const top = '给我一注，取近20期次数最多的6个红球和1个蓝球，同次数取小号。'
+it('完整的频次排序要求中，同频取小号或大号不触发形态限制', () => {
+  for (const text of [top, top.replace('小号', '大号')]) {
+    expect(routeAssistant(text, { ...ranked, solver: tools })).toEqual(routeAssistant(text, ranked))
+  }
+})
 
 it.each([
   [top, 1],

@@ -135,9 +135,17 @@ class AssistantService:
         if data.count is not None and (self.source != "snapshot" or not getattr(request.state, "live_personal", False)):
             raise ApiError(422, "INVALID_QUERY", "多注选号仅适用于真实开奖个人版")
         live = runtime.deepseek_budget is not None
-        if self.personal_budget(request) != (data.agent_mode is not None):
+        local_solve = data.solve_spec is not None and data.agent_mode is None
+        if data.solve_spec and (self.source != "snapshot" or not getattr(request.state, "live_personal", False)
+                                or meter.policy.guest_limit is not None or before_generate is None):
+            raise ApiError(422, "INVALID_QUERY", "条件选号仅适用于真实开奖个人版对话")
+        if not local_solve and self.personal_budget(request) != (data.agent_mode is not None):
             raise ApiError(422, "INVALID_QUERY", "助手预算或模式已变更，请刷新额度并重新确认")
-        if live:
+        if local_solve:
+            if (request.url.hostname != "127.0.0.1"
+                    or request.headers.getlist("origin") != [f"http://{request.url.netloc}"]):
+                raise ApiError(422, "INVALID_QUERY", "请在本机页面确认本次条件")
+        elif live:
             # Browser consent is per request. A stale mock page must never spend a real trial slot.
             if (data.provider_consent != "deepseek" or (data.action == "ask") != bool(data.message)
                     or (data.action == "ask") != bool(data.question_consent) or request.url.hostname != "127.0.0.1"
@@ -146,10 +154,11 @@ class AssistantService:
         elif data.provider_consent is not None or data.action == "ask":
             raise ApiError(422, "INVALID_QUERY", "助手模式已变更，请刷新额度")
         epoch = runtime.epoch
+        stoppable = bool(data.agent_mode or local_solve)
         stop_requested = getattr(request.state, "stop_requested", lambda: False)
 
         def require_enabled():
-            if data.agent_mode and stop_requested():
+            if stoppable and stop_requested():
                 raise ApiError(409, "REQUEST_STOPPED", "已停止本次请求")
             if not runtime.enabled or runtime.epoch != epoch:
                 raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
@@ -162,6 +171,10 @@ class AssistantService:
         def prepare_task():
             view = load()[0]
             ctx = prepare(view, data)
+            if data.solve_spec:
+                from .solve_engine import build_solution
+                solution = build_solution(view, data, ctx, UUID(str(request.state.request_id)).int)
+                return replace(ctx, task_id=str(key) if data.agent_mode else None, solve_plan=solution)
             if not data.agent_mode:
                 return ctx
             plan = None
@@ -185,18 +198,21 @@ class AssistantService:
             if before_generate is not None:
                 # A grant can expire or be revoked during a reservation lock wait.
                 await run_in_threadpool(before_generate)
-            if data.agent_mode and await request.is_disconnected():
+            if stoppable and await request.is_disconnected():
                 raise ApiError(409, "REQUEST_STOPPED", "发送前已停止本次请求")
             require_enabled()
             # Once dispatched, keep both reservations until cost is known.
-            state, charge = "uncertain", None
-            if data.agent_mode:
+            state, charge = ("failed", 0) if local_solve else ("uncertain", None)
+            if local_solve:
+                from .agent_engine import BoundDelivery
+                raw = BoundDelivery("generate_tickets", 0, None)
+            elif data.agent_mode:
                 # Recheck after a possible wait on SQLite. This callback
                 # belongs to the current task only, never to the model input.
                 from .agent_modes import disconnected
 
                 async def stopped():
-                    if data.tool_task or data.history_query:
+                    if data.tool_task or data.history_query or data.solve_spec:
                         # Check the login, thread, cutoff and snapshot again
                         # before each outbound step, including after lock waits.
                         require_enabled()
@@ -213,14 +229,18 @@ class AssistantService:
                     disconnected.reset(token)
             else:
                 raw = await runtime.generate(context)
-            state, charge = "failed", meter.policy.charge_units
+            state, charge = "failed", 0 if local_solve else meter.policy.charge_units
             if data.agent_mode and await request.is_disconnected():
                 # A dispatched call may still cost money. Let the transport
                 # settle it, but withhold the card and ordinary history.
                 raise ApiError(409, "REQUEST_STOPPED", "本次请求已停止，已发送的请求可能计费")
             receipt = None
             history = None
-            if data.history_query:
+            solution = None
+            if data.solve_spec:
+                from .solve_engine import checked_solution
+                picks, explanation, solution = checked_solution(context, raw)
+            elif data.history_query:
                 from .history_engine import checked_history
                 explanation, history = checked_history(context, raw)
                 picks = None
@@ -239,10 +259,10 @@ class AssistantService:
             result = SuggestionResult(
                 request_id=request.state.request_id, source=self.source, generation=data.generation,
                 issue=data.issue, from_issue=data.from_issue, to_issue=data.to_issue,
-                draft_version=data.draft_version, action=data.action, simulated=not live,
+                draft_version=data.draft_version, action=data.action, simulated=not (live or local_solve),
                 statistics=context.frequencies(), candidate=None if isinstance(picks, list) else picks,
                 candidates=picks if isinstance(picks, list) else None,
-                explanation=explanation, tool_result=receipt, history_result=history,
+                explanation=explanation, tool_result=receipt, history_result=history, solve_result=solution,
             )
             state = "success"
         except Unbilled:
@@ -256,6 +276,8 @@ class AssistantService:
         try:
             await run_in_threadpool(lambda: check_current(load()[0], data))
             require_enabled()
+            if local_solve and await request.is_disconnected():
+                raise ApiError(409, "REQUEST_STOPPED", "已停止本机求解")
             yield result
         except Exception:
             await run_in_threadpool(meter.withhold, subject, key)

@@ -1,20 +1,16 @@
 """One bounded read, with optional model commentary on the approved projection."""
 
-import asyncio
-import json
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
-from .agent_engine import _check_scope, _invalid
+from .agent_engine import BoundDelivery, _invalid, run_bound_tool
 from .agent_modes import MODES
-from .agent_protocol import AgentTurn, sent_step
+from .agent_protocol import AgentTurn
 from .assistant_models import SuggestionContext
 from .assistant_runtime import Declined
 from .assistant_text import validate_answer
 from .history_tools import HistoryResult, execute_history, history_reason, history_tools
-from .service import ApiError
 
 
 _POLICY = (
@@ -41,13 +37,6 @@ _UNSUPPORTED = re.compile(
 )
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class HistoryDelivery:
-    tool: str
-    requests: int
-    comment: str | None
-
-
 def _compact(text: str) -> str:
     return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", text)).casefold()
 
@@ -64,66 +53,20 @@ def _comment(ctx: SuggestionContext, answer: str | None) -> str:
     return answer.strip()
 
 
-async def run_history(ctx: SuggestionContext, send: Callable[..., Awaitable[AgentTurn]]) -> HistoryDelivery:
+async def run_history(ctx: SuggestionContext, send: Callable[..., Awaitable[AgentTurn]]) -> BoundDelivery:
     plan, mode = ctx.history_plan, ctx.agent_mode
     if not plan or mode not in MODES or not ctx.task_id or ctx.tool_plan:
         raise Declined(report_reason="INPUT_LIMIT")
-    limits = MODES[mode]
-    deadline = asyncio.get_running_loop().time() + limits.timeout_seconds - 1
     scope = dict(question=ctx.question, **plan.query.model_dump(),
                  recent=plan.recent.model_dump(include={"from_issue", "to_issue"}))
-    messages = [{"role": "system", "content": _POLICY + _GUIDE[plan.query.metric]},
-                {"role": "user", "content": json.dumps(scope, ensure_ascii=False, separators=(",", ":"))}]
-    requests = 0
-
-    def mark_sent(step: int):
-        nonlocal requests
-        requests = step
-
-    async def exchange(step: int) -> AgentTurn:
-        await _check_scope()
-        try:
-            async with asyncio.timeout_at(deadline):
-                return await send(messages=messages, tools=history_tools(plan) if step == 1 else [],
-                                  mode=mode, task_id=ctx.task_id, step=step)
-        except Declined as exc:
-            if exc.report_reason == "REQUEST_STOPPED":
-                raise ApiError(409, "REQUEST_STOPPED", "本次历史分析已停止") from None
-            raise
-
-    token = sent_step.set(mark_sent)
-    comment = None
-    try:
-        try:
-            decision = await exchange(1)
-            call, = decision.calls
-            await _check_scope()
-            output = execute_history(plan, call.name, call.arguments)
-        except ValueError:
-            raise _invalid() from None
-        if limits.max_calls > 1:
-            messages.extend([decision.message, {
-                "role": "tool", "tool_call_id": call.id,
-                "content": json.dumps(output, ensure_ascii=False, separators=(",", ":")),
-            }])
-            try:
-                reply = await exchange(2)
-                if not reply.calls:
-                    comment = _comment(ctx, reply.answer)
-            except (Declined, RuntimeError, TimeoutError, ValueError):
-                # Verified data stays usable. A cancellation or a changed
-                # snapshot (ApiError) must still withhold the entire card.
-                pass
-    finally:
-        sent_step.reset(token)
-    await _check_scope()
-    return HistoryDelivery(call.name, requests, comment)
+    return await run_bound_tool(ctx, send, _POLICY + _GUIDE[plan.query.metric], scope, history_tools(plan)[0],
+                                lambda name, args: execute_history(plan, name, args), _comment)
 
 
 def checked_history(ctx: SuggestionContext, raw: object) -> tuple[str, HistoryResult]:
     """Build every number from the server snapshot, never from the optional text."""
     plan = ctx.history_plan
-    if type(raw) is not HistoryDelivery or not plan or ctx.agent_mode not in MODES:
+    if type(raw) is not BoundDelivery or not plan or ctx.agent_mode not in MODES:
         raise _invalid()
     if (type(raw.requests) is not int or not 1 <= raw.requests <= MODES[ctx.agent_mode].max_calls
             or raw.tool != history_tools(plan)[0]["function"]["name"]

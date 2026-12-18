@@ -1281,7 +1281,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "PREVIOUS_UNAVAILABLE" | "TOOL_CONFLICT" | "TOOL_UNAVAILABLE" | "INSUFFICIENT_COMBINATIONS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN" | "REQUEST_STOPPED";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "PREVIOUS_UNAVAILABLE" | "TOOL_CONFLICT" | "TOOL_UNAVAILABLE" | "INSUFFICIENT_COMBINATIONS" | "SOLVE_CONFLICT" | "SOLVE_LIMIT" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN" | "REQUEST_STOPPED";
             /** Message */
             message: string;
             /** Retryable */
@@ -1464,6 +1464,43 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** SolveResult */
+        SolveResult: {
+            /** Fallback */
+            fallback: boolean;
+            /** Met */
+            met: boolean[];
+            previous: components["schemas"]["Candidate"] | null;
+            /** Previous Issue */
+            previous_issue: string | null;
+            /** Requests */
+            requests: number;
+            spec: components["schemas"]["SolveSpec"];
+        };
+        /** SolveRule */
+        SolveRule: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "odd" | "small" | "zones" | "sum" | "span" | "run" | "blue_odd" | "keep_red" | "avoid_red" | "keep_blue" | "avoid_blue" | "overlap" | "distinct_blue" | "avoid_previous" | "frequency";
+            /** Soft */
+            soft: boolean;
+            /**
+             * Target
+             * @description 0 为共用条件或整组关系，其余为从 1 开始的注序
+             */
+            target: number;
+            /** Values */
+            values: number[];
+        };
+        /** SolveSpec */
+        SolveSpec: {
+            /** Count */
+            count: number;
+            /** Rules */
+            rules: components["schemas"]["SolveRule"][];
+        };
         /**
          * StartTemporaryMemory
          * @description 明确开启本次临时对话的只读授权，发送空对象。
@@ -1581,6 +1618,8 @@ export interface components {
              * @description 仅确认引用预览中的答复及号码时为 true
              */
             reference_consent?: boolean | null;
+            /** @description 已确认的逐注及整组条件。省略模型模式及发送授权时仅在本机计算 */
+            solve_spec?: components["schemas"]["SolveSpec"] | null;
             /** To Issue */
             to_issue: string;
             /**
@@ -1627,6 +1666,7 @@ export interface components {
             request_id: string;
             /** Simulated */
             simulated: boolean;
+            solve_result?: components["schemas"]["SolveResult"] | null;
             /**
              * Source
              * @enum {string}

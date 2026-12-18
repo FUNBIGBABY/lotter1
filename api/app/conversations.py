@@ -96,7 +96,8 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         key = body.temporary_grant
         owner = owner_digest(history.user, x_csrf_token) if key else None
         subject = history.subject()
-        if body.suggestion.agent_mode:
+        stoppable = bool(body.suggestion.agent_mode or body.suggestion.solve_spec)
+        if stoppable:
             sender = owner_digest(history.user, x_csrf_token)
             request.state.stop_requested = lambda: stops.stopped(sender, idempotency_key)
         scope = None
@@ -114,7 +115,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
                 raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
             if key:
                 grants.require(key, owner, body.memory_version)
-            if body.suggestion.agent_mode and request.state.stop_requested():
+            if stoppable and request.state.stop_requested():
                 raise ApiError(409, "REQUEST_STOPPED", "已停止本次请求")
 
         def recheck():
@@ -142,7 +143,8 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             snapshot = await run_in_threadpool(preferences.state, request.state.request_id, guard,
                                                expected=body.memory_version)
             suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
-        before_generate = plan_guard if suggestion.tool_task or suggestion.history_query or parent else recheck if key else None
+        guarded = suggestion.tool_task or suggestion.history_query or suggestion.solve_spec or parent
+        before_generate = plan_guard if guarded else recheck if key else None
         async with service.suggest(request, suggestion, subject, idempotency_key,
                                    before_generate=before_generate, scope=scope) as result:
             if body.mode == "ordinary":

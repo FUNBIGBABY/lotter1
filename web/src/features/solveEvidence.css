@@ -1,0 +1,36 @@
+.solve-preview, .solve-evidence {
+  min-width: 0; padding: 9px 11px; border-radius: 10px;
+  color: #66422f; background: #fff7ef; font-size: 13px;
+  line-height: 1.65; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.solve-preview strong, .solve-status { color: #8f3b18; font-weight: 650; }
+.solve-preview ul, .solve-evidence ul { margin: 3px 0 0; padding: 0; list-style: none; }
+.solve-preview li { margin-top: 4px; }
+.solve-preview b, .solve-rules b {
+  margin-right: 6px; padding: 2px 5px; border-radius: 5px;
+  background: #ffe8d6; color: #893916; font-size: 12px; font-weight: 600;
+}
+.solve-previous, .solve-preview small { display: block; margin: 6px 0; font-size: 12px; }
+.solve-evidence { margin-top: 10px; padding-bottom: 3px; }
+.solve-pairs, .solve-values { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.solve-pairs { margin-top: 4px; color: #543625; }
+.solve-missed { padding: 7px 9px; margin-top: 6px; background: #ffeddb; border-radius: 7px; }
+.solve-missed, .solve-failed { color: #973717; }
+.solve-evidence details { margin-top: 5px; border-top: 1px solid #f0ddcc; }
+.solve-evidence summary {
+  display: flex; align-items: center; justify-content: space-between; min-height: 38px;
+  color: #94401b; font-weight: 650; cursor: pointer; list-style: none;
+}
+.solve-evidence summary::-webkit-details-marker { display: none; }
+.solve-evidence summary:focus-visible { outline: 2px solid #cb4f26; border-radius: 5px; }
+.solve-evidence details[open] summary svg { transform: rotate(180deg); }
+.solve-evidence .solve-rules { display: grid; gap: 6px; padding-bottom: 6px; }
+.solve-rules li { border-radius: 7px; background: white; padding: 7px 8px; }
+.solve-rules li > span { margin-left: 6px; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.solve-ok { color: #406b4b; }
+.solve-rules li > div { margin-top: 3px; color: #765642; font-size: 12px; }
+.solve-evidence table { width: 100%; table-layout: fixed; font-size: 12px; text-align: center; }
+.solve-evidence :is(th, td) { padding: 5px 1px; border-top: 1px solid #f3e4d8; }
+.solve-evidence th { color: #814020; font-weight: 600; }
+.solve-evidence thead th:first-child, .solve-evidence thead th:last-child { width: 21%; }
+.solve-evidence tbody td:last-child { color: #285fa5; }

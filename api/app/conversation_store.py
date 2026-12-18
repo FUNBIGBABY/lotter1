@@ -17,7 +17,7 @@ from .sheet_store import SheetError, SheetStore
 PAGE = 20
 LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势", "ask": "自然语言提问"}
 REQUEST_ONLY = {"provider_consent", "question_consent", "analysis_consent", "context_id",
-                "reference", "reference_consent", "edit", "agent_mode", "tool_task", "history_query"}
+                "reference", "reference_consent", "edit", "agent_mode", "tool_task", "history_query", "solve_spec"}
 
 
 def unavailable() -> ApiError:
@@ -39,9 +39,12 @@ def require_version(row, version: int) -> ConversationSummary:
 
 def _verify_cards(turn: ConversationTurn) -> None:
     data, result = turn.suggestion, turn.result
+    if result.solve_result:
+        from .solve_engine import verify_archived_solution
+        verify_archived_solution(data, result)
     if result.plan and result.plan.revision > 1:
         if (result.plan.revision > turn.version or data.action != "ask" or result.candidate is None
-                or result.tool_result or turn.memory):
+                or result.tool_result or result.solve_result or turn.memory):
             raise unavailable()
     if data.count is not None:
         if (result.source != "snapshot" or result.candidate or result.reference

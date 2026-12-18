@@ -21,6 +21,8 @@ REASONS = {
     "INPUT_LIMIT": ("输入超限", "检查结构化输入的字节上限"),
     "PREVIOUS_UNAVAILABLE": ("上期尚未核实", "检查紧邻期号及核实状态"),
     "TOOL_CONFLICT": ("工具条件冲突", "检查上期排除与锁定条件"),
+    "SOLVE_CONFLICT": ("选号条件冲突", "核对共用、单注和跨注条件"),
+    "SOLVE_LIMIT": ("本机搜索达到上限", "原条件未改变，可重新搜索"),
     "TOOL_UNAVAILABLE": ("工具请求未通过", "核对本次授权、参数及模型返回格式"),
     "INVALID_SUGGESTION": ("结果校验失败", "复核格式、球号、统计和输出上限"),
     "INSUFFICIENT_COMBINATIONS": ("可选组合不足", "减少注数或放宽选号条件和偏好"),

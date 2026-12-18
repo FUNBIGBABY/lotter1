@@ -2,11 +2,13 @@ import type { Instruction } from './assistantCommands'
 import { editProblem, type Follow, type Reference } from './assistantFollow'
 import { validDraft } from './book'
 import type { Draft } from './picker'
+import type { SolveSpec } from './solveIntent'
 import type { Ticket } from './tickets'
 
-type Source = Pick<Instruction, 'action' | 'draft'>
+type Source = Pick<Instruction, 'action' | 'draft'> & { conditions?: SolveSpec }
 type Turn = {
   instruction: Source
+  solveResult?: { spec: SolveSpec }
   reference?: Reference
   archived?: { issue: string; generation: number }
   ticket: Ticket | null
@@ -20,7 +22,7 @@ export function assistantContext(thread: readonly Turn[], issue: string, generat
   const available = new Map<Reference, Source>()
   const implicit: Reference[] = []
   let previous: Ticket | null = null
-  for (const { archived, ticket, tickets, reference, instruction, memory } of thread) {
+  for (const { archived, ticket, tickets, reference, instruction, memory, solveResult } of thread) {
     const current = !archived || (archived.issue === issue && archived.generation === generation)
     if (!current || tickets) previous = null
     else if (ticket) previous = ticket
@@ -30,7 +32,7 @@ export function assistantContext(thread: readonly Turn[], issue: string, generat
       if (!current || tickets || memory || ticket || reference) implicit.length = 0
       continue
     }
-    available.set(reference, { action: instruction.action, draft: instruction.draft })
+    available.set(reference, { action: instruction.action, draft: instruction.draft, conditions: solveResult?.spec })
     implicit.push(reference)
   }
   return { available, implicit, previous }

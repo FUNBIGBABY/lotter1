@@ -2,9 +2,10 @@ import { batchInstruction, singlePickInstruction } from './assistantBatch'
 import { interpret, type Instruction } from './assistantCommands'
 import { inheritedDraft, type assistantContext } from './assistantContext'
 import { followQuestion, isBallEdit, type Follow, type Reference } from './assistantFollow'
-import { toolInstruction } from './assistantTools'
+import { previousUnavailable, toolInstruction } from './assistantTools'
+import { solveIntent, type SolveSpec } from './solveIntent'
 import { historyFollowUp, historyRoute, localHistoryOnly, type HistoryRequest } from './historyQuery'
-import type { Draw } from './draw'
+import { hasResult, type Draw } from './draw'
 import { asksForInterpretation, continueLocal, continuesAnalysis, recentVerifiedRows } from './liveAnalysis'
 import { periodComparison, type PeriodComparison } from './periodComparison'
 import { createHistory, type Draft } from './picker'
@@ -22,6 +23,7 @@ type Context = ReturnType<typeof assistantContext> & {
   all: readonly Draw[]
   saved: readonly Ticket[]
   selected?: Reference | null
+  solver?: { previousCode: string | null }
   tools?: { previousCode: string | null; explained?: Reference; history?: HistoryRequest | null }
   recent?: { local?: TrendQuery; periods?: PeriodComparison; reference?: Reference }
 }
@@ -42,9 +44,9 @@ function wantsNewPick(line: string) {
   return /(?:挑|选|配|来|生成|推荐|给我|想要|求|预测|买)(?:个|出)?[一1][注组]|(?:帮我|给我|为我)(?:挑|配|选)(?!的|过)|生成一期|预测最有可能的[一1]注/.test(line)
 }
 
+const sameRules = /(?:同样|相同|一样)的?(?:要求|条件|规则)|(?:要求|条件|规则)(?:照旧|一样|不变|相同|同上)|(?:沿用|照搬|照|按|用)(?:上次|上一?[注组]|刚才|之前|原来|刚刚)的?(?:要求|条件|规则)/
 function repeatsPick(line: string) {
-  return /(?:同样|相同|一样)的?(?:要求|条件|规则)|(?:要求|条件|规则)(?:照旧|一样|不变|相同|同上)/.test(line) ||
-    /(?:沿用|照搬|照|按|用)(?:上次|上一?[注组]|刚才|之前|原来|刚刚)的?(?:要求|条件|规则)/.test(line) ||
+  return sameRules.test(line) ||
     /(?:跟|和)(?:刚才|上次|上一?[注组])一样/.test(line) && /再来|再选|要求|条件|规则/.test(line) ||
     /^(?:请|帮我|那)?再(?:给我|帮我)?(?:来|配|选|挑|生成|推荐)[一1]注(?:吧|呗|好吗)?[。!?]*$/.test(line)
 }
@@ -53,12 +55,32 @@ const noPick = '当前对话没有可引用的候选号，请先生成一注或�
 const noReply = '当前没有可引用的答复，请点「追问」或写明新问题和期数。'
 const cancelled = '已取消引用。请重新选择要追问的答复，或写明独立的新要求。'
 
+function conditionalPick(text: string, ctx: Context, spec: SolveSpec, draft: Draft, sample?: Reference): AssistantRoute {
+  const avoid = spec.rules.some(rule => rule.kind === 'avoid_previous')
+  const previous = avoid ? ctx.all.at(-1) : undefined
+  if (avoid && (!previous || previous.code !== ctx.solver?.previousCode ||
+      previous.resultState !== 'verified' || !hasResult(previous))) {
+    return { kind: 'instruction', value: previousUnavailable }
+  }
+  return { kind: 'instruction', value: {
+    action: 'ask', label: text.trim(), draft: { ...draft, pick: draft.locked },
+    ...(spec.count > 1 && { count: spec.count }), solve: { spec, previous, sample },
+  } }
+}
+
 function withContext(text: string, ctx: Context, follow: Follow | string, addRules = false): AssistantRoute {
   if (typeof follow === 'string') return { kind: 'instruction', value: follow }
   const source = ctx.available.get(follow.reference)
   if (!source) return { kind: 'instruction', value: noReply }
   let draft = ctx.live ? inheritedDraft(ctx.draft, source, follow) : ctx.draft
   if (typeof draft === 'string') return { kind: 'instruction', value: draft }
+  if (source.conditions && addRules && !follow.edit) {
+    const rest = text.normalize('NFKC').replace(/[\s,。!?]/g, '').replace(sameRules, '')
+    if (ctx.solver && /^(?:请|那)?(?:再)?(?:给我|帮我)?(?:再)?(?:来|配|选|挑|生成|推荐)?[一1]注(?:吧|呗|好吗)?$/.test(rest)) {
+      return conditionalPick(text, ctx, source.conditions, draft, follow.reference)
+    }
+    return { kind: 'instruction', value: '请说「同样的要求，再来一注」，或写明完整的新条件。' }
+  }
   if (addRules && !follow.edit) {
     const extra = singlePickInstruction(text, draft, true)
     if (typeof extra === 'string') return { kind: 'instruction', value: extra }
@@ -72,14 +94,30 @@ function withContext(text: string, ctx: Context, follow: Follow | string, addRul
 export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   const { live, deepseek, draft, history, all, selected, recent } = ctx
   const line = text.normalize('NFKC').replace(/\s/g, '')
+  // A complete frequency ranking may use 大号 or 小号 only to break ties.
   if (live && line) {
     const ranking = rankedPick(text, history, all, draft, !!selected)
     if (ranking !== undefined) return { kind: 'ranking', value: ranking }
+  }
+  if (live && line && ctx.solver) {
+    const spec = solveIntent(text)
+    if (typeof spec === 'string') return { kind: 'instruction', value: spec }
+    if (spec) {
+      if (selected) return { kind: 'instruction', value: '新方案不引用原注，请先取消引用。' }
+      return conditionalPick(text, ctx, spec, draft)
+    }
   }
   const fresh = live && deepseek && /(?:不要|不想|不用|无需|别|不再|忽略|忘掉)(?:再)?(?:按|沿用|重复|用|照|参考)?(?:之前|刚才|刚刚|上次|上一?注|原来|同样)的?(?:要求|条件|规则|号码|思路)|重新开始/.test(line)
   const repeat = live && deepseek && !fresh && repeatsPick(line)
   const editing = live && deepseek && isBallEdit(text)
   const batch = live && line ? batchInstruction(text, draft, deepseek) : undefined
+  if (live && ctx.solver && !fresh && !batch && (repeatsPick(line) || /^再给我[一1]注[。!?]*$/.test(line))) {
+    const reference = selected ?? [...ctx.implicit].reverse().find(r => r.candidate)
+    if (reference && ctx.available.get(reference)?.conditions) {
+      if (selected === null) return { kind: 'instruction', value: cancelled }
+      return withContext(text, ctx, { reference }, true)
+    }
+  }
   if (live && deepseek && ctx.tools) {
     if (localHistoryOnly(line)) {
       const comparison = periodComparison(text, all, recent?.periods)

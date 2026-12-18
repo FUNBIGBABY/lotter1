@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI07 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI08 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI08 条件求解](#ai08)**　个人版支持本机按条件生成整组候选，模型只能申请已核验的这组号码并解释限制。默认不外发。
 
 **[AI07 历史查询](#ai07)**　个人版支持只读历史工具。除用户确认逐期解读以外，本轮仅回传获准的统计字段。免费查询不走会话提问接口。
 
@@ -337,6 +339,29 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai08"></a>
+## AI08 条件求解与可选解读
+
+`POST /api/v1/me/conversations/suggest` 沿用普通或临时会话、幂等编号及版本控制。仅真实开奖个人版。单注沿用 `candidate`，多注沿用 `candidates`，共同使用 `action=ask`。草稿只带图上锁定及排除，`pick` 等于 `locked`。本次条件独立于偏好、签名引用、编辑、历史工具和旧单注工具。
+
+[solve_spec](../api/app/solve_models.py) 的 `count` 为 1 至 5，多注时与外层 `count` 一致。按输入顺序给出 1 至 40 条 `rules`。每条含 `target`（0 为每注或整组，其余为从 1 开始的注序）、`soft`、`kind` 和整数数组 `values`。整组条件和上期排除只允许 0。
+
+| kind | values |
+| --- | --- |
+| odd、small、zones | 红球奇数个数、小号个数或三区各自个数 |
+| sum、span、run | 和值与跨度的闭区间，或最长连续红球数上限 |
+| blue_odd | 1 为奇，0 为偶 |
+| keep_red、avoid_red、keep_blue、avoid_blue | 必选或排除的同色号码 |
+| frequency | 最少红球数、每球在选定已核实样本中的最低出现次数 |
+| avoid_previous、distinct_blue | 空数组，分别要求避开紧邻上期同色球或蓝球互异 |
+| overlap | 任意两注红球交集个数上限 |
+
+**本机生成**　`message` 为空，省略模型模式、上下文编号与发送授权。服务端核对当前身份、回环来源、期号和历史版本，先求出完整方案，再从实际号码复算。计费为零。`SOLVE_CONFLICT` 表示已确认无法同时满足，`SOLVE_LIMIT` 表示搜索达到上限。两者均不调用模型、不写入半组候选。未核实的紧邻上期不能用更早开奖替代。
+
+**可选解读**　网页只在智能或深度模式下提供单次勾选。沿用模型、问题、统计授权。首次发送本次问题、注数及规则，工具 `generate_tickets` 仅接收与本次一致的整数 `count`。第二步只追加工具对话所需内容、`tickets` 和 `met`，关闭其他工具。两步分别核算，不重试。首步越权或参数无效停止。第二步文字不合规可保留本机核算。停止等待不能撤回已发请求。
+
+**交付**　`solve_result` 包含 `spec`、同序 `met`、按需提供的 `previous_issue` 及 `previous`、实际请求数 `requests` 和解读降级标记 `fallback`。API 和浏览器分别重算，不允许硬条件为假。普通历史只从结果恢复条件。可用 `python -m tests.check_live_questions --solve --pg-bin <目录> --browser chrome` 在 api 目录做离线联调，换成 `webkit` 可复测另一引擎。
 
 <a id="ai07"></a>
 ## 已核实历史和两段解读

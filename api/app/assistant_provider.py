@@ -80,10 +80,13 @@ class ProviderAdapter:
         mode = context.agent_mode
         if (mode is None) != (context.task_id is None):
             raise Declined(report_reason="INPUT_LIMIT")
-        if context.tool_plan or context.history_plan:
+        if context.tool_plan or context.history_plan or context.solve_plan:
             agent_turn = getattr(self._send, "agent_turn", None)
             if not callable(agent_turn):
                 raise Declined(report_reason="INPUT_LIMIT")
+            if context.solve_plan:
+                from .solve_engine import run_solution
+                return await run_solution(context, agent_turn)
             if context.history_plan:
                 from .history_engine import run_history
                 return await run_history(context, agent_turn)

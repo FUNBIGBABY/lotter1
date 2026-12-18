@@ -157,6 +157,30 @@ async def tools_response(request: httpx.Request) -> httpx.Response:
     })
 
 
+async def solve_response(request: httpx.Request) -> httpx.Response:
+    payload = json.loads(request.content)
+    messages = payload["messages"]
+    scope = json.loads(messages[1]["content"])
+    assert set(scope) == {"question", "count", "rules"}
+    if len(messages) == 2:
+        tool, = payload["tools"]
+        assert tool["function"]["name"] == "generate_tickets"
+        args = json.dumps(dict(count=scope["count"]))
+        call = dict(index=0, type="function", id="group", function=dict(name="generate_tickets", arguments=args))
+        message = dict(role="assistant", content=None, tool_calls=[call])
+        finish = "tool_calls"
+    else:
+        assert len(messages) == 4 and "tools" not in payload and messages[-1]["tool_call_id"] == "group"
+        result = json.loads(messages[-1]["content"])
+        assert set(result) == {"tickets", "met"} and len(result["tickets"]) == scope["count"]
+        assert len(result["met"]) == len(scope["rules"])
+        answer = "建议改为蓝球 99。" if scope["count"] == 1 else "同时限制形态和重复程度，会缩小可选范围。"
+        message = dict(role="assistant", content=json.dumps(dict(answer=answer)))
+        finish = "stop"
+    return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason=finish)],
+                                        usage=dict(prompt_tokens=600, completion_tokens=100)))
+
+
 async def history_response(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     messages = payload["messages"]
@@ -218,6 +242,7 @@ def main():
     mode.add_argument("--tools", action="store_true", help="Exercise AI05 ticket tools and read-only follow-ups")
     mode.add_argument("--plans", action="store_true", help="Exercise AI06 plan history and read-only recall")
     mode.add_argument("--history", action="store_true", help="Exercise AI07 read-only history and sample follow-ups")
+    mode.add_argument("--solve", action="store_true", help="Exercise AI08 free solving and optional tool commentary")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -226,13 +251,16 @@ def main():
     provider = plan_response if args.plans else tools_response if args.tools else agent_response if args.agent else respond
     if args.history:
         provider = history_response
+    if args.solve:
+        provider = solve_response
     with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(provider):
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            assistant = personal_assistant(False, provider_fixture=True, live=args.agent or args.tools or args.plans or args.history)
+            agent = args.agent or args.tools or args.plans or args.history or args.solve
+            assistant = personal_assistant(False, provider_fixture=True, live=agent)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
             marker = secrets.token_hex(16)
@@ -252,10 +280,14 @@ def main():
                     script = "scripts/check-agent-memory.mjs"
                 if args.history:
                     script = "scripts/check-agent-history.mjs"
+                if args.solve:
+                    script = "scripts/check-agent-solve.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            if args.history:
+            if args.solve:
+                assert budget["attempts"] == budget["success"] == 8
+            elif args.history:
                 assert budget["attempts"] == budget["success"] == 20
             elif args.plans:
                 assert budget["attempts"] == budget["success"] == 12

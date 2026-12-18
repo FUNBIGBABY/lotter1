@@ -7,6 +7,7 @@ import { describeEdit, referenceCounts, type Reference } from '../domain/assista
 import { agentTextLimit } from '../domain/assistantQuestion'
 import { historyContext } from '../domain/historyContext'
 import { HistoryEvidence } from './HistoryEvidence'
+import { SolveEvidence } from './SolveEvidence'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -29,6 +30,7 @@ export type Turn = {
   plan?: Plan
   toolResult?: components['schemas']['ToolResult']
   historyResult?: components['schemas']['HistoryResult']
+  solveResult?: components['schemas']['SolveResult']
   historySnapshot?: { issue: string; generation: number }
   localRank?: boolean
   simulated: boolean | null
@@ -68,6 +70,8 @@ type Props = {
   allHistory: readonly Draw[]
   localPreview: boolean
   historyPreview?: boolean
+  solvePreview?: number
+  canSolve?: boolean
   strategies: ReturnType<typeof useStrategies>
   strategyPreview: boolean
   batchPreview?: number
@@ -122,6 +126,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
       <div className="chat-reply-header">
         <div className="chat-meta">{turn.localRank ? '本机按频次取号 · 不计次数 · ' + turn.range :
           instruction.action === 'compare' ? '本机比较 · 不计次数' :
+          turn.solveResult ? '条件选号 · ' + turn.range :
           historyResult ? 'DeepSeek · 历史分析' :
           asking ? 'DeepSeek · ' + (instruction.follow ? '追问' : '提问') + ' · ' + turn.range :
           instruction.action === 'analyze' ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
@@ -162,14 +167,17 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
           <details className="chat-stats"><summary>查看本机结论<ChevronDown size={15} /></summary>
             <p>{answer.split('\n')[0]}</p></details>
         </> : <p className="chat-answer">{answer}</p>}
-        {live && !historyResult && !outdated && turn.bounds && statistics && <VerifiedAnalysis rows={props.allHistory}
+        {turn.solveResult && statistics && <SolveEvidence result={turn.solveResult}
+          tickets={tickets ?? (ticket ? [ticket] : [])} stats={statistics} />}
+        {live && !historyResult && !turn.solveResult && !outdated && turn.bounds && statistics && <VerifiedAnalysis rows={props.allHistory}
           bounds={turn.bounds} verified={statistics.sample_size} />}
         {counts && <table className="chat-reference-counts">
           <caption>本次统计 · 引用号码</caption>
           <thead><tr>{counts.map(({ label }) => <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody><tr>{counts.map(({ label, count }) => <td key={label}>{count}次</td>)}</tr></tbody>
         </table>}
-        <p className="chat-caution">{!historyResult && '基于 ' + statistics?.sample_size + ' 期已核实样本。'}AI 回答可能有误，历史统计不能提高中奖概率。</p>
+        <p className="chat-caution">{!historyResult && '基于 ' + statistics?.sample_size + ' 期已核实样本。'}
+          {turn.solveResult?.requests !== 0 && 'AI 回答可能有误，'}历史统计不能提高中奖概率。</p>
       </> : <p>{ticket && !turn.localRank && (constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')) + '。'}{answer}</p>}
       {live && (ticket || tickets) && <TicketFacts tickets={ticket ? [ticket] : tickets!} stats={statistics} />}
       {ticket && <>
@@ -254,6 +262,7 @@ export function AssistantChat(props: Props) {
           <div className="chat-ideas">
             {['对比近 10 期和前 10 期，哪些红球升温了？',
               '取近20期次数最多的6红1蓝，同频取小号',
+              ...(props.canSolve ? ['给我五注，每注三奇三偶，和值95到105，任意两注最多重复两个红球，蓝球全部不同'] : []),
               ...(props.mode === 'DeepSeek 试用' ? ['请解读近 30 期的和值、跨度和重号',
                 props.agent ? '参考近 20 期，避开上期给我一注' : '根据最近 20 期走势选一注，解释理由'] :
                 ['最近 20 期红球 08 出现多少次？'])].map(idea =>
@@ -299,6 +308,7 @@ export function AssistantChat(props: Props) {
           <strong>{props.remaining}</strong>{props.reload}
           {props.agent}
           {props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
+          props.solvePreview ? <div className="agent-preview">条件选号 · {props.solvePreview} 注 · 本机免费</div> :
           props.historyPreview ? <div className="agent-preview">AI 历史分析 · 确认后计费</div> :
           props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&
             <div className="agent-preview">{props.batchPreview ? props.batchPreview + ' 注 · 确认后请求 1 次' :

@@ -65,6 +65,70 @@ def _comment(ctx: SuggestionContext, ticket: Candidate, answer: str | None) -> s
     return answer.strip()
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class BoundDelivery:
+    tool: str
+    requests: int
+    comment: str | None
+
+
+async def run_bound_tool(ctx: SuggestionContext, send: Callable[..., Awaitable[AgentTurn]],
+                         system: str, scope: dict, tool: dict, execute: Callable[[str, dict], dict],
+                         validate_comment: Callable[[SuggestionContext, str | None], str]) -> BoundDelivery:
+    """One approved local operation, followed only by optional commentary."""
+    mode = ctx.agent_mode
+    if mode not in MODES or not ctx.task_id:
+        raise Declined(report_reason="INPUT_LIMIT")
+    limits = MODES[mode]
+    deadline = asyncio.get_running_loop().time() + limits.timeout_seconds - 1
+    messages = [{"role": "system", "content": system},
+                {"role": "user", "content": json.dumps(scope, ensure_ascii=False, separators=(",", ":"))}]
+    requests = 0
+
+    def mark_sent(step: int):
+        nonlocal requests
+        requests = step
+
+    async def exchange(step: int) -> AgentTurn:
+        await _check_scope()
+        try:
+            async with asyncio.timeout_at(deadline):
+                return await send(messages=messages, tools=[tool] if step == 1 else [],
+                                  mode=mode, task_id=ctx.task_id, step=step)
+        except Declined as exc:
+            if exc.report_reason == "REQUEST_STOPPED":
+                raise ApiError(409, "REQUEST_STOPPED", "本次工具任务已停止") from None
+            raise
+
+    token = sent_step.set(mark_sent)
+    comment = None
+    try:
+        try:
+            decision = await exchange(1)
+            call, = decision.calls
+            await _check_scope()
+            output = execute(call.name, call.arguments)
+        except ValueError:
+            raise _invalid() from None
+        if limits.max_calls > 1:
+            messages.extend([decision.message, {
+                "role": "tool", "tool_call_id": call.id,
+                "content": json.dumps(output, ensure_ascii=False, separators=(",", ":")),
+            }])
+            try:
+                reply = await exchange(2)
+                if not reply.calls:
+                    comment = validate_comment(ctx, reply.answer)
+            except (Declined, RuntimeError, TimeoutError, ValueError):
+                # Verified data stays usable. A cancellation or a changed
+                # snapshot (ApiError) must still withhold the entire card.
+                pass
+    finally:
+        sent_step.reset(token)
+    await _check_scope()
+    return BoundDelivery(call.name, requests, comment)
+
+
 async def run_task(ctx: SuggestionContext, send: Callable[..., Awaitable[AgentTurn]], body: bytes) -> Delivery:
     plan, mode, task_id = ctx.tool_plan, ctx.agent_mode, ctx.task_id
     if plan is None or mode not in MODES or not task_id:

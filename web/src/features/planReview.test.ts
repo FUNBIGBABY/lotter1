@@ -32,6 +32,16 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('找回避开上期的条件方案时按实际核验结果筛选', async () => {
+  fetchMock.mockResolvedValueOnce(page(1, 1, 1))
+  const [turn] = await readPlanTurns(csrf, { ...conversation, version: 1 }, signal)
+  const spec = { count: 1, rules: [{ kind: 'avoid_previous' as const, target: 0, soft: true, values: [] }] }
+  for (const met of [true, false]) {
+    const solveResult = { spec, met: [met], requests: 0, fallback: false, previous_issue: ctx.to_issue, previous: candidate }
+    expect(planRecords([{ ...turn, solveResult }], ctx.issue, 1)[0].avoidPrevious).toBe(met)
+  }
+})
+
 function page(first: number, last: number, version = 21) {
   const id = crypto.randomUUID()
   const turns = Array.from({ length: last - first + 1 }, (_, i) => ({
