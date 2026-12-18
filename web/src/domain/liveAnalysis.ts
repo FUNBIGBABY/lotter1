@@ -34,10 +34,12 @@ export function recentVerifiedRows(all: readonly Draw[], count: number): readonl
   return '本机已加载的历史中只有 ' + found + ' 期已核实开奖，无法取近 ' + count + ' 期。请缩小范围。'
 }
 
-export function liveQuestionRows(text: string, visible: readonly Draw[], all: readonly Draw[], reference?: Reference) {
+export function liveQuestionRows(text: string, visible: readonly Draw[], all: readonly Draw[], reference?: Reference,
+  avoidPrevious = false) {
   const problem = textProblem(text)
   if (problem) return problem
-  const line = compact(text)
+  // The draw to exclude is independent of the sample used for statistics.
+  const line = avoidPrevious ? compact(text).replace(/(?:上[一1]?期|前[一1]期)/g, '') : compact(text)
   const spans = [...line.matchAll(spanPattern)]
   const withoutSpans = line.replace(spanPattern, '')
   const counts = [...withoutSpans.matchAll(livePeriodPattern)]

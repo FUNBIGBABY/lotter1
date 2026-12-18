@@ -48,7 +48,8 @@ export function AgentBudgetDetails({ spending: s, mode, change, stop, busy }: Pr
         {!!s.legacy_attempts && <p>旧版共 {s.legacy_attempts} 次，预估已用 {yuan(s.legacy_estimated)}。
           旧记录无日期，单独统计。待核实的 {yuan(s.legacy_held)} 已计入日、月冻结。</p>}
         <p>快速适合简短问题，智能可处理更长的提问和回复。深度分析会开启思考，可能需要更长时间。</p>
-        <p>{preview(mode)}外发前按最高费率预留，有用量后按用量估算，实际费用以 DeepSeek 账单为准。</p>
+        <p>普通提问 · {preview(mode)}{mode !== 'quick' && '涉及本机工具时最多请求 2 次，发送前单独确认。'}
+          外发前按最高费率预留，有用量后按用量估算，实际费用以 DeepSeek 账单为准。</p>
         <p>失败或超时也可能计费。未核实费用会继续冻结，不自动重试。</p>
       </div>
     </dialog>

@@ -76,6 +76,7 @@ async function check(mobile) {
   async function clarify(text, cancelQuote = false) {
     const before = sent.length
     await field.fill(text)
+    await expect(field).toHaveValue(text)
     if (cancelQuote) await button(chat, '取消引用').click()
     await button(chat, '发送指令').click()
     await expect(chat.locator('.chat-notice')).toContainText(cancelQuote ? '已取消引用' : '没有可引用')
@@ -247,6 +248,9 @@ async function check(mobile) {
     await expect(cards.last().locator('.numbers .ball')).toHaveText(['04', '05', '10', '12', '18', '33', '02'])
     await button(chat, '结束临时对话').click()
     await expect(cards).toHaveCount(0)
+    await expect(chat.locator('.conversation-current')).toContainText('新普通对话')
+    await expect(chat).toContainText(remaining())
+    await expect(button(chat, '另选一组')).toBeEnabled()
     await clarify(correction)
     await button(chat, '会话历史').click()
     const history = dialog(page, '会话历史')

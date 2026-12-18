@@ -255,6 +255,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
         </SelectionBar>
         {Assistant && next && rows && <Suspense fallback={null}>
           <Assistant key={scope} issue={next.code} generation={data.generation}
+            previousCode={next.gapBefore ? null : next.previousCode}
             csrf={identity} switchTemporary={rows.switchTemporary} clearReadOnlyRows={rows.clearReadOnlyRows}
             activeReadOnly={rows.activeReadOnly}
             fromIssue={analysis.history[0].code} toIssue={analysis.history.at(-1)!.code}

@@ -1184,7 +1184,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "INSUFFICIENT_COMBINATIONS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN" | "REQUEST_STOPPED";
+            code: "STALE_GENERATION" | "INVALID_QUERY" | "INVALID_RANGE" | "UNKNOWN_ISSUE" | "REPLAY_DISABLED" | "RANGE_TOO_LARGE" | "SNAPSHOT_UNAVAILABLE" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "INTERNAL_ERROR" | "ASSISTANT_DISABLED" | "ASSISTANT_BUSY" | "ASSISTANT_TIMEOUT" | "ASSISTANT_UNAVAILABLE" | "INVALID_SUGGESTION" | "STALE_ISSUE" | "NO_VERIFIED_DRAWS" | "REFERENCE_UNAVAILABLE" | "INPUT_LIMIT" | "PREVIOUS_UNAVAILABLE" | "TOOL_CONFLICT" | "TOOL_UNAVAILABLE" | "INSUFFICIENT_COMBINATIONS" | "CONVERSATION_UNAVAILABLE" | "CONVERSATION_NOT_FOUND" | "VERSION_CONFLICT" | "MEMORY_DISABLED" | "MEMORY_VERSION_CONFLICT" | "MEMORY_LOCK_CONFLICT" | "MEMORY_GRANT_INVALID" | "PREFERENCE_UNAVAILABLE" | "GUEST_REQUIRED" | "QUOTA_EXHAUSTED" | "BUDGET_EXHAUSTED" | "QUOTA_UNAVAILABLE" | "REQUEST_PENDING" | "REQUEST_COMPLETED" | "REQUEST_FAILED" | "REQUEST_UNCERTAIN" | "REQUEST_STOPPED";
             /** Message */
             message: string;
             /** Retryable */
@@ -1484,6 +1484,11 @@ export interface components {
             /** To Issue */
             to_issue: string;
             /**
+             * Tool Task
+             * @description 仅确认本轮工具、外发范围和最多请求次数后填写。不可用于多注或改球
+             */
+            tool_task?: ("avoid_previous" | "explain_ticket" | "generate_ticket") | null;
+            /**
              * Variant
              * @default 0
              */
@@ -1528,6 +1533,7 @@ export interface components {
             statistics: components["schemas"]["DrawFrequencies"];
             /** To Issue */
             to_issue: string;
+            tool_result?: components["schemas"]["ToolResult"] | null;
         };
         /** SyncAnalysis */
         SyncAnalysis: {
@@ -1714,6 +1720,30 @@ export interface components {
              * @constant
              */
             revoked: true;
+        };
+        /**
+         * ToolResult
+         * @description Task-local receipt. No provider messages, arguments or reasoning.
+         */
+        ToolResult: {
+            /** Fallback */
+            fallback: boolean;
+            /** Previous Issue */
+            previous_issue?: string | null;
+            /** Requests */
+            requests: number;
+            /**
+             * Task
+             * @enum {string}
+             */
+            task: "avoid_previous" | "explain_ticket" | "generate_ticket";
+            /**
+             * Ticket Ref
+             * @constant
+             */
+            ticket_ref: "A";
+            /** Tools */
+            tools: ("get_previous_draw" | "generate_ticket" | "get_ticket_facts")[];
         };
         /** VerifyInput */
         VerifyInput: {

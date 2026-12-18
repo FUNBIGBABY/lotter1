@@ -1,11 +1,12 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { components } from '../data/api.generated'
 import { createHistory } from '../domain/picker'
 import { liveQuestionRows } from '../domain/liveAnalysis'
 import { AgentBudgetDetails } from './AgentBudgetDetails'
 import { budgetWarning, modes, preview, yuan, type AgentMode, type Spending } from './agentBudget'
-import { checkedQuota, providerError, quotaBlock, quotaLabel, requestSuggestion, type Quota } from './assistantTrialApi'
+import { checkedQuota, providerError, quotaBlock, quotaLabel, requestSuggestion, type Quota, type Suggest } from './assistantTrialApi'
 import { openConversation, sendTurn } from './conversationApi'
 import { DeepSeekConsent } from './DeepSeekConsent'
 
@@ -38,6 +39,16 @@ const question = '分析'.repeat(1000)
 const controller = new AbortController()
 const fetchMock = vi.fn<typeof fetch>()
 const csrf = 'a'.repeat(64)
+const avoid = { task: 'avoid_previous' as const, previous: draw }
+const candidate = { reds: [7, 8, 9, 10, 11, 16], blue: 1 }
+const receipt: components['schemas']['ToolResult'] = {
+  task: 'avoid_previous', ticket_ref: 'A', previous_issue: draw.code,
+  requests: 2, fallback: false, tools: ['get_previous_draw', 'generate_ticket'],
+}
+const avoidAnswer = { ...result, candidate, tool_result: receipt, request_id: crypto.randomUUID() }
+const authorize = {
+  quota, consent: 'deepseek' as const, agentMode: 'smart' as const, question: '给我一注，避开上期', tool: avoid,
+}
 
 function response(data: object) {
   const id = crypto.randomUUID()
@@ -48,6 +59,83 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock.mockReset())
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each(['quick', 'smart', 'deep'] as const)('工具预览 %s 显示最大发送范围、费用和次数，不能勾选直接发送', agentMode => {
+  const html = renderToStaticMarkup(createElement(DeepSeekConsent, {
+    instruction: { action: 'ask', label: authorize.question, draft: ctx.draft, tool: avoid },
+    range: draw.code, verified: 1, rows: [draw], ordinary: false, withPreferences: false, allowDirect: true,
+    onConfirm: vi.fn(), onCancel: vi.fn(), agentMode, spending,
+  }))
+  expect(html).toContain('避开上期 · 第 ' + draw.code + ' 期')
+  expect(html).toContain('本机按球色排除')
+  expect(html).not.toContain('checkbox')
+  if (agentMode === 'quick') {
+    expect(html).toContain('最多请求 1 次 · 预留 ¥0.016384')
+    expect(html).toContain('本次工具结果只在本机处理')
+    expect(html).not.toContain('第二次请求')
+  } else {
+    expect(html).toContain('最多请求 2 次 · 最多预留 ' + (agentMode === 'smart' ? '¥0.065536' : '¥0.114688'))
+    expect(html).toContain('已核实的上期号码')
+    expect(html).toContain('若后续预算不足')
+    expect(html).not.toContain('不发送逐期开奖')
+  }
+})
+
+it('一笔预留足够即可发送工具任务，浏览器仅传授权名称，不上传本机开奖，不替模型重试', async () => {
+  const one = { ...spending, month_remaining: 32768, month_estimated: spending.month_limit - 32768 }
+  const local = { ...receipt, requests: 1, fallback: true, tools: ['generate_ticket'] }
+  fetchMock.mockResolvedValueOnce(response({ conversation: null, result: { ...avoidAnswer, tool_result: local } }))
+  const answer = await requestSuggestion(ctx, 1, 'ask', { ...authorize, quota: { ...quota, spending: one } },
+    0, [draw], controller.signal, (input, signal) => sendTurn(csrf, { temporary: true, current: null }, input, signal))
+  expect(answer.toolResult).toEqual(local)
+  expect(answer.ticket).toEqual(candidate)
+  const { suggestion } = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+  expect(suggestion).toMatchObject({ agent_mode: 'smart', tool_task: 'avoid_previous', analysis_consent: true })
+  expect(suggestion).not.toHaveProperty('previous')
+  expect(suggestion).not.toHaveProperty('tool')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('验算同色重号、工具顺序、任务类型和请求次数，拒绝超出授权的结果', async () => {
+  const run = (change: object, override = {}) => requestSuggestion(ctx, 1, 'ask', { ...authorize, ...override },
+    0, [draw], controller.signal, async () => ({ result: { ...avoidAnswer, ...change } }))
+  await expect(run({})).resolves.toMatchObject({ ticket: candidate, toolResult: receipt })
+  for (const change of [
+    { tool_result: null }, { candidate: null }, { candidate: { ...candidate, blue: draw.blue } },
+    { candidate: { ...candidate, reds: [1, 7, 8, 9, 10, 11] } },
+    ...[{ task: 'generate_ticket' }, { ticket_ref: 'B' }, { previous_issue: '2026142' }, { requests: 3 },
+      { tools: ['get_ticket_facts'] }, { tools: ['generate_ticket', 'get_previous_draw'] }]
+      .map(item => ({ tool_result: { ...receipt, ...item } })),
+  ]) await expect(run(change)).rejects.toThrow('工具结果')
+  await expect(run({}, { agentMode: 'quick' })).rejects.toThrow('工具结果')
+  await expect(run({}, { tool: undefined })).rejects.toThrow('工具结果')
+  const generated = { ...receipt, task: 'generate_ticket', previous_issue: null, tools: ['generate_ticket'] }
+  await expect(run({ tool_result: generated }, { tool: { task: 'generate_ticket' }, question: '帮我随机生成一注' }))
+    .resolves.toMatchObject({ ticket: candidate, toolResult: generated })
+})
+
+it('只读解释必须引用单注，不能换号，不为缺少授权、编辑、多注和冲突条件发请求', async () => {
+  const approved = {
+    ...authorize, tool: { task: 'explain_ticket' as const }, question: '为什么这么选？',
+    follow: { reference: { issue: ctx.issue, generation: ctx.generation, from_issue: draw.code,
+      to_issue: draw.code, candidate, answer: '之前的一注', token: 'a'.repeat(64) } }, referenceConsent: true as const,
+  }
+  const facts: typeof receipt = { ...receipt, task: 'explain_ticket', previous_issue: null, tools: ['get_ticket_facts'] }
+  const valid = { ...avoidAnswer, candidate: null, tool_result: facts }
+  const suggest = vi.fn<Suggest>()
+  for (const auth of [
+    { ...approved, referenceConsent: undefined }, { ...approved, follow: undefined }, { ...authorize, count: 2 },
+    { ...authorize, follow: approved.follow, referenceConsent: true as const }, { ...authorize, agentMode: undefined },
+    { ...approved, follow: { ...approved.follow, edit: { remove: 1, color: 'blue' as const } } },
+  ]) await expect(requestSuggestion(ctx, 1, 'ask', auth, 0, [draw], controller.signal, suggest)).rejects.toThrow()
+  const blocked = { ...ctx, draft: { ...ctx.draft, locked: { reds: [1], blue: null } } }
+  await expect(requestSuggestion(blocked, 1, 'ask', authorize, 0, [draw], controller.signal, suggest)).rejects.toThrow('冲突')
+  expect(suggest).not.toHaveBeenCalled()
+  const run = () => requestSuggestion(ctx, 1, 'ask', approved, 0, [draw], controller.signal, suggest)
+  suggest.mockResolvedValueOnce({ result: valid }).mockResolvedValueOnce({ result: { ...valid, candidate } })
+  await expect(run()).resolves.toMatchObject({ ticket: null, toolResult: facts })
+  await expect(run()).rejects.toThrow('工具结果')
+})
 
 it('真实个人版展示微元精度，保留满 50 次的旧记录，并独立核对每日、每月已用和冻结金额', () => {
   expect(quotaLabel(checkedQuota(quota))).toBe('今日余 ¥2.00')
@@ -138,6 +226,8 @@ it('普通会话可恢复长答复，但不接受外发配置、超长答复和�
     return openConversation(csrf, conversation, controller.signal)
   }
   expect((await read({})).archived[0].answer).toBe(result.explanation)
+  expect((await read({ result: avoidAnswer })).archived[0].toolResult).toEqual(receipt)
+  await expect(read({ result: avoidAnswer, suggestion: { ...suggestion, tool_task: 'avoid_previous' } })).rejects.toThrow()
   await expect(read({ suggestion: { ...suggestion, agent_mode: 'deep' } })).rejects.toThrow()
   await expect(read({ result: { ...result, explanation: result.explanation + '字' } })).rejects.toThrow()
   await expect(read({ result: { ...result, explanation: '提供密码' } })).rejects.toThrow()

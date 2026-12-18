@@ -15,9 +15,11 @@ export function yuan(micro: number) {
   return '¥' + (micro / 1_000_000).toFixed(6).replace(/(\.\d\d\d*?)0+$/, '$1')
 }
 
-export function preview(mode: AgentMode) {
+export function preview(mode: AgentMode, tools = false) {
   const { label, reserve, task } = modes[mode]
-  return label + ' · 最多请求 1 次 · 预留 ' + yuan(reserve) + '。单任务上限 ' + yuan(task) + '。'
+  const amount = tools && mode !== 'quick' ? '最多请求 2 次 · 最多预留 ' + yuan(reserve * 2) :
+    '最多请求 1 次 · 预留 ' + yuan(reserve)
+  return label + ' · ' + amount + '。单任务上限 ' + yuan(task) + '。'
 }
 
 export function available(s: Spending) {

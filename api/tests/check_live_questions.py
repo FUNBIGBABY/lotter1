@@ -113,24 +113,70 @@ async def agent_response(request: httpx.Request) -> httpx.Response:
     })
 
 
+async def tools_response(request: httpx.Request) -> httpx.Response:
+    payload = json.loads(request.content)
+    messages = payload["messages"]
+    user = json.loads(messages[1]["content"])
+    names = [item["function"]["name"] for item in payload.get("tools", [])]
+    assert not {"tool_task", "task_id", "agent_mode", "token", "issue"}.intersection(user)
+    message = {"role": "assistant", "content": None, "reasoning_content": "PRIVATE_REASONING"}
+    finish = "tool_calls"
+
+    def call(name, arguments):
+        message["tool_calls"] = [dict(index=0, type="function", id="call-" + name,
+                                      function=dict(name=name, arguments=json.dumps(arguments)))]
+
+    if len(messages) == 2:
+        if "previous" in user:
+            assert names == ["get_ticket_facts"]
+            call("get_ticket_facts", {"ticket_ref": "A"})
+        elif "上期" in user["question"]:
+            assert set(names) == {"get_previous_draw", "generate_ticket"}
+            call("get_previous_draw", {})
+        else:
+            assert names == ["generate_ticket"]
+            call("generate_ticket", {"style": "random"})
+    else:
+        assert len(messages) == 4 and messages[3]["role"] == "tool"
+        tool = messages[2]["tool_calls"][0]
+        assert "index" not in tool
+        assert messages[3]["tool_call_id"] == tool["id"]
+        result = json.loads(messages[3]["content"])
+        if tool["function"]["name"] == "get_previous_draw":
+            assert names == ["generate_ticket"] and result["reds"] == [1, 4, 5, 10, 12, 33] and result["blue"] == 4
+            call("generate_ticket", {"style": "balanced"})
+        else:
+            assert not names and result["candidate"] == user["previous"]["candidate"]
+            assert result["checks"]["unchanged"] is True
+            finish = "stop"
+            answer = "换成红球 01。" if "别换号" in user["question"] else "原注是按条件筛选的，出现次数只供参考。"
+            message.update(content=json.dumps(dict(answer=answer)))
+    return httpx.Response(200, json={
+        "model": "deepseek-flash", "choices": [{"message": message, "finish_reason": finish}],
+        "usage": {"prompt_tokens": 600, "completion_tokens": 100},
+    })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--browser", choices=("chrome", "webkit"), required=True)
-    parser.add_argument("--agent", action="store_true", help="Exercise AI04 modes and spending")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--agent", action="store_true", help="Exercise AI04 modes and spending")
+    mode.add_argument("--tools", action="store_true", help="Exercise AI05 ticket tools and read-only follow-ups")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
     work = API / "var"
     work.mkdir(exist_ok=True)
-    provider = agent_response if args.agent else respond
+    provider = tools_response if args.tools else agent_response if args.agent else respond
     with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(provider):
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            assistant = personal_assistant(False, provider_fixture=True, live=args.agent)
+            assistant = personal_assistant(False, provider_fixture=True, live=args.agent or args.tools)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
             marker = secrets.token_hex(16)
@@ -144,10 +190,15 @@ def main():
 
             with running_site(api, sock):
                 script = "scripts/check-agent-modes.mjs" if args.agent else "scripts/check-live-questions.mjs"
+                if args.tools:
+                    script = "scripts/check-agent-tools.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            if args.agent:
+            if args.tools:
+                assert budget["attempts"] == budget["success"] == 14
+                assert budget["spending"]["day_estimated"] == 28000
+            elif args.agent:
                 assert budget["attempts"] == budget["success"] == 6
                 assert budget["spending"]["day_estimated"] == 2 * (2000 + 9400 * 2)
             else:

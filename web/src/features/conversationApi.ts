@@ -125,7 +125,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   check(typeof label === 'string' && label.trim() && positive(version) && positive(generation) &&
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
     suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.analysis_consent == null &&
-    suggestion.message === '' && suggestion.agent_mode == null &&
+    suggestion.message === '' && suggestion.agent_mode == null && suggestion.tool_task == null &&
     suggestion.reference == null && suggestion.reference_consent == null && suggestion.edit == null &&
     suggestion.context_id == null && !(memory && result.reference) &&
     typeof result.simulated === 'boolean' && result.source === assistantSource && result.issue === issue &&
@@ -144,6 +144,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
   return {
     instruction: { action, draft: rules, label, count: suggestion.count ?? undefined }, version: -1, range: from_issue + ' – ' + to_issue,
     archived: { issue, generation, version }, ticket, reference,
+    ...(result.tool_result && { toolResult: result.tool_result }),
     ...(tickets && { tickets }),
     ...(asking && assistantSource === 'snapshot' && { bounds: { from: from_issue, to: to_issue } }),
     memory: memory ? memoryNote(memory, result.candidates ?? result.candidate) : undefined,

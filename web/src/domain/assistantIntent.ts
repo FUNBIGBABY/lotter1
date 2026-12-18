@@ -2,6 +2,7 @@ import { batchInstruction, singlePickInstruction } from './assistantBatch'
 import { interpret, type Instruction } from './assistantCommands'
 import { inheritedDraft, type assistantContext } from './assistantContext'
 import { followQuestion, isBallEdit, type Follow, type Reference } from './assistantFollow'
+import { toolInstruction } from './assistantTools'
 import type { Draw } from './draw'
 import { asksForInterpretation, continueLocal, continuesAnalysis, recentVerifiedRows } from './liveAnalysis'
 import { periodComparison, type PeriodComparison } from './periodComparison'
@@ -20,6 +21,7 @@ type Context = ReturnType<typeof assistantContext> & {
   all: readonly Draw[]
   saved: readonly Ticket[]
   selected?: Reference | null
+  tools?: { previousCode: string | null; explained?: Reference }
   recent?: { local?: TrendQuery; periods?: PeriodComparison; reference?: Reference }
 }
 
@@ -77,6 +79,10 @@ export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   const repeat = live && deepseek && !fresh && repeatsPick(line)
   const editing = live && deepseek && isBallEdit(text)
   const batch = live && line ? batchInstruction(text, draft, deepseek) : undefined
+  if (live && deepseek && ctx.tools) {
+    const tool = toolInstruction(text, { ...ctx, ...ctx.tools }, batch !== undefined)
+    if (tool !== undefined) return { kind: 'instruction', value: tool }
+  }
   if ((repeat || editing) && batch !== undefined) {
     return { kind: 'instruction', value: '追问暂时只支持一注。生成多注请单独写明条件。' }
   }

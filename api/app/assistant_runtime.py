@@ -111,6 +111,15 @@ class AssistantRuntime:
                 error.report_reason = reason
         except TimeoutError:
             error = _timeout()
+        except ApiError as exc:
+            # Only re-emit fixed application errors for locally checked tool
+            # permissions and snapshot changes. Never echo supplier details.
+            if getattr(context, "tool_plan", None) is not None and exc.problem.code in (
+                "STALE_GENERATION", "STALE_ISSUE", "CONVERSATION_NOT_FOUND", "VERSION_CONFLICT",
+                "ASSISTANT_DISABLED", "REQUEST_STOPPED", "TOOL_CONFLICT", "TOOL_UNAVAILABLE",
+            ):
+                raise
+            error = _unavailable()
         except Exception:
             error = _unavailable()
         # Provider exceptions may carry credentials and request bodies.

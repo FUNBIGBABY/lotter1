@@ -38,7 +38,8 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
   }, [])
   const analysis = instruction.action === 'analyze'
   const asking = instruction.action === 'ask'
-  const follow = instruction.follow
+  const { follow, tool } = instruction
+  const maySendResults = !!tool && agentMode !== 'quick'
   const rules = !analysis && constraints(instruction)
 
   return <dialog className="provider-consent" ref={dialog} aria-labelledby="provider-title"
@@ -49,10 +50,25 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
     </div>
     <div id="provider-details">
       {agentMode && spending && <p className="provider-cost">
-        <strong>{preview(agentMode)}</strong><br />
+        <strong>{preview(agentMode, !!tool)}</strong><br />
         {agentMode === 'deep' && '开启思考，可能需等待约 90 秒。'}当前可用 {yuan(available(spending))}。
         {budgetWarning(spending)}按用量估算，实际费用以 DeepSeek 账单为准。取消不发送。超时可能计费，不自动重试。
       </p>}
+      {tool && <div className="provider-tools">
+        {tool.task === 'avoid_previous' ? <>
+          <strong>避开上期 · 第 {tool.previous.code} 期</strong>
+          <p>本机按球色排除{describe(tool.previous)}，生成并验算一注。统计范围不变。</p>
+        </> : tool.task === 'explain_ticket' ? <>
+          <strong>只读解释 · 本次方案 A</strong>
+          <p>仅核算下方引用的一注，不生成或更换号码。</p>
+        </> : <>
+          <strong>生成一注 · 本次方案 A</strong>
+          <p>在本机按本次条件生成、验算，仅展示预览。</p>
+        </>}
+        {maySendResults ? <p>如需继续生成或解释，第二次请求会重发下方已确认的内容，并附上本次工具返回的
+          {tool.task === 'avoid_previous' && '已核实的上期号码或'}单注号码及核算结果。若后续预算不足，保留已核验的本机结果。</p> :
+          <p>本次工具结果只在本机处理，不再请求模型。</p>}
+      </div>}
       <strong>{instruction.count ? '多注选号 · ' + instruction.count + ' 注' : follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>
       {instruction.count && <p className="provider-rules">发送注数，整组只请求 1 次。缺注、重复或不符合选号条件时整组不展示，不自动重试。</p>}
       {asking ? <>
@@ -63,11 +79,11 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
           <p>{follow.reference.answer}</p>
           {follow.reference.candidate && <p>{describe(follow.reference.candidate)}</p>}
           {follow.edit && <p className="provider-edit">{describeEdit(follow.edit)}</p>}
-          {live && !follow.edit && <p>请核对下方的期数和选号条件。和值、奇偶等要求请在本次问题中写明。</p>}
+          {live && !follow.edit && !tool && <p>请核对下方的期数和选号条件。和值、奇偶等要求请在本次问题中写明。</p>}
         </div>}
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
         {live && <>
-          <p>还会发送红球和值、跨度、奇偶、大小、三区、连号、重号和缺失情况的汇总，不发送逐期开奖。</p>
+          <p>还会发送红球和值、跨度、奇偶、大小、三区、连号、重号和缺失情况的汇总。{!(maySendResults && tool?.task === 'avoid_previous') && '不发送逐期开奖。'}</p>
           <VerifiedAnalysis rows={rows} verified={verified} preview />
         </>}
         <p className="provider-rules">{rules ? '本次发送的选号条件为' + rules : '当前没有锁定或排除号码'}。未锁定的试选不发送。</p>
@@ -81,7 +97,7 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
         <p>{privacy}</p>
       </>}
       {!agentMode && <p className="provider-cost">{cost}</p>}
-      {personal && allowDirect && <label className="provider-direct">
+      {personal && !tool && allowDirect && <label className="provider-direct">
         <input type="checkbox" ref={remember} />
         <span>本次对话中，后续「{prompts[instruction.action]}」直接发送给 DeepSeek，按次计费。
           {asking && (live ? '会发送问题原文和对应范围的统计汇总。' : '会发送问题原文。')}

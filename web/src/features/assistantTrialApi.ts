@@ -4,8 +4,9 @@ import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { agentTextLimit, textProblem } from '../domain/assistantQuestion'
 import { batchSizes, insufficient } from '../domain/assistantBatch'
+import { previousConflict, previousUnavailable, toolConflict, type ToolRequest } from '../domain/assistantTools'
 import { countHits, digits } from '../domain/chart'
-import type { Draw } from '../domain/draw'
+import { hasResult, type Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
 import { ticketKey, toTicket, type Ticket } from '../domain/tickets'
 import { available, modes, validSpending, yuan, type AgentMode } from './agentBudget'
@@ -14,7 +15,7 @@ type Api = components['schemas']
 export type Quota = Api['AssistantQuota']
 type Authorization = {
   quota: Quota; consent?: 'deepseek'; question?: string; contextId?: string
-  follow?: Follow; referenceConsent?: true; count?: number; agentMode?: AgentMode
+  follow?: Follow; referenceConsent?: true; count?: number; agentMode?: AgentMode; tool?: ToolRequest
 }
 export type AssistantAction = Api['SuggestionInput']['action']
 export type TrialContext = {
@@ -135,6 +136,10 @@ function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], s
 
 export function validFollow(input: Api['SuggestionInput']) {
   const { reference, edit, reference_consent, draft } = input
+  if (input.tool_task != null && (!live || !input.agent_mode || input.action !== 'ask' || !draft ||
+      !['avoid_previous', 'explain_ticket', 'generate_ticket'].includes(input.tool_task) ||
+      input.provider_consent !== 'deepseek' || !input.question_consent || !input.analysis_consent ||
+      input.count != null || edit != null || (input.tool_task === 'explain_ticket' ? !reference?.candidate : reference != null))) return false
   if (input.count != null && (!batchSizes.includes(input.count) || input.action === 'analyze' || reference != null)) return false
   if (input.context_id != null && (input.provider_consent !== 'deepseek' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.context_id))) return false
@@ -144,9 +149,34 @@ export function validFollow(input: Api['SuggestionInput']) {
     !!draft && (edit == null || !editProblem(reference.candidate, edit, draft))
 }
 
+// The consent is deliberately absent from archived inputs. A new answer must
+// match the precise operation and previous draw shown in the confirmation.
+function validToolResult(input: Api['SuggestionInput'], result: Api['SuggestionResult'], tool?: ToolRequest) {
+  const { tool_result: receipt, candidate } = result
+  if (receipt == null) return input.tool_task == null && !tool
+  const archived = input.agent_mode == null && input.provider_consent == null && input.message === ''
+  if (!live || result.simulated || result.source !== 'snapshot' || input.action !== 'ask' ||
+      input.count != null || result.candidates != null || receipt.ticket_ref !== 'A' ||
+      !Array.isArray(receipt.tools) || typeof receipt.fallback !== 'boolean' ||
+      ![1, 2].includes(receipt.requests) || (input.agent_mode === 'quick' && receipt.requests !== 1) ||
+      (archived ? input.tool_task != null || !!tool :
+        !input.agent_mode || !tool || tool.task !== input.tool_task || receipt.task !== input.tool_task)) return false
+  const { tools, previous_issue: previous } = receipt
+  if (receipt.task === 'explain_ticket') {
+    return candidate === null && previous == null && tools.length === 1 && tools[0] === 'get_ticket_facts'
+  }
+  if (!candidate || !Array.isArray(candidate.reds) || tools.at(-1) !== 'generate_ticket') return false
+  if (receipt.task === 'generate_ticket') return previous == null && tools.length === 1
+  if (receipt.task !== 'avoid_previous' || typeof previous !== 'string' || !/^\d+$/.test(previous) ||
+      !(tools.length === 1 || (tools.length === 2 && tools[0] === 'get_previous_draw'))) return false
+  return archived || (tool?.task === 'avoid_previous' && previous === tool.previous.code &&
+    candidate.blue !== tool.previous.blue && !candidate.reds.some(n => tool.previous.reds.includes(n)))
+}
+
 // Archived and live cards share the same checks. Only an ask reply can
 // supply prose, and prose is never parsed into a ticket or an operation.
-export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult']) {
+export function checkedCard(input: Api['SuggestionInput'], result: Api['SuggestionResult'], tool?: ToolRequest) {
+  if (!validToolResult(input, result, tool)) throw new TrialError('工具结果与本次授权或号码条件不符，已停止展示。')
   const { draft, edit } = input
   const { candidate, candidates, explanation, simulated, reference } = result
   // The stored snapshot intentionally omits the request's mode and consent.
@@ -186,6 +216,9 @@ export function checkedCard(input: Api['SuggestionInput'], result: Api['Suggesti
 
 // Never echo an upstream error body in the trial UI.
 const providerErrors: Record<string, string> = {
+  PREVIOUS_UNAVAILABLE: previousUnavailable,
+  TOOL_CONFLICT: toolConflict,
+  TOOL_UNAVAILABLE: '本次工具请求未完成，请先核实预算，仍可手选与存图。',
   INSUFFICIENT_COMBINATIONS: insufficient,
   ASSISTANT_DISABLED: '助手已暂停，仍可手选与存图。',
   ASSISTANT_TIMEOUT: '助手响应超时，请先核实额度，避免重复发送。',
@@ -230,7 +263,7 @@ async function guestSuggestion(input: Api['SuggestionInput'], signal: AbortSigna
 export async function requestSuggestion(ctx: TrialContext, version: number, action: AssistantAction,
   authorization: Authorization, variant: number, history: readonly Draw[], signal: AbortSignal, suggest?: Suggest) {
   signal.throwIfAborted()
-  const { quota, consent, question, follow, referenceConsent, contextId, count, agentMode } = authorization
+  const { quota, consent, question, follow, referenceConsent, contextId, count, agentMode, tool } = authorization
   if (quota.spending ? !agentMode || !Object.hasOwn(modes, agentMode) || !suggest : agentMode !== undefined) {
     throw new TrialError('请核实助手模式并重新确认发送范围。')
   }
@@ -247,6 +280,10 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   if (!history.length || ctx.fromIssue !== history[0].code || ctx.toIssue !== history.at(-1)?.code) {
     throw new TrialError('走势范围已变化，请重新选择。')
   }
+  if (tool?.task === 'avoid_previous') {
+    if (tool.previous.resultState !== 'verified' || !hasResult(tool.previous)) throw new TrialError(previousUnavailable)
+    if (previousConflict(ctx.draft, tool.previous)) throw new TrialError(toolConflict)
+  }
   const { verified, counts } = countHits(history.filter(draw => draw.resultState === 'verified'))
   if (!verified && (action === 'analyze' || asking)) throw new TrialError('所选范围暂无已核实的开奖，请调整范围。')
   const statistics = { sample_size: verified, red_counts: counts.slice(0, 33), blue_counts: counts.slice(33) }
@@ -255,6 +292,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
     ...(count != null && { count }),
     ...(agentMode && { agent_mode: agentMode }),
+    ...(tool && { tool_task: tool.task }),
     ...(consent && { provider_consent: consent }),
     ...(asking && { question_consent: true }),
     ...(live && asking && { analysis_consent: true }),
@@ -274,5 +312,5 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     throw new TrialError('未能核实本次期次或统计，已停止展示。')
   }
   if (note && result.reference) throw new TrialError('使用偏好的答复不能作为上文。')
-  return { ...checkedCard(input, result), statistics, simulated, note }
+  return { ...checkedCard(input, result, tool), statistics, simulated, note, toolResult: result.tool_result ?? undefined }
 }

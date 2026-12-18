@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI04 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI05 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI05 单注工具](#ai05)**　限真实开奖个人版的金额预算模式。每次确认仅授权当前任务。上期排除、单注生成和只读解释均沿用现有会话接口。
 
 **[AI04 模式和预算](#ai04)**　真实开奖个人版使用日、月金额预算。下文 I07-B 的固定累计次数及原输入输出限制继续适用于旧试用入口。
 
@@ -332,6 +334,23 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
 
+<a id="ai05"></a>
+## 单注任务与工具回执
+
+`POST /api/v1/me/conversations/suggest` 的 `suggestion.tool_task` 可选。仅限 `action=ask` 且已确认 `agent_mode`、`provider_consent=deepseek`、`question_consent=true` 和 `analysis_consent=true`。不能合并多注、改球或偏好。网页每次重新确认，禁用同类快捷发送。客户端不能指定工具参数、执行次序或调用编号。
+
+| tool_task | 允许的本机函数 | 交付约束 |
+| --- | --- | --- |
+| generate_ticket | `generate_ticket(style)` | 无引用，返回一注。风格限 balanced、random、frequent、rare |
+| avoid_previous | `get_previous_draw()` 和 `generate_ticket(style)` | 无引用，要求明确避开上期。生成时自动查验上期并同色排除，回执含 `previous_issue` |
+| explain_ticket | `get_ticket_facts(ticket_ref="A")` | 要求 `reference_consent=true` 及当前作用域内带单注的签名引用。只读核算，`candidate=null`，无 `candidates` |
+
+上期必须与当前期的 `previous_code` 一致，紧邻且已核实。缺少上期返回 409 `PREVIOUS_UNAVAILABLE`，可用球不足或锁定冲突返回 409 `TOOL_CONFLICT`。不匹配的任务或授权在发送前拒绝。无有效结果时，非法工具、无效参数、重复调用或验算失败返回 502 `TOOL_UNAVAILABLE`。已发送的步骤可能计费。
+
+使用 [DeepSeek 工具调用协议](https://api-docs.deepseek.com/zh-cn/guides/tool_calls/)。每步将工具声明和本次消息链计入输入，按 UTF-8 字节保守核对并留 128 token。快速最多一步，智能和深度共用各自的任务超时，最多两步。第一步仅查询上期时，第二步只允许生成，快速档由本机完成生成。已取得核验结果时，额外一步仅用于解释，不再声明工具。每步单独计费，不自动重试。模型无权自行读库、下载数据、调用写入或修改网页选号。
+
+成功结果的 `tool_result` 包含 `task`、`ticket_ref`（仅任务内有效的 A）、可空的 `previous_issue`、`requests`（实际外发 1 或 2 次）、`tools`（执行顺序）和 `fallback`（本机补完生成或说明）。本机核算总是随结果交付。仅补充解释失败时保留核验结果，设 `fallback=true`。普通历史保留结果回执，清除请求授权和 `tool_task`。旧结果不要求回执。
+
 <a id="ai04"></a>
 ## 个人版额度和发送确认
 
@@ -348,7 +367,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 | smart | 8192 | 2048 | 否 | 30 秒 | 32768 | 0.10 |
 | deep | 12288 | 4096 | 是 | 90 秒 | 57344 | 0.30 |
 
-采用 [DeepSeek Flash 公布的高峰未缓存价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，每百万输入和输出分别按 2 元、8 元估算。缓存命中不折价。[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)的推理 token 已含在输出内，不重复计费。参数见 [agent_modes.py](./app/agent_modes.py)。当前每次确认仅提交一次请求，任何异常均不自动重发。旧账升级及失败保护见[本机存储设计](../docs/DATABASE.md)。
+采用 [DeepSeek Flash 公布的高峰未缓存价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，每百万输入和输出分别按 2 元、8 元估算。缓存命中不折价。[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)的推理 token 已含在输出内，不重复计费。参数见 [agent_modes.py](./app/agent_modes.py)。除上述单注工具任务外，每次确认仅提交一次请求，任何异常均不自动重发。旧账升级及失败保护见[本机存储设计](../docs/DATABASE.md)。
 
 快捷发送只在当前助手窗口、对话、期次和走势范围内对已确认的动作有效。自然语言提问会发送原文。引用追问、偏好选取和带有已启用偏好的请求仍需确认。关闭助手、切换对话、打开偏好管理、撤销授权或无法核实额度后恢复逐次确认。授权状态只存在页面内存，不随对话保存。后端对每次请求继续校验提供方、问题和引用授权，执行去重、预占及累计费用检查。
 

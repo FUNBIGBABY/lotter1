@@ -28,8 +28,7 @@ class Mode:
         return self.prompt_tokens * PROMPT_RATE + self.output_tokens * COMPLETION_RATE
 
 
-# The single-response endpoint dispatches once. A second step is only for a
-# separately authorized tool result, never for retrying a failed call.
+# A second step requires an explicit tool task, never a retry after failure.
 MODES: dict[AgentMode, Mode] = {
     "quick": Mode(4096, 1024, 30, False, 1, 100_000),
     "smart": Mode(8192, 2048, 30, False, 2, 100_000),

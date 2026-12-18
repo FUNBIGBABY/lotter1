@@ -81,6 +81,12 @@ class ProviderAdapter:
         mode = context.agent_mode
         if (mode is None) != (context.task_id is None):
             raise Declined(report_reason="INPUT_LIMIT")
+        if context.tool_plan is not None:
+            from .agent_engine import run_task
+            agent_turn = getattr(self._send, "agent_turn", None)
+            if not callable(agent_turn):
+                raise Declined(report_reason="INPUT_LIMIT")
+            return await run_task(context, agent_turn, body)
         if mode is None:
             if len(body) > (self._question_limit if context.action == "ask" else self._input_limit):
                 raise Declined(report_reason="INPUT_LIMIT")

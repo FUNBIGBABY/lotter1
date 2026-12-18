@@ -118,6 +118,11 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         def recheck():
             preferences.recheck(body.memory_version, guard)
 
+        def tool_guard():
+            guard()
+            if body.conversation_id is not None:
+                history.check(body.conversation_id, body.base_version)
+
         suggestion, memory = body.suggestion, None
         if body.memory_version is not None:
             if key:
@@ -125,8 +130,9 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             snapshot = await run_in_threadpool(preferences.state, request.state.request_id, guard,
                                                expected=body.memory_version)
             suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
+        before_generate = tool_guard if suggestion.tool_task else recheck if key else None
         async with service.suggest(request, suggestion, subject, idempotency_key,
-                                   before_generate=recheck if key else None, scope=scope) as result:
+                                   before_generate=before_generate, scope=scope) as result:
             if body.mode == "ordinary":
                 summary = await run_in_threadpool(history.append, body, result, guard, memory=memory)
                 scope = f"ordinary:{summary.id}"

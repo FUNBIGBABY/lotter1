@@ -19,6 +19,78 @@ const reference: Reference = { issue: '2026142', generation: 1, token: 'a'.repea
 const thread = { ...ctx, recent: { reference },
   ...assistantContext([{ reference, ticket: candidate, instruction: { action: 'ask', draft } }], '2026142', 1) }
 
+const previous = { ...all.at(-2)!, reds: [1, 2, 3, 4, 5, 6], blue: 16 }
+const ready = [...all.slice(0, -2), previous]
+const tools = { previousCode: previous.code }
+const agent = { ...ctx, all: ready, history: ready.slice(-10), tools }
+const followAgent = { ...thread, tools }
+
+it.each([
+  '给我一注，避开上期', '参考近20期，避开上期给一注', '排除上次开奖的号码给我一注',
+  '别和上一期有重号，来一注吧', '避开上期的红球和蓝球，来一注', '上期红球和蓝球都不要，给我一组',
+  '给我一注，避开上期。为什么这么选？', '参考近 20 期，避开上期给我一注',
+])('上期是独立的排除条件，不把统计窗口缩成一期 %s', text => {
+  expect(routeAssistant(text, agent)).toMatchObject({ kind: 'instruction', value: {
+    action: 'ask', label: text, tool: { task: 'avoid_previous', previous },
+  } })
+  expect(liveQuestionRows(text, agent.history, ready, undefined, true)).toEqual(ready.slice(text.includes('20') ? -20 : -10))
+})
+
+it('必须有紧邻且经核实的上期，按球色合并锁定和排除条件', () => {
+  const prompt = '给我一注，避开上期'
+  for (const context of [
+    { ...ctx, tools: { previousCode: all.at(-1)!.code } }, { ...agent, tools: { previousCode: null } },
+    { ...agent, tools: { previousCode: all.at(-3)!.code } },
+  ]) expect(routeAssistant(prompt, context).value).toEqual(expect.stringContaining('未核实'))
+  for (const locked of [{ reds: [1], blue: null }, { reds: [], blue: 16 }]) {
+    expect(routeAssistant(prompt, { ...agent, draft: { ...draft, locked } }).value).toEqual(expect.stringContaining('冲突'))
+  }
+  expect(routeAssistant(prompt + '，保留红球01', agent).value).toEqual(expect.stringContaining('冲突'))
+  const excluded = { reds: [], blues: Array.from({ length: 15 }, (_, i) => i + 1) }
+  expect(routeAssistant(prompt, { ...agent, draft: { ...draft, excluded } }).value).toEqual(expect.stringContaining('冲突'))
+  expect(routeAssistant(prompt + '，保留红球16，蓝球01', agent).value).toMatchObject({
+    draft: { locked: { reds: [16], blue: 1 } }, tool: { task: 'avoid_previous' },
+  })
+})
+
+it.each(['不用避开上期给一注', '别排除上期', '只避开上期蓝球', '避开上期的红球', '避开上期来两注', '修改蓝球改成03，避开上期'])(
+  '需要澄清的排除要求在本机拦下 %s', text => {
+    expect(routeAssistant(text, agent)).toEqual({ kind: 'instruction', value: expect.any(String) })
+  })
+
+it.each(['为什么这么选？', '为什么选了红球 01？', '解释一下这注，别换号', '这注怎么选的', '为什么这么选？别给我换一注'])(
+  '解释原注只读取有效引用，缺失、取消都不发 %s', text => {
+    expect(routeAssistant(text, followAgent).value).toEqual({
+      action: 'ask', label: text, draft, tool: { task: 'explain_ticket' }, follow: { reference },
+    })
+    expect(routeAssistant(text, agent).value).toEqual(expect.stringContaining('没有可引用'))
+    expect(routeAssistant(text, { ...followAgent, selected: null }).value).toEqual(expect.stringContaining('取消引用'))
+  })
+
+it('连续解释时追溯被解释的原注，普通答复不带出此前的候选', () => {
+  const another = { ...reference, token: 'b'.repeat(64), candidate: { ...candidate, blue: 4 } }
+  const answer = { ...reference, token: 'c'.repeat(64), candidate: null }
+  const context = { ...followAgent, recent: { reference: answer }, ...assistantContext([reference, another, answer].map(ref => ({
+    ticket: ref.candidate, reference: ref, instruction: { draft, action: 'ask' as const },
+  })), reference.issue, reference.generation) }
+  expect(routeAssistant('再详细解释一下', { ...context, tools: { ...tools, explained: reference } }).value)
+    .toMatchObject({ tool: { task: 'explain_ticket' }, follow: { reference } })
+  expect(routeAssistant('再详细解释一下', context).value).not.toHaveProperty('tool')
+})
+
+it.each(['帮我随机生成一注', '让助手给我选一注', '给我一注'])('只在真实预算模式为明确的普通单注启用工具 %s', text => {
+  expect(routeAssistant(text, agent).value).toMatchObject({ action: 'ask', label: text, tool: { task: 'generate_ticket' } })
+  for (const context of [ctx, { ...agent, deepseek: false }, { ...agent, live: false }]) {
+    expect(routeAssistant(text, context).value).not.toHaveProperty('tool')
+  }
+})
+
+it.each(['请根据最近20期中奖球预测最有可能的一注球', '分析开奖走势', '近10期连号分析', '把蓝球改为03', '生成两注',
+  '近20期帮我挑一注，别有连号', '按之前的思路再选一期', '双色球的奖级是怎么划分的？'])(
+  '其他生成、编辑和分析任务沿用原路由 %s', text => {
+    expect(routeAssistant(text, followAgent)).toEqual(routeAssistant(text, thread))
+  })
+
 // Fixed regressions from the 75-message trial. Check what would actually be
 // sent to the model, not whether a particular keyword matched.
 it.each([

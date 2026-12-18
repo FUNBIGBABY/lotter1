@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 from math import comb
-from typing import Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 
 from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
@@ -16,7 +16,12 @@ from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .sync_models import Exclusions, Reds, Selection, check_selection
 
+if TYPE_CHECKING:
+    from .agent_tools import ToolPlan
+
 Action = Literal["complete", "suggest", "analyze", "ask"]
+ToolTask = Literal["avoid_previous", "explain_ticket", "generate_ticket"]
+ToolName = Literal["get_previous_draw", "generate_ticket", "get_ticket_facts"]
 Count = Annotated[int, Field(ge=0, le=MAX_HISTORY)]
 BatchSize = Annotated[int, Field(ge=2, le=5)]
 
@@ -100,6 +105,8 @@ class SuggestionInput(Model):
     message: str = Field(default="", max_length=2000, repr=False, description="仅真实开奖个人版指定模式时可超过 256 字符")
     agent_mode: AgentMode | None = Field(default=None, exclude_if=lambda mode: mode is None,
                                          description="仅真实开奖个人版金额预算启用时，确认本次请求的模式")
+    tool_task: ToolTask | None = Field(default=None, exclude_if=lambda task: task is None,
+                                       description="仅确认本轮工具、外发范围和最多请求次数后填写。不可用于多注或改球")
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
     analysis_consent: Literal[True] | None = Field(default=None, description="仅 ask 确认发送本次红球形态汇总时为 true")
@@ -130,6 +137,15 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.tool_task is not None:
+            if (not self.agent_mode or self.action != "ask" or not self.analysis_consent
+                    or self.count is not None or self.edit is not None):
+                raise ValueError("请重新确认单注工具及本次统计授权")
+            if self.tool_task == "explain_ticket":
+                if not self.reference or not self.reference.candidate:
+                    raise ValueError("解释须引用一注已核实的号码")
+            elif self.reference:
+                raise ValueError("本次生成不读取历史答复")
         if self.agent_mode is not None and self.provider_consent != "deepseek":
             raise ValueError("请确认本次助手模式及发送范围")
         if self.agent_mode is None and len(self.message) > 256:
@@ -178,6 +194,31 @@ class QuestionReply(ModelReply):
     answer: str = Field(min_length=1, max_length=2000, repr=False)
 
 
+class ToolResult(Model):
+    """Task-local receipt. No provider messages, arguments or reasoning."""
+
+    task: ToolTask
+    ticket_ref: Literal["A"]
+    previous_issue: Code | None = None
+    requests: int = Field(ge=1, le=2)
+    fallback: bool
+    tools: list[ToolName] = Field(min_length=1, max_length=2)
+
+    @model_validator(mode="after")
+    def check_scope(self) -> Self:
+        if (self.task == "avoid_previous") != bool(self.previous_issue):
+            raise ValueError("上期期号与本次授权不符")
+        if self.task == "explain_ticket":
+            allowed = [["get_ticket_facts"]]
+        elif self.task == "generate_ticket":
+            allowed = [["generate_ticket"]]
+        else:
+            allowed = [["generate_ticket"], ["get_previous_draw", "generate_ticket"]]
+        if self.tools not in allowed:
+            raise ValueError("工具记录与本次授权不符")
+        return self
+
+
 class SuggestionResult(ResponseBase):
     issue: Code
     from_issue: Code
@@ -190,7 +231,17 @@ class SuggestionResult(ResponseBase):
     candidates: Batch | None = Field(default=None, exclude_if=lambda rows: rows is None,
                                      description="仅多注时返回，按建议顺序排列。此时 candidate 和 reference 为空")
     explanation: str
+    tool_result: ToolResult | None = Field(default=None, exclude_if=lambda value: value is None)
     reference: ReplyReference | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def check_tool_card(self) -> Self:
+        if self.tool_result:
+            readonly = self.tool_result.task == "explain_ticket"
+            if (self.action != "ask" or self.simulated or self.source != "snapshot" or self.candidates
+                    or readonly != (self.candidate is None)):
+                raise ValueError("工具任务不允许交付此类号码卡")
+        return self
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -213,6 +264,7 @@ class SuggestionContext:
     count: int | None = None
     agent_mode: AgentMode | None = None
     task_id: str | None = None
+    tool_plan: "ToolPlan | None" = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,

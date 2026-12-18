@@ -23,6 +23,7 @@ import type { StrategyTurn, useStrategies } from './useStrategies'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
+  toolResult?: components['schemas']['ToolResult']
   localRank?: boolean
   simulated: boolean | null
   memory?: string
@@ -95,7 +96,8 @@ function FrequenciesTable({ stats }: { stats: Frequencies }) {
 }
 
 function Reply({ turn, props }: { turn: Turn; props: Props }) {
-  const { instruction, ticket, tickets, statistics, answer, reference } = turn
+  const { instruction, ticket, tickets, statistics, answer, toolResult } = turn
+  const reference = toolResult?.task === 'explain_ticket' ? instruction.follow?.reference : turn.reference
   const asking = instruction.action === 'ask'
   const original = instruction.follow?.reference.candidate
   const counts = asking && !ticket && original && statistics && referenceCounts(original, statistics)
@@ -117,6 +119,13 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
             <ReplyIcon size={14} />追问
           </button>}
       </div>
+      {toolResult && <p className="agent-tool-result">
+        本次方案 A（仅本次有效）· 第 {issue} 期
+        {toolResult.previous_issue && ' · 排除上期 ' + toolResult.previous_issue}
+        {toolResult.task === 'explain_ticket' ? ' · 只读解释' : ' · 已本机验算'}
+        {' · 模型请求 ' + toolResult.requests + ' 次'}
+        {toolResult.fallback && ' · 本机说明'}
+      </p>}
       {ticket && <Numbers pick={ticket} />}
       {tickets && <>
         <BatchResults tickets={tickets} saved={props.saved} outdated={!!outdated} paused={props.paused || !!props.pending}
@@ -220,14 +229,16 @@ export function AssistantChat(props: Props) {
           <div className="chat-ideas">
             {['对比近 10 期和前 10 期，哪些红球升温了？',
               '取近20期次数最多的6红1蓝，同频取小号',
-              ...(props.mode === 'DeepSeek 试用' ? ['请解读近 30 期的和值、跨度和重号', '根据最近 20 期走势选一注，解释理由'] :
+              ...(props.mode === 'DeepSeek 试用' ? ['请解读近 30 期的和值、跨度和重号',
+                props.agent ? '参考近 20 期，避开上期给我一注' : '根据最近 20 期走势选一注，解释理由'] :
                 ['最近 20 期红球 08 出现多少次？'])].map(idea =>
               <button type="button" key={idea} disabled={!!pending || !!props.text.trim()} onClick={() => {
                 props.input(idea)
                 field.current?.focus()
               }}>{idea}</button>)}
           </div>
-          <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' && '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」'}</p>
+          <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' &&
+            (props.agent ? '请求 DeepSeek 按用量计费。生成一注后可追问「为什么这么选？」' : '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」')}</p>
           <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和本机统计不存档。'}</p>
         </div>}
         {!live && !props.archived?.length && <div className="chat-welcome">

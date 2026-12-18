@@ -1921,6 +1921,9 @@
               "NO_VERIFIED_DRAWS",
               "REFERENCE_UNAVAILABLE",
               "INPUT_LIMIT",
+              "PREVIOUS_UNAVAILABLE",
+              "TOOL_CONFLICT",
+              "TOOL_UNAVAILABLE",
               "INSUFFICIENT_COMBINATIONS",
               "CONVERSATION_UNAVAILABLE",
               "CONVERSATION_NOT_FOUND",
@@ -2737,6 +2740,23 @@
             "title": "To Issue",
             "type": "string"
           },
+          "tool_task": {
+            "anyOf": [
+              {
+                "enum": [
+                  "avoid_previous",
+                  "explain_ticket",
+                  "generate_ticket"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅确认本轮工具、外发范围和最多请求次数后填写。不可用于多注或改球",
+            "title": "Tool Task"
+          },
           "variant": {
             "default": 0,
             "maximum": 99.0,
@@ -2855,6 +2875,16 @@
             "pattern": "^[0-9]+$",
             "title": "To Issue",
             "type": "string"
+          },
+          "tool_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3359,6 +3389,71 @@
           "revoked"
         ],
         "title": "TemporaryMemoryRevoked",
+        "type": "object"
+      },
+      "ToolResult": {
+        "additionalProperties": false,
+        "description": "Task-local receipt. No provider messages, arguments or reasoning.",
+        "properties": {
+          "fallback": {
+            "title": "Fallback",
+            "type": "boolean"
+          },
+          "previous_issue": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Issue"
+          },
+          "requests": {
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "title": "Requests",
+            "type": "integer"
+          },
+          "task": {
+            "enum": [
+              "avoid_previous",
+              "explain_ticket",
+              "generate_ticket"
+            ],
+            "title": "Task",
+            "type": "string"
+          },
+          "ticket_ref": {
+            "const": "A",
+            "title": "Ticket Ref",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "enum": [
+                "get_previous_draw",
+                "generate_ticket",
+                "get_ticket_facts"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task",
+          "ticket_ref",
+          "requests",
+          "fallback",
+          "tools"
+        ],
+        "title": "ToolResult",
         "type": "object"
       },
       "VerifyInput": {

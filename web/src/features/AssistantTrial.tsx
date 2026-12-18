@@ -28,6 +28,7 @@ import './assistantChat.css'
 import './candidateRows.css'
 
 export type TrialProps = TrialContext & {
+  previousCode: string | null
   csrf?: string
   switchTemporary: (enabled: boolean) => void
   clearReadOnlyRows: () => void
@@ -179,7 +180,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   ])
   useLayoutEffect(() => { if (blocked) setDirect(null) }, [blocked])
   function allowDirect(instruction: Instruction) {
-    return personal && open && deepseek && !instruction.count && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
+    return personal && open && deepseek && !instruction.tool && !instruction.count && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
       session?.memoryVersion == null && !authorized && !session?.memoryUnavailable
   }
   const filled = complete(draft.pick)
@@ -217,6 +218,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const { available, implicit, previous } = assistantContext(thread, issue, generation)
   const recent = turns.at(-1) ?? session?.archived.at(-1)
   const route = routeAssistant(text, {
+    tools: spending ? {
+      previousCode: props.previousCode,
+      explained: recent && 'instruction' in recent && recent.toolResult?.task === 'explain_ticket'
+        ? recent.instruction.follow?.reference : undefined,
+    } : undefined,
     live, deepseek, draft, history, all: props.allHistory, saved, previous, implicit, selected, available,
     recent: recent && {
       local: 'local' in recent ? recent.local : undefined,
@@ -324,7 +330,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
 
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek') {
     if (sender.current || paused) return
-    const { action, label, follow } = instruction
+    const { action, label, follow, tool } = instruction
     const version = revision.current
     if (!history.length || history[0].code !== fromIssue || history.at(-1)?.code !== toIssue) {
       return setNotice('走势范围已变化，请重新选择。')
@@ -334,7 +340,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
     const rows = !asking && !instruction.count ? history : live
-      ? liveQuestionRows(label, history, props.allHistory, follow?.reference)
+      ? liveQuestionRows(label, history, props.allHistory, follow?.reference, tool?.task === 'avoid_previous')
       : questionHistory(label, history, follow?.reference)
     if (typeof rows === 'string') return setNotice(rows)
     const first = rows[0].code, last = rows.at(-1)!.code
@@ -347,11 +353,16 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       return
     }
     if (disabled || reader.current || !quota) return
+    if (tool && (!agentMode || (tool.task === 'avoid_previous' &&
+        (props.previousCode !== tool.previous.code || props.allHistory.at(-1) !== tool.previous)))) {
+      return setNotice('上期或助手模式已变更，请重新提问。')
+    }
     if (instruction.count && !enoughCombinations(instruction)) return setNotice(insufficient)
     const error = needsChange(instruction)
     if (error) return setNotice(error)
     if (direct === action && allowDirect(instruction)) consent = 'deepseek'
     if (deepseek && !consent) {
+      if (tool) setDirect(null)
       setConfirmation({ instruction, typed, guestHint, quota, version, range: context.range, rows,
         verified: rows.filter(row => row.resultState === 'verified').length })
       return
@@ -365,7 +376,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue: first, toIssue: last, draft: instruction.draft },
         version, action, {
-          quota, consent, agentMode, count: instruction.count, question: asking ? label : undefined,
+          quota, consent, agentMode, tool, count: instruction.count, question: asking ? label : undefined,
           contextId: deepseek && (!session || session.temporary) ? contextId : undefined,
           follow, referenceConsent: follow && consent ? true : undefined,
         },
@@ -382,7 +393,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
-        statistics: result.statistics }])
+        statistics: result.statistics, toolResult: result.toolResult }])
     } catch (error) {
       setDirect(null)
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {

@@ -9,6 +9,10 @@
   width: 100%; color: #a23d13; font-weight: 600; margin: 3px 0;
 }
 .chat-credit .agent-preview { width: 100%; margin-bottom: 2px; }
+.chat-reply .agent-tool-result, .provider-tools {
+  background: #fff5ea; color: #873a19; padding: 8px 10px; border-radius: 9px;
+  line-height: 1.65; font-size: 13px; overflow-wrap: anywhere;
+}
 dialog.agent-budget {
   width: min(390px, calc(100vw - 24px)); max-height: 90dvh;
   background: white; color: #493123; font-size: 14px; overflow-y: auto;

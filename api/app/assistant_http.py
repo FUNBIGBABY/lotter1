@@ -159,9 +159,22 @@ class AssistantService:
         key = UUID(idempotency_key)
         # Each synchronous read finishes (and releases its connection) before
         # the next step. No account store, replay reader or draft write here.
-        context = await run_in_threadpool(lambda: prepare(load()[0], data))
-        if data.agent_mode:
-            context = replace(context, task_id=str(key))
+        def prepare_task():
+            view = load()[0]
+            ctx = prepare(view, data)
+            if not data.agent_mode:
+                return ctx
+            plan = None
+            if data.action == "ask":
+                from .agent_tools import build_plan, required_task
+                required = required_task(data.message, bool(data.reference and data.reference.candidate))
+                if required and required != data.tool_task:
+                    raise ApiError(422, "INVALID_QUERY", "请核对本次工具范围并重新确认")
+                if data.tool_task:
+                    plan = build_plan(view, data, ctx)
+            return replace(ctx, task_id=str(key), tool_plan=plan)
+
+        context = await run_in_threadpool(prepare_task)
         require_enabled()
         await run_in_threadpool(meter.reserve, subject, key)
         state, charge = "failed", 0
@@ -180,6 +193,14 @@ class AssistantService:
                 from .agent_modes import disconnected
 
                 async def stopped():
+                    if data.tool_task:
+                        # Check the login, thread, cutoff and snapshot again
+                        # before each outbound step, including after lock waits.
+                        require_enabled()
+                        if before_generate:
+                            await run_in_threadpool(before_generate)
+                        await run_in_threadpool(lambda: check_current(load()[0], data))
+                        require_enabled()
                     return stop_requested() or await request.is_disconnected()
 
                 token = disconnected.set(stopped)
@@ -194,21 +215,26 @@ class AssistantService:
                 # A dispatched call may still cost money. Let the transport
                 # settle it, but withhold the card and ordinary history.
                 raise ApiError(409, "REQUEST_STOPPED", "本次请求已停止，已发送的请求可能计费")
-            picks = checked_candidate(context, raw)
+            receipt = None
+            if data.tool_task:
+                from .agent_engine import checked_delivery
+                picks, explanation, receipt = checked_delivery(context, raw)
+            else:
+                picks = checked_candidate(context, raw)
+                if data.action == "ask" and (context.analysis or context.count) and picks and getattr(request.state, "live_personal", False):
+                    explanation = explain_picks(context, picks)
+                else:
+                    explanation = raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live)
             # A cutoff can move the active issue without a generation change.
             await run_in_threadpool(lambda: check_current(load()[0], data))
             require_enabled()
-            if data.action == "ask" and (context.analysis or context.count) and picks and getattr(request.state, "live_personal", False):
-                explanation = explain_picks(context, picks)
-            else:
-                explanation = raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live)
             result = SuggestionResult(
                 request_id=request.state.request_id, source=self.source, generation=data.generation,
                 issue=data.issue, from_issue=data.from_issue, to_issue=data.to_issue,
                 draft_version=data.draft_version, action=data.action, simulated=not live,
                 statistics=context.frequencies(), candidate=None if isinstance(picks, list) else picks,
                 candidates=picks if isinstance(picks, list) else None,
-                explanation=explanation,
+                explanation=explanation, tool_result=receipt,
             )
             state = "success"
         except Unbilled:
