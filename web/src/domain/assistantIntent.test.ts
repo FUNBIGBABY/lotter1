@@ -25,6 +25,21 @@ const tools = { previousCode: previous.code }
 const agent = { ...ctx, all: ready, history: ready.slice(-10), tools }
 const followAgent = { ...thread, tools }
 
+it('个人版查数沿用本机单号卡，显式拒绝外发优先，旧卡不借用其他答复', () => {
+  const local = routeAssistant('近20期红球08遗漏了几期', agent)
+  if (local.kind !== 'lookup' || typeof local.value === 'string') throw Error('缺少本机统计')
+  expect(routeAssistant('让AI解读一下', { ...agent, recent: { local: local.value } })).toMatchObject({
+    kind: 'instruction', value: { action: 'ask', historyRequest: {
+      rows: ready.slice(-20), query: { metric: 'omission', number: 8, color: 'red' },
+    } },
+  })
+  for (const text of ['不要用AI分析最近10期红球08遗漏', '请用本机分析近20期蓝球频次']) {
+    expect(routeAssistant(text, followAgent).kind).toBe('lookup')
+  }
+  expect(routeAssistant('那蓝球呢', { ...followAgent, tools: { ...tools, history: null } }))
+    .toMatchObject({ kind: 'instruction', value: expect.stringContaining('重新指定') })
+})
+
 it.each([
   '给我一注，避开上期', '参考近20期，避开上期给一注', '排除上次开奖的号码给我一注',
   '别和上一期有重号，来一注吧', '避开上期的红球和蓝球，来一注', '上期红球和蓝球都不要，给我一组',

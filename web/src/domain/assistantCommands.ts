@@ -1,6 +1,7 @@
 import { validDraft } from './book'
 import type { Follow } from './assistantFollow'
 import type { ToolRequest } from './assistantTools'
+import type { HistoryRequest } from './historyQuery'
 import { complete, digits, type Selection } from './chart'
 import type { Draft } from './picker'
 import type { Ticket } from './tickets'
@@ -13,6 +14,7 @@ export type Instruction = {
   birthday?: string
   follow?: Follow
   tool?: ToolRequest
+  historyRequest?: HistoryRequest
   fromPreference?: boolean
   count?: number
 }

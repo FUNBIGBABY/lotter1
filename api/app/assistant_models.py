@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
 from .agent_modes import AgentMode
+from .history_tools import HistoryPlan, HistoryQuery, HistoryResult
 from .assistant_analysis import DrawAnalysis, summarize
 from .ticket_facts import ticket_facts, validate_ticket_request
 from .assistant_runtime import Declined
@@ -136,9 +137,11 @@ class SuggestionInput(Model):
                                          description="仅真实开奖个人版金额预算启用时，确认本次请求的模式")
     tool_task: ToolTask | None = Field(default=None, exclude_if=lambda task: task is None,
                                        description="仅确认本轮工具、外发范围和最多请求次数后填写。不可用于多注或改球")
+    history_query: HistoryQuery | None = Field(default=None, exclude_if=lambda value: value is None,
+                                              description="本次授权的历史指标和可选对照范围。主段使用 from_issue 和 to_issue")
     provider_consent: Literal["deepseek"] | None = Field(default=None, description="仅确认本次 DeepSeek 请求后填写")
     question_consent: bool | None = Field(default=None, description="仅 ask 确认发送本次问题原文时为 true")
-    analysis_consent: Literal[True] | None = Field(default=None, description="仅 ask 确认发送本次红球形态汇总时为 true")
+    analysis_consent: Literal[True] | None = Field(default=None, description="仅 ask 确认本次统计汇总或指定历史查询的外发范围时为 true")
     context_id: str | None = Field(default=None, repr=False, description="游客或临时对话在本页生成的随机编号",
                                    pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
     reference: ReplyReference | None = Field(default=None, repr=False)
@@ -166,6 +169,12 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.history_query is not None:
+            if (not self.agent_mode or self.action != "ask" or not self.analysis_consent
+                    or self.tool_task or self.reference or self.edit or self.count or not self.draft
+                    or self.draft.locked.reds or self.draft.locked.blue
+                    or self.draft.excluded.reds or self.draft.excluded.blues):
+                raise ValueError("历史分析只读取确认范围，不支持同时选号、引用或修改号码")
         if self.tool_task is not None:
             if (not self.agent_mode or self.action != "ask" or not self.analysis_consent
                     or self.count is not None or self.edit is not None):
@@ -262,10 +271,19 @@ class SuggestionResult(ResponseBase):
     explanation: str
     plan: PlanIdentity | None = Field(default=None, exclude_if=lambda value: value is None)
     tool_result: ToolResult | None = Field(default=None, exclude_if=lambda value: value is None)
+    history_result: HistoryResult | None = Field(default=None, exclude_if=lambda value: value is None)
     reference: ReplyReference | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def check_card(self) -> Self:
+        if self.history_result:
+            recent = self.history_result.recent
+            if (self.action != "ask" or self.simulated or self.source != "snapshot" or self.candidate
+                    or self.candidates or self.plan or self.tool_result or self.reference
+                    or (recent.from_issue, recent.to_issue) != (self.from_issue, self.to_issue)
+                    or recent.verified != self.statistics.sample_size
+                    or recent.red_counts != self.statistics.red_counts or recent.blue_counts != self.statistics.blue_counts):
+                raise ValueError("历史分析的范围、统计或卡片类型不符")
         if self.plan:
             count = 1 if self.candidate else len(self.candidates or [])
             if self.source != "snapshot" or len(self.plan.ticket_ids) != count or (self.candidate and self.candidates):
@@ -301,6 +319,7 @@ class SuggestionContext:
     agent_mode: AgentMode | None = None
     task_id: str | None = None
     tool_plan: "ToolPlan | None" = None
+    history_plan: HistoryPlan | None = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -356,7 +375,8 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         sample_size=sample_size, red_counts=tuple(red_counts), blue_counts=tuple(blue_counts),
         question=data.message if data.action == "ask" else "",
         previous=previous, editing=data.edit is not None,
-        analysis=summarize(rows) if data.action == "ask" and data.analysis_consent else None, count=data.count,
+        analysis=summarize(rows) if data.action == "ask" and data.analysis_consent and not data.history_query else None,
+        count=data.count,
     )
     # Preferences have already been merged. Never reserve quota or loosen a
     # binding rule just to satisfy a requested batch size.

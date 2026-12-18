@@ -114,7 +114,7 @@ class AssistantRuntime:
         except ApiError as exc:
             # Only re-emit fixed application errors for locally checked tool
             # permissions and snapshot changes. Never echo supplier details.
-            if getattr(context, "tool_plan", None) is not None and exc.problem.code in (
+            if (getattr(context, "tool_plan", None) or getattr(context, "history_plan", None)) and exc.problem.code in (
                 "STALE_GENERATION", "STALE_ISSUE", "CONVERSATION_NOT_FOUND", "VERSION_CONFLICT",
                 "ASSISTANT_DISABLED", "REQUEST_STOPPED", "TOOL_CONFLICT", "TOOL_UNAVAILABLE",
             ):

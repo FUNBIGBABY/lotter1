@@ -8,12 +8,14 @@ from dataclasses import dataclass
 from typing import get_args
 
 from .assistant_models import ToolName
+from .history_tools import HistoryName
 
 # A task may be stopped between reservation and dispatch. Count only the steps
 # that passed that boundary, even when the eventual response is lost.
 sent_step: ContextVar[Callable[[int], None] | None] = ContextVar("sent_step", default=None)
 
-_LOCAL = frozenset(get_args(ToolName))
+_HISTORY = frozenset(get_args(HistoryName))
+_LOCAL = frozenset(get_args(ToolName)) | _HISTORY
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -88,6 +90,8 @@ def check_messages(messages: list[dict], tools: list[dict], step: int, thinking:
                 or set(function) - {"name", "description", "parameters"}):
             raise ValueError
         names.add(function["name"])
+    if names & _HISTORY and len(names) != 1:
+        raise ValueError
     if type(messages) is not list or len(messages) < 2:
         raise ValueError
     for message, role in zip(messages, ("system", "user")):
@@ -108,6 +112,8 @@ def check_messages(messages: list[dict], tools: list[dict], step: int, thinking:
                 or prior["content"] is not None or type(prior.get("reasoning_content", "")) is not str):
             raise ValueError
         calls = _calls(prior["tool_calls"], _LOCAL)
+        if any(call.name in _HISTORY for call in calls) and len(calls) != 1:
+            raise ValueError
         # The only permitted second tool step is generation after reading
         # the preceding draw. Otherwise the second turn is explanation only.
         if names and (names != {"generate_ticket"} or [call.name for call in calls] != ["get_previous_draw"]):

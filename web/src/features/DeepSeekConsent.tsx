@@ -5,6 +5,7 @@ import { describeEdit } from '../domain/assistantFollow'
 import { live, personal } from '../trialModes'
 import type { Draw } from '../domain/draw'
 import { VerifiedAnalysis } from './VerifiedAnalysis'
+import { HistoryPreview } from './HistoryEvidence'
 import { available, budgetWarning, preview, yuan, type AgentMode, type Spending } from './agentBudget'
 
 type Props = {
@@ -38,7 +39,7 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
   }, [])
   const analysis = instruction.action === 'analyze'
   const asking = instruction.action === 'ask'
-  const { follow, tool } = instruction
+  const { follow, tool, historyRequest } = instruction
   const maySendResults = !!tool && agentMode !== 'quick'
   const rules = !analysis && constraints(instruction)
 
@@ -50,7 +51,7 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
     </div>
     <div id="provider-details">
       {agentMode && spending && <p className="provider-cost">
-        <strong>{preview(agentMode, !!tool)}</strong><br />
+        <strong>{preview(agentMode, !!tool || !!historyRequest)}</strong><br />
         {agentMode === 'deep' && '开启思考，可能需等待约 90 秒。'}当前可用 {yuan(available(spending))}。
         {budgetWarning(spending)}按用量估算，实际费用以 DeepSeek 账单为准。取消不发送。超时可能计费，不自动重试。
       </p>}
@@ -69,7 +70,8 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
           {tool.task === 'avoid_previous' && '已核实的上期号码或'}单注号码及核算结果。若后续预算不足，保留已核验的本机结果。</p> :
           <p>本次工具结果只在本机处理，不再请求模型。</p>}
       </div>}
-      <strong>{instruction.count ? '多注选号 · ' + instruction.count + ' 注' : follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>
+      {historyRequest && agentMode ? <HistoryPreview request={historyRequest} mode={agentMode} /> :
+        <strong>{instruction.count ? '多注选号 · ' + instruction.count + ' 注' : follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>}
       {instruction.count && <p className="provider-rules">发送注数，整组只请求 1 次。缺注、重复或不符合选号条件时整组不展示，不自动重试。</p>}
       {asking ? <>
         <p>将向 DeepSeek 发送下方问题原文，请先移除个人信息。</p>
@@ -81,6 +83,8 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
           {follow.edit && <p className="provider-edit">{describeEdit(follow.edit)}</p>}
           {live && !follow.edit && !tool && <p>请核对下方的期数和选号条件。和值、奇偶等要求请在本次问题中写明。</p>}
         </div>}
+        {historyRequest ? <p>不发送试选、号码单、历史对话、偏好或账号资料。
+          {ordinary ? '本机保存查询范围、统计和答复，不存提问原文。' : '本次问答不存入会话历史。'}</p> : <>
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
         {live && <>
           <p>还会发送红球和值、跨度、奇偶、大小、三区、连号、重号和缺失情况的汇总。{!(maySendResults && tool?.task === 'avoid_previous') && '不发送逐期开奖。'}</p>
@@ -90,6 +94,7 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
         <p>{follow ? '不发送其他对话、原提问、长期偏好或账号资料。' : '不发送历史对话、长期偏好或账号资料。'}
           {ordinary ? personal ? '本机保存提问标签、回复和选号条件，不存问题原文。' :
             '账号仅存提问标签、回复和选号条件，不存问题原文。' : personal ? '本次问答不存入会话历史。' : '本次问答不存入账号历史。'}</p>
+        </>}
       </> : <>
         <p>DeepSeek 将处理{analysis ? '操作类型和所选范围的汇总统计' : fields}。
           {withPreferences && '选号条件可能包含合并后的偏好号码。'}</p>
@@ -97,7 +102,7 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
         <p>{privacy}</p>
       </>}
       {!agentMode && <p className="provider-cost">{cost}</p>}
-      {personal && !tool && allowDirect && <label className="provider-direct">
+      {personal && !tool && !historyRequest && allowDirect && <label className="provider-direct">
         <input type="checkbox" ref={remember} />
         <span>本次对话中，后续「{prompts[instruction.action]}」直接发送给 DeepSeek，按次计费。
           {asking && (live ? '会发送问题原文和对应范围的统计汇总。' : '会发送问题原文。')}

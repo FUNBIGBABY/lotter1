@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import type { components } from '../data/api.generated'
 import { live, personal } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
 import { agentTextLimit } from '../domain/assistantQuestion'
+import { historyContext } from '../domain/historyContext'
+import { HistoryEvidence } from './HistoryEvidence'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
 import type { Draft } from '../domain/picker'
@@ -26,6 +28,8 @@ type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
   plan?: Plan
   toolResult?: components['schemas']['ToolResult']
+  historyResult?: components['schemas']['HistoryResult']
+  historySnapshot?: { issue: string; generation: number }
   localRank?: boolean
   simulated: boolean | null
   memory?: string
@@ -63,6 +67,7 @@ type Props = {
   turns: readonly ChatEntry[]
   allHistory: readonly Draw[]
   localPreview: boolean
+  historyPreview?: boolean
   strategies: ReturnType<typeof useStrategies>
   strategyPreview: boolean
   batchPreview?: number
@@ -101,7 +106,9 @@ function FrequenciesTable({ stats }: { stats: Frequencies }) {
 }
 
 function Reply({ turn, props }: { turn: Turn; props: Props }) {
-  const { instruction, ticket, tickets, statistics, answer, toolResult } = turn
+  const { instruction, ticket, tickets, statistics, answer, toolResult, historyResult } = turn
+  const sample = useMemo(() => historyContext(turn, { issue: props.issue, generation: props.generation }, props.allHistory),
+    [turn, props.issue, props.generation, props.allHistory])
   const reference = toolResult?.task === 'explain_ticket' ? instruction.follow?.reference : turn.reference
   const asking = instruction.action === 'ask'
   const original = instruction.follow?.reference.candidate
@@ -115,6 +122,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
       <div className="chat-reply-header">
         <div className="chat-meta">{turn.localRank ? '本机按频次取号 · 不计次数 · ' + turn.range :
           instruction.action === 'compare' ? '本机比较 · 不计次数' :
+          historyResult ? 'DeepSeek · 历史分析' :
           asking ? 'DeepSeek · ' + (instruction.follow ? '追问' : '提问') + ' · ' + turn.range :
           instruction.action === 'analyze' ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
             (turn.simulated ? '模拟组合' : 'DeepSeek 组合') + ' · 第 ' + issue + ' 期'}</div>
@@ -148,15 +156,20 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
       {asking ? <>
         {instruction.follow?.edit && <p className="chat-edit">{describeEdit(instruction.follow.edit)}</p>}
         {ticket && constraints(instruction) && <p>{constraints(instruction)}。</p>}
-        <p className="chat-answer">{answer}</p>
-        {live && !outdated && turn.bounds && statistics && <VerifiedAnalysis rows={props.allHistory}
+        {historyResult ? <>
+          {!historyResult.fallback && <p className="chat-answer">{answer.split('\n').slice(1).join('\n')}</p>}
+          <HistoryEvidence result={historyResult} outdated={!sample} rows={sample?.rows} baseline={sample?.baseline} />
+          <details className="chat-stats"><summary>查看本机结论<ChevronDown size={15} /></summary>
+            <p>{answer.split('\n')[0]}</p></details>
+        </> : <p className="chat-answer">{answer}</p>}
+        {live && !historyResult && !outdated && turn.bounds && statistics && <VerifiedAnalysis rows={props.allHistory}
           bounds={turn.bounds} verified={statistics.sample_size} />}
         {counts && <table className="chat-reference-counts">
           <caption>本次统计 · 引用号码</caption>
           <thead><tr>{counts.map(({ label }) => <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody><tr>{counts.map(({ label, count }) => <td key={label}>{count}次</td>)}</tr></tbody>
         </table>}
-        <p className="chat-caution">基于 {statistics?.sample_size} 期已核实样本。AI 回答可能有误，历史统计不能提高中奖概率。</p>
+        <p className="chat-caution">{!historyResult && '基于 ' + statistics?.sample_size + ' 期已核实样本。'}AI 回答可能有误，历史统计不能提高中奖概率。</p>
       </> : <p>{ticket && !turn.localRank && (constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')) + '。'}{answer}</p>}
       {live && (ticket || tickets) && <TicketFacts tickets={ticket ? [ticket] : tickets!} stats={statistics} />}
       {ticket && <>
@@ -169,7 +182,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         </div>}
         {comparing && <p role="status">{compareTickets(props.saved, ticket)}</p>}
       </>}
-      {statistics && (asking || instruction.action === 'analyze') && <FrequenciesTable stats={statistics} />}
+      {!historyResult && statistics && (asking || instruction.action === 'analyze') && <FrequenciesTable stats={statistics} />}
     </div>
   </article>
 }
@@ -251,7 +264,8 @@ export function AssistantChat(props: Props) {
           </div>
           <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' &&
             (props.agent ? '请求 DeepSeek 按用量计费。生成一注后可追问「为什么这么选？」' : '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」')}</p>
-          <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和本机统计不存档。'}</p>
+          {props.agent && <p>比较后可问「让 AI 解读一下」，再问「那蓝球呢？」。每次解读前会确认范围和费用。</p>}
+          <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和免费统计不存档。'}</p>
           {props.navigation && <p>想看之前的号码，可以问「刚才那组第二注的蓝球是多少？」。本机回看不计费。</p>}
         </div>}
         {!live && !props.archived?.length && <div className="chat-welcome">
@@ -285,6 +299,7 @@ export function AssistantChat(props: Props) {
           <strong>{props.remaining}</strong>{props.reload}
           {props.agent}
           {props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
+          props.historyPreview ? <div className="agent-preview">AI 历史分析 · 确认后计费</div> :
           props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&
             <div className="agent-preview">{props.batchPreview ? props.batchPreview + ' 注 · 确认后请求 1 次' :
               props.strategyPreview ? '本机策略 · 不计次数' : '本机统计 · 不计次数'}</div> :

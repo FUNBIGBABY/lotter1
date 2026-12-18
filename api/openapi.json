@@ -1135,6 +1135,40 @@
         "title": "HistoryDeleteResult",
         "type": "object"
       },
+      "HistoryDraw": {
+        "additionalProperties": false,
+        "properties": {
+          "blue": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Blue",
+            "type": "integer"
+          },
+          "code": {
+            "pattern": "^[0-9]+$",
+            "title": "Code",
+            "type": "string"
+          },
+          "reds": {
+            "items": {
+              "maximum": 33.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "title": "Reds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "reds",
+          "blue"
+        ],
+        "title": "HistoryDraw",
+        "type": "object"
+      },
       "HistoryIssue": {
         "additionalProperties": false,
         "properties": {
@@ -1160,6 +1194,286 @@
           "count"
         ],
         "title": "HistoryIssue",
+        "type": "object"
+      },
+      "HistoryQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "enum": [
+              "red",
+              "blue",
+              "both"
+            ],
+            "title": "Color",
+            "type": "string"
+          },
+          "metric": {
+            "enum": [
+              "frequency",
+              "omission",
+              "repeat",
+              "overview",
+              "draws"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "maximum": 33.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          }
+        },
+        "required": [
+          "metric",
+          "color",
+          "number",
+          "baseline"
+        ],
+        "title": "HistoryQuery",
+        "type": "object"
+      },
+      "HistoryRange": {
+        "additionalProperties": false,
+        "properties": {
+          "from_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "From Issue",
+            "type": "string"
+          },
+          "to_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "To Issue",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_issue",
+          "to_issue"
+        ],
+        "title": "HistoryRange",
+        "type": "object"
+      },
+      "HistoryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "boundary_gap": {
+            "title": "Boundary Gap",
+            "type": "boolean"
+          },
+          "fallback": {
+            "title": "Fallback",
+            "type": "boolean"
+          },
+          "query": {
+            "$ref": "#/components/schemas/HistoryQuery"
+          },
+          "recent": {
+            "$ref": "#/components/schemas/HistoryWindow"
+          },
+          "requests": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Requests",
+            "type": "integer"
+          },
+          "tools": {
+            "items": {
+              "enum": [
+                "get_draws",
+                "get_statistics",
+                "compare_periods"
+              ],
+              "type": "string"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "query",
+          "recent",
+          "baseline",
+          "boundary_gap",
+          "tools",
+          "requests",
+          "fallback"
+        ],
+        "title": "HistoryResult",
+        "type": "object"
+      },
+      "HistoryWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "blue_counts": {
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 16,
+            "minItems": 16,
+            "title": "Blue Counts",
+            "type": "array"
+          },
+          "blue_omissions": {
+            "items": {
+              "anyOf": [
+                {
+                  "maximum": 100.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxItems": 16,
+            "minItems": 16,
+            "title": "Blue Omissions",
+            "type": "array"
+          },
+          "blue_repeat": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Blue Repeat",
+            "type": "integer"
+          },
+          "comparable": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Comparable",
+            "type": "integer"
+          },
+          "draws": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryDraw"
+            },
+            "maxItems": 5,
+            "title": "Draws",
+            "type": "array"
+          },
+          "from_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "From Issue",
+            "type": "string"
+          },
+          "gaps": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Gaps",
+            "type": "integer"
+          },
+          "red_counts": {
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 33,
+            "minItems": 33,
+            "title": "Red Counts",
+            "type": "array"
+          },
+          "red_omissions": {
+            "items": {
+              "anyOf": [
+                {
+                  "maximum": 100.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxItems": 33,
+            "minItems": 33,
+            "title": "Red Omissions",
+            "type": "array"
+          },
+          "red_repeat": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Red Repeat",
+            "type": "integer"
+          },
+          "skipped": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "suffix": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Suffix",
+            "type": "integer"
+          },
+          "to_issue": {
+            "pattern": "^[0-9]+$",
+            "title": "To Issue",
+            "type": "string"
+          },
+          "verified": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_issue",
+          "to_issue",
+          "verified",
+          "skipped",
+          "gaps",
+          "suffix",
+          "red_counts",
+          "blue_counts",
+          "red_omissions",
+          "blue_omissions",
+          "red_repeat",
+          "blue_repeat",
+          "comparable",
+          "draws"
+        ],
+        "title": "HistoryWindow",
         "type": "object"
       },
       "ImportAnalysis": {
@@ -2667,7 +2981,7 @@
                 "type": "null"
               }
             ],
-            "description": "仅 ask 确认发送本次红球形态汇总时为 true",
+            "description": "仅 ask 确认本次统计汇总或指定历史查询的外发范围时为 true",
             "title": "Analysis Consent"
           },
           "context_id": {
@@ -2733,6 +3047,17 @@
             "minimum": 1.0,
             "title": "Generation",
             "type": "integer"
+          },
+          "history_query": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryQuery"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本次授权的历史指标和可选对照范围。主段使用 from_issue 和 to_issue"
           },
           "issue": {
             "pattern": "^[0-9]+$",
@@ -2893,6 +3218,16 @@
             "minimum": 1.0,
             "title": "Generation",
             "type": "integer"
+          },
+          "history_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "issue": {
             "pattern": "^[0-9]+$",

@@ -3,10 +3,11 @@ import { interpret, type Instruction } from './assistantCommands'
 import { inheritedDraft, type assistantContext } from './assistantContext'
 import { followQuestion, isBallEdit, type Follow, type Reference } from './assistantFollow'
 import { toolInstruction } from './assistantTools'
+import { historyFollowUp, historyRoute, localHistoryOnly, type HistoryRequest } from './historyQuery'
 import type { Draw } from './draw'
 import { asksForInterpretation, continueLocal, continuesAnalysis, recentVerifiedRows } from './liveAnalysis'
 import { periodComparison, type PeriodComparison } from './periodComparison'
-import type { Draft } from './picker'
+import { createHistory, type Draft } from './picker'
 import { preferenceIntent, type Intent } from './preferences'
 import { rankedPick, type RankedPick } from './rankedPick'
 import { strategyIntent, type StrategyIntent } from './strategyIntent'
@@ -21,7 +22,7 @@ type Context = ReturnType<typeof assistantContext> & {
   all: readonly Draw[]
   saved: readonly Ticket[]
   selected?: Reference | null
-  tools?: { previousCode: string | null; explained?: Reference }
+  tools?: { previousCode: string | null; explained?: Reference; history?: HistoryRequest | null }
   recent?: { local?: TrendQuery; periods?: PeriodComparison; reference?: Reference }
 }
 
@@ -80,8 +81,28 @@ export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   const editing = live && deepseek && isBallEdit(text)
   const batch = live && line ? batchInstruction(text, draft, deepseek) : undefined
   if (live && deepseek && ctx.tools) {
+    if (localHistoryOnly(line)) {
+      const comparison = periodComparison(text, all, recent?.periods)
+      if (comparison !== undefined) return { kind: 'comparison', value: comparison }
+      const local = trendQuery(text, { history, all, current: toTicket(draft.pick), previous: ctx.previous,
+        saved: ctx.saved, selected: selected?.candidate, recentRows: recentVerifiedRows })
+      return { kind: 'lookup', value: local ?? '未发送给 AI。请写明要在本机查询的期数和指标。' }
+    }
     const tool = toolInstruction(text, { ...ctx, ...ctx.tools }, batch !== undefined)
     if (tool !== undefined) return { kind: 'instruction', value: tool }
+    if (!batch && !editing && !repeat) {
+      if (selected === undefined && ctx.tools.history === null && historyFollowUp(text)) {
+        return { kind: 'instruction', value: '开奖数据已变化，请重新指定要分析的期数。' }
+      }
+      const previousHistory = selected === undefined ? ctx.tools.history ?? recent?.periods : undefined
+      const query = historyRoute(text, history, all, previousHistory, selected === undefined ? recent?.local : undefined)
+      if (query !== undefined) {
+        if (selected) return { kind: 'instruction', value: '历史分析不引用其他答复，请先取消引用。' }
+        return { kind: 'instruction', value: typeof query === 'string' ? query : {
+          action: 'ask', label: text.trim(), draft: createHistory().present, historyRequest: query,
+        } }
+      }
+    }
   }
   if ((repeat || editing) && batch !== undefined) {
     return { kind: 'instruction', value: '追问暂时只支持一注。生成多注请单独写明条件。' }

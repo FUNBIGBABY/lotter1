@@ -77,16 +77,19 @@ class ProviderAdapter:
         self._output_limit = max_output_tokens
 
     async def generate(self, context: SuggestionContext) -> object:
-        body = _request(context)
         mode = context.agent_mode
         if (mode is None) != (context.task_id is None):
             raise Declined(report_reason="INPUT_LIMIT")
-        if context.tool_plan is not None:
-            from .agent_engine import run_task
+        if context.tool_plan or context.history_plan:
             agent_turn = getattr(self._send, "agent_turn", None)
             if not callable(agent_turn):
                 raise Declined(report_reason="INPUT_LIMIT")
-            return await run_task(context, agent_turn, body)
+            if context.history_plan:
+                from .history_engine import run_history
+                return await run_history(context, agent_turn)
+            from .agent_engine import run_task
+            return await run_task(context, agent_turn, _request(context))
+        body = _request(context)
         if mode is None:
             if len(body) > (self._question_limit if context.action == "ask" else self._input_limit):
                 raise Declined(report_reason="INPUT_LIMIT")

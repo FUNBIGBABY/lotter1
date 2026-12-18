@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI06 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI07 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI07 历史查询](#ai07)**　个人版支持只读历史工具。除用户确认逐期解读以外，本轮仅回传获准的统计字段。免费查询不走会话提问接口。
 
 **[AI06 方案版本](#ai06)**　个人版会话的含号码答复新增可选 `plan`，支持查找旧版并明确选择引用。纯回看不调用模型。
 
@@ -335,6 +337,27 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai07"></a>
+## 已核实历史和两段解读
+
+个人版金额预算启用时，沿用 `POST /api/v1/me/conversations/suggest`。本次 `suggestion` 使用 `action=ask`、空试选、问题原文、当前开奖版本、`agent_mode` 和三项确认，主段为 `from_issue` 至 `to_issue`。可选 `history_query` 形如以下对象。
+
+```json
+{
+  "metric": "frequency",
+  "color": "red",
+  "number": null,
+  "baseline": { "from_issue": "2026106", "to_issue": "2026125" }
+}
+```
+
+- `color` 取 `red`、`blue` 或 `both`。仅频次和遗漏可指定一个同色号码。`baseline` 为空时只看主段，否则须为紧邻主段之前的区间或同末期且包含主段的长区间。所有期号按当前快照最近 100 期定位。不可合并选号工具、候选、引用、改号、偏好或多注请求。
+- 首次只发送本次问题、主段和对照段边界、指标、球色及可选单号，提供一个匹配的函数声明。模型必须按确认值调用一次。禁止扩大范围、附加参数、重复调用或跨任务选择工具。
+- 单段 `get_statistics` 和双段 `compare_periods` 接受 `metric`、`color` 及已指定的 `number`。只返回对应的 `frequency` 次数、`omission` 遗漏、`repeat` 有重号的相邻期对数或 `overview` 三项汇总，附核实和缺口情况。单号只返回该号的数据。重号要求每段至少有一对可比期次。`draws` 对应无参数的 `get_draws`，仅支持单段、完整红蓝球和至多 5 期已核实号码。
+- 快速模式一次请求。智能和深度分析可回传工具结果，再请求一次纯文字解读。每次出站前复核任务与费用。首步越权拒绝交付。仅解读失败、未获后续预算或快速模式时，保留本机结果并标注 `fallback=true`。停止、会话失效或开奖变化会阻止交付。
+- `result.history_result` 保存 `query`、`recent`、可空 `baseline`、`boundary_gap`、`tools`、实际 `requests` 和 `fallback`。各段含核实数、跳过数、断档数、末尾连续核实数、按号码顺序的频次及遗漏、重号和相邻期对数。仅逐期查询返回非空 `draws`。普通历史保留这份本机快照，去除请求端授权及原问题。没有选号方案或签名引用。追问重新确认查询，服务端按最新版本重新核算。
+- [离线接口测试](./tests/test_history_engine.py)拦截外发并使用临时账本。个人版前端构建后，运行 `python -m tests.check_live_questions --history --pg-bin <目录> --browser chrome` 或将浏览器换成 `webkit`。两者均使用临时数据库与模拟模型。
 
 <a id="ai06"></a>
 ## 会话组、注和版本

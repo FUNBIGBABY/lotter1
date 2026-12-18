@@ -170,6 +170,9 @@ class AssistantService:
                 required = required_task(data.message, bool(data.reference and data.reference.candidate))
                 if required and required != data.tool_task:
                     raise ApiError(422, "INVALID_QUERY", "请核对本次工具范围并重新确认")
+                if data.history_query:
+                    from .history_tools import build_history
+                    return replace(ctx, task_id=str(key), history_plan=build_history(view, data))
                 if data.tool_task:
                     plan = build_plan(view, data, ctx)
             return replace(ctx, task_id=str(key), tool_plan=plan)
@@ -193,7 +196,7 @@ class AssistantService:
                 from .agent_modes import disconnected
 
                 async def stopped():
-                    if data.tool_task:
+                    if data.tool_task or data.history_query:
                         # Check the login, thread, cutoff and snapshot again
                         # before each outbound step, including after lock waits.
                         require_enabled()
@@ -216,7 +219,12 @@ class AssistantService:
                 # settle it, but withhold the card and ordinary history.
                 raise ApiError(409, "REQUEST_STOPPED", "本次请求已停止，已发送的请求可能计费")
             receipt = None
-            if data.tool_task:
+            history = None
+            if data.history_query:
+                from .history_engine import checked_history
+                explanation, history = checked_history(context, raw)
+                picks = None
+            elif data.tool_task:
                 from .agent_engine import checked_delivery
                 picks, explanation, receipt = checked_delivery(context, raw)
             else:
@@ -234,7 +242,7 @@ class AssistantService:
                 draft_version=data.draft_version, action=data.action, simulated=not live,
                 statistics=context.frequencies(), candidate=None if isinstance(picks, list) else picks,
                 candidates=picks if isinstance(picks, list) else None,
-                explanation=explanation, tool_result=receipt,
+                explanation=explanation, tool_result=receipt, history_result=history,
             )
             state = "success"
         except Unbilled:

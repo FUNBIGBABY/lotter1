@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
@@ -9,6 +9,7 @@ import { usePlanReview, type ReadPlans } from './PlanReview'
 import { questionHistory } from '../domain/assistantQuestion'
 import { enoughCombinations, insufficient } from '../domain/assistantBatch'
 import { liveQuestionRows } from '../domain/liveAnalysis'
+import { historyContext } from '../domain/historyContext'
 import { routeAssistant } from '../domain/assistantIntent'
 import { complete, digits } from '../domain/chart'
 import type { Draw } from '../domain/draw'
@@ -184,7 +185,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   ])
   useLayoutEffect(() => { if (blocked) setDirect(null) }, [blocked])
   function allowDirect(instruction: Instruction) {
-    return personal && open && deepseek && !instruction.tool && !instruction.count && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
+    return personal && open && deepseek && !instruction.tool && !instruction.historyRequest &&
+      !instruction.count && !instruction.follow && !instruction.birthday && !instruction.fromPreference &&
       session?.memoryVersion == null && !authorized && !session?.memoryUnavailable
   }
   const filled = complete(draft.pick)
@@ -242,9 +244,13 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (recalled && selected !== recalled.reference) setRecalled(undefined)
   }, [recalled, selected])
   const recent = turns.at(-1) ?? session?.archived.at(-1)
+  const previousHistory = useMemo(() => recent && 'historyResult' in recent && recent.historyResult
+    ? historyContext(recent, { issue, generation }, props.allHistory) ?? null : undefined,
+  [recent, issue, generation, props.allHistory])
   const route = routeAssistant(text, {
     tools: spending ? {
       previousCode: props.previousCode,
+      history: previousHistory,
       explained: recent && 'instruction' in recent && recent.toolResult?.task === 'explain_ticket'
         ? recent.instruction.follow?.reference : undefined,
     } : undefined,
@@ -364,7 +370,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek') {
     if (sender.current || paused || review.busy) return
     review.dismiss()
-    const { action, label, follow, tool } = instruction
+    const { action, label, follow, tool, historyRequest } = instruction
     const version = revision.current
     if (!history.length || history[0].code !== fromIssue || history.at(-1)?.code !== toIssue) {
       return setNotice('走势范围已变化，请重新选择。')
@@ -373,9 +379,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (follow && (!deepseek || !available.has(follow.reference))) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
-    const rows = !asking && !instruction.count ? history : live
+    const rows = historyRequest?.rows ?? (!asking && !instruction.count ? history : live
       ? liveQuestionRows(label, history, props.allHistory, follow?.reference, tool?.task === 'avoid_previous')
-      : questionHistory(label, history, follow?.reference)
+      : questionHistory(label, history, follow?.reference))
     if (typeof rows === 'string') return setNotice(rows)
     const first = rows[0].code, last = rows.at(-1)!.code
     const context = { instruction, version, range: first + ' – ' + last,
@@ -396,7 +402,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (error) return setNotice(error)
     if (direct === action && allowDirect(instruction)) consent = 'deepseek'
     if (deepseek && !consent) {
-      if (tool) setDirect(null)
+      if (tool || historyRequest) setDirect(null)
       setConfirmation({ instruction, typed, guestHint, quota, version, range: context.range, rows,
         verified: rows.filter(row => row.resultState === 'verified').length })
       return
@@ -410,7 +416,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     try {
       const result = await requestSuggestion({ issue, generation, fromIssue: first, toIssue: last, draft: instruction.draft },
         version, action, {
-          quota, consent, agentMode, tool, count: instruction.count, question: asking ? label : undefined,
+          quota, consent, agentMode, tool, historyRequest, count: instruction.count, question: asking ? label : undefined,
           contextId: deepseek && (!session || session.temporary) ? contextId : undefined,
           follow, referenceConsent: follow && consent ? true : undefined,
         },
@@ -427,6 +433,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
+        ...(result.historyResult && { historyResult: result.historyResult, historySnapshot: { issue, generation } }),
         statistics: result.statistics, toolResult: result.toolResult, plan: result.plan }])
     } catch (error) {
       setDirect(null)
@@ -519,6 +526,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       generation={generation} archived={session?.archived} navigation={session?.navigation(sending || strategies.busy)}
       strategies={strategies} strategyPreview={route.kind === 'strategy'}
       batchPreview={preview?.count}
+      historyPreview={!!preview?.historyRequest}
       allHistory={props.allHistory} localPreview={localQuery && typeof route.value === 'object'}
       onStats={() => localResult('查看当前范围的走势统计', { kind: 'overview', rows: history })}
       onCheck={ticket => localResult('这注号码在历史上出现过吗？', {

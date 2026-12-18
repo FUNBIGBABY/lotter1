@@ -157,6 +157,37 @@ async def tools_response(request: httpx.Request) -> httpx.Response:
     })
 
 
+async def history_response(request: httpx.Request) -> httpx.Response:
+    payload = json.loads(request.content)
+    messages = payload["messages"]
+    scope = json.loads(messages[1]["content"])
+    assert set(scope) == {"question", "metric", "color", "number", "recent", "baseline"}
+    assert set(scope["recent"]) == {"from_issue", "to_issue"}
+    draws = scope["metric"] == "draws"
+    name = "get_draws" if draws else "compare_periods" if scope["baseline"] else "get_statistics"
+    if len(messages) == 2:
+        tool, = payload["tools"]
+        assert tool["function"]["name"] == name
+        args = {} if draws else {k: scope[k] for k in ("metric", "color", "number") if scope[k] is not None}
+        call = dict(index=0, type="function", id="sample", function=dict(name=name, arguments=json.dumps(args)))
+        message = dict(role="assistant", content=None, tool_calls=[call])
+        finish = "tool_calls"
+    else:
+        assert len(messages) == 4 and "tools" not in payload and messages[-1]["tool_call_id"] == "sample"
+        result = json.loads(messages[-1]["content"])
+        assert bool(result.get("baseline")) == bool(scope["baseline"])
+        assert ("draws" in result["recent"]) == draws
+        if scope["number"]:
+            assert isinstance(result["recent"]["red_omissions"], int)
+        if scope["color"] == "blue":
+            assert "red_counts" not in result["recent"]
+        answer = "红球 08 必出" if scope["metric"] == "repeat" else "只看已核实的开奖，样本有限，不能预测下一期。"
+        message = dict(role="assistant", content=json.dumps(dict(answer=answer)))
+        finish = "stop"
+    return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason=finish)],
+                                        usage=dict(prompt_tokens=600, completion_tokens=100)))
+
+
 async def plan_response(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     assert not any(name in str(payload) for name in ("set_id", "ticket_ids", "parent_revision", "token':"))
@@ -186,19 +217,22 @@ def main():
     mode.add_argument("--agent", action="store_true", help="Exercise AI04 modes and spending")
     mode.add_argument("--tools", action="store_true", help="Exercise AI05 ticket tools and read-only follow-ups")
     mode.add_argument("--plans", action="store_true", help="Exercise AI06 plan history and read-only recall")
+    mode.add_argument("--history", action="store_true", help="Exercise AI07 read-only history and sample follow-ups")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
     work = API / "var"
     work.mkdir(exist_ok=True)
     provider = plan_response if args.plans else tools_response if args.tools else agent_response if args.agent else respond
+    if args.history:
+        provider = history_response
     with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(provider):
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            assistant = personal_assistant(False, provider_fixture=True, live=args.agent or args.tools or args.plans)
+            assistant = personal_assistant(False, provider_fixture=True, live=args.agent or args.tools or args.plans or args.history)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
             marker = secrets.token_hex(16)
@@ -216,10 +250,14 @@ def main():
                     script = "scripts/check-agent-tools.mjs"
                 if args.plans:
                     script = "scripts/check-agent-memory.mjs"
+                if args.history:
+                    script = "scripts/check-agent-history.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            if args.plans:
+            if args.history:
+                assert budget["attempts"] == budget["success"] == 20
+            elif args.plans:
                 assert budget["attempts"] == budget["success"] == 12
             elif args.tools:
                 assert budget["attempts"] == budget["success"] == 14

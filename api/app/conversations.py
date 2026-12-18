@@ -142,7 +142,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             snapshot = await run_in_threadpool(preferences.state, request.state.request_id, guard,
                                                expected=body.memory_version)
             suggestion, memory = apply_preferences(suggestion, snapshot.version, snapshot.items, body.confirm_locked)
-        before_generate = plan_guard if suggestion.tool_task or parent else recheck if key else None
+        before_generate = plan_guard if suggestion.tool_task or suggestion.history_query or parent else recheck if key else None
         async with service.suggest(request, suggestion, subject, idempotency_key,
                                    before_generate=before_generate, scope=scope) as result:
             if body.mode == "ordinary":

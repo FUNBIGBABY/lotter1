@@ -913,6 +913,15 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** HistoryDraw */
+        HistoryDraw: {
+            /** Blue */
+            blue: number;
+            /** Code */
+            code: string;
+            /** Reds */
+            reds: number[];
+        };
         /** HistoryIssue */
         HistoryIssue: {
             /** Code */
@@ -924,6 +933,77 @@ export interface components {
              * Format: date
              */
             draw_date: string;
+        };
+        /** HistoryQuery */
+        HistoryQuery: {
+            baseline: components["schemas"]["HistoryRange"] | null;
+            /**
+             * Color
+             * @enum {string}
+             */
+            color: "red" | "blue" | "both";
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "frequency" | "omission" | "repeat" | "overview" | "draws";
+            /** Number */
+            number: number | null;
+        };
+        /** HistoryRange */
+        HistoryRange: {
+            /** From Issue */
+            from_issue: string;
+            /** To Issue */
+            to_issue: string;
+        };
+        /** HistoryResult */
+        HistoryResult: {
+            baseline: components["schemas"]["HistoryWindow"] | null;
+            /** Boundary Gap */
+            boundary_gap: boolean;
+            /** Fallback */
+            fallback: boolean;
+            query: components["schemas"]["HistoryQuery"];
+            recent: components["schemas"]["HistoryWindow"];
+            /**
+             * Requests
+             * @enum {integer}
+             */
+            requests: 1 | 2;
+            /** Tools */
+            tools: ("get_draws" | "get_statistics" | "compare_periods")[];
+        };
+        /** HistoryWindow */
+        HistoryWindow: {
+            /** Blue Counts */
+            blue_counts: number[];
+            /** Blue Omissions */
+            blue_omissions: (number | null)[];
+            /** Blue Repeat */
+            blue_repeat: number;
+            /** Comparable */
+            comparable: number;
+            /** Draws */
+            draws: components["schemas"]["HistoryDraw"][];
+            /** From Issue */
+            from_issue: string;
+            /** Gaps */
+            gaps: number;
+            /** Red Counts */
+            red_counts: number[];
+            /** Red Omissions */
+            red_omissions: (number | null)[];
+            /** Red Repeat */
+            red_repeat: number;
+            /** Skipped */
+            skipped: number;
+            /** Suffix */
+            suffix: number;
+            /** To Issue */
+            to_issue: string;
+            /** Verified */
+            verified: number;
         };
         /** ImportAnalysis */
         ImportAnalysis: {
@@ -1454,7 +1534,7 @@ export interface components {
             agent_mode?: ("quick" | "smart" | "deep") | null;
             /**
              * Analysis Consent
-             * @description 仅 ask 确认发送本次红球形态汇总时为 true
+             * @description 仅 ask 确认本次统计汇总或指定历史查询的外发范围时为 true
              */
             analysis_consent?: true | null;
             /**
@@ -1475,6 +1555,8 @@ export interface components {
             from_issue: string;
             /** Generation */
             generation: number;
+            /** @description 本次授权的历史指标和可选对照范围。主段使用 from_issue 和 to_issue */
+            history_query?: components["schemas"]["HistoryQuery"] | null;
             /** Issue */
             issue: string;
             /**
@@ -1533,6 +1615,7 @@ export interface components {
             from_issue: string;
             /** Generation */
             generation: number;
+            history_result?: components["schemas"]["HistoryResult"] | null;
             /** Issue */
             issue: string;
             plan?: components["schemas"]["PlanIdentity"] | null;
