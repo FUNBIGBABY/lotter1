@@ -133,7 +133,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     ...(asking && assistantSource === 'snapshot' && { bounds: { from: from_issue, to: to_issue } }),
     memory: memory ? memoryNote(memory, result.candidates ?? result.candidate) : undefined,
     simulated: result.simulated, answer: explanation,
-    statistics: action === 'analyze' || asking ? result.statistics : undefined,
+    statistics: result.statistics,
   }
 }
 

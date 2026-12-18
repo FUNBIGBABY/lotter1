@@ -70,6 +70,48 @@ async function check(mobile) {
     await field.fill(text)
     await button(chat, '发送指令').click()
   }
+  async function checkFacts(panel, { candidates, statistics }) {
+    // Independent of the app's ranking code. synthetic_pages fixes six reds and
+    // cycles blue 01..16 through 100 verified draws, ending on 04.
+    const size = statistics.sample_size
+    const blues = Array(16).fill(0)
+    for (let i = 100 - size; i < 100; i++) blues[i % 16]++
+    const summary = panel.locator('summary')
+    await expect(summary).toHaveText('逐注核算 · 共 ' + candidates.length + ' 注')
+    await expect(panel).toHaveJSProperty('open', false)
+    await summary.click()
+    const facts = panel.locator('.ticket-fact-row')
+    await expect(facts).toHaveCount(candidates.length)
+    await expect(facts.first()).toBeVisible()
+    await expect(panel).toContainText('本次 ' + size + ' 期')
+    for (const [i, { reds, blue }] of candidates.entries()) {
+      const row = facts.nth(i)
+      const odd = reds.filter(n => n % 2 === 1).length
+      const small = reds.filter(n => n <= 16).length
+      const zones = [0, 11, 22].map(low => reds.filter(n => n > low && n <= low + 11).length)
+      await expect(row.locator('h4')).toHaveText('第 ' + (i + 1) + ' 注')
+      await expect(row.locator('.ticket-metrics dd')).toHaveText([
+        String(reds.reduce((a, b) => a + b)), String(reds[5] - reds[0]),
+        odd + ':' + (6 - odd), small + ':' + (6 - small), zones.join(':'),
+      ])
+      const hits = reds.map(n => [1, 4, 5, 10, 12, 33].includes(n))
+      const count = blues[blue - 1]
+      const rank = 1 + blues.filter(n => n > count).length
+      const table = row.locator('table')
+      await expect(table.locator('thead th')).toHaveText(['球号', ...padded(reds).map(n => '红' + n), '蓝' + padded([blue])[0]])
+      await expect(table.locator('tbody td')).toHaveText([
+        ...hits.map(hit => hit ? String(size) : '0'), String(count),
+        ...hits.map(hit => hit ? '1' : '7'), String(rank),
+      ])
+    }
+    if (size === 20) {
+      await expect(facts.locator('.ticket-groups dd')).toHaveText(['无', '06、16', '无', '02、32', '04、05', '无'])
+    }
+    await noOverflow(panel)
+    await noOverflow(chat.locator('.chat-log'))
+    await summary.click()
+    await expect(facts.first()).toBeHidden()
+  }
   async function learn() {
     await button(chat, '偏好记忆').click()
     const toggle = prefs.getByRole('switch', { name: '长期偏好记忆' })
@@ -122,6 +164,7 @@ async function check(mobile) {
     for (const [i, { reds, blue }] of result.candidates.entries()) {
       await expect(tickets.nth(i).locator('.ball')).toHaveText(padded([...reds, blue]))
     }
+    await checkFacts(chat.getByTestId('ticket-facts').last(), result)
     await noOverflow(batch)
     await noOverflow(chat.locator('.chat-log'))
     await expect(chat).toContainText(remaining())
@@ -242,6 +285,10 @@ async function check(mobile) {
     }
     await expect(groups).toHaveCount(2)
     await expect(groups.locator('.batch-ticket')).toHaveCount(6)
+    await expect(chat.getByTestId('ticket-facts')).toHaveCount(2)
+    for (const [i, reply] of [first, second].entries()) {
+      await checkFacts(chat.getByTestId('ticket-facts').nth(i), reply.result)
+    }
     await expect(chat).toContainText('喜欢红球 08')
     await button(chat, '关闭助手').click()
     await expect(saved).toHaveCount(3)

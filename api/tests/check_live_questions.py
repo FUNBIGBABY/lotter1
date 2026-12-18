@@ -20,6 +20,8 @@ from tests.serve_live import PUBLIC, synthetic_pages
 from tests.serve_personal import make_site, personal_assistant, running_site
 
 PICK = "请根据最近20期中奖球预测最有可能的一注球"
+BAD_RATIO = "帮我选一注，让红球有3个奇数3个偶数，和值95到105，别有连号。"
+WRONG = dict(answer="参考搭配", candidate=dict(reds=[5, 9, 14, 18, 25, 31], blue=7))
 WITH_RULES = "根据最近20期，保留红球01，排除蓝球05，给我一注"
 REPEAT = "再来一注，同样的要求"
 CORRECTION = "我说错了，红球不是01，是18，别的都不变"
@@ -27,6 +29,7 @@ EXPAND = "那换成近30期呢？"
 EXPLAIN = "再详细解释一下"
 FIRST = dict(answer="给你一注参考，历史样本不能预测下期开奖。",
              candidate=dict(reds=[1, 4, 5, 10, 12, 33], blue=2))
+FIRST_CHECKED = dict(FIRST, answer="本注红球和值 65，跨度 32，奇偶 3:3。所选 20 期内，蓝球 02 开出 2 次，按次数从多到少排第 1。")
 SECOND = dict(answer="这段已核实样本的红球平均和值为65，平均跨度为32。", candidate=None)
 THIRD = dict(answer="跨度用最大红球号减去最小红球号，和值则是六个红球号的总和。", candidate=None)
 CORRECTED = dict(answer="已将红球01换成18，其余号码不变。",
@@ -43,10 +46,11 @@ def respond(request: httpx.Request) -> httpx.Response:
     question = body["question"]
     size, previous, answer = {
         PICK: (20, None, FIRST),
+        BAD_RATIO: (10, None, WRONG),
         WITH_RULES: (20, None, FIRST),
-        REPEAT: (20, FIRST, REPEATED),
-        CORRECTION: (20, FIRST, CORRECTED),
-        EXPAND: (30, FIRST, SECOND),
+        REPEAT: (20, FIRST_CHECKED, REPEATED),
+        CORRECTION: (20, FIRST_CHECKED, CORRECTED),
+        EXPAND: (30, FIRST_CHECKED, SECOND),
         EXPLAIN: (30, SECOND, THIRD),
     }[question]
     fields = {"action", "question", "statistics", "analysis", "variant",
@@ -115,7 +119,7 @@ def main():
                 subprocess.run(["node", "scripts/check-live-questions.mjs", args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            assert budget["success"] == budget["attempts"] == 12
+            assert budget["success"] == 12 and budget["attempts"] == 14
 
 
 if __name__ == "__main__":

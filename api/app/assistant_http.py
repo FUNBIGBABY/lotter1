@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, Request, Response
 from pydantic import AwareDatetime, Field
 from starlette.concurrency import run_in_threadpool
 
-from .assistant_models import SuggestionInput, SuggestionResult, check_current, checked_candidate, explain, prepare
+from .assistant_models import SuggestionInput, SuggestionResult, check_current, checked_candidate, explain, explain_picks, prepare
 from .assistant_quota import QuotaService, unavailable
 from .assistant_references import ReplySigner
 from .assistant_runtime import AssistantRuntime, Unbilled
@@ -134,13 +134,17 @@ class AssistantService:
             # A cutoff can move the active issue without a generation change.
             await run_in_threadpool(lambda: check_current(load()[0], data))
             require_enabled()
+            if data.action == "ask" and (context.analysis or context.count) and picks and getattr(request.state, "live_personal", False):
+                explanation = explain_picks(context, picks)
+            else:
+                explanation = raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live)
             result = SuggestionResult(
                 request_id=request.state.request_id, source=self.source, generation=data.generation,
                 issue=data.issue, from_issue=data.from_issue, to_issue=data.to_issue,
                 draft_version=data.draft_version, action=data.action, simulated=not live,
                 statistics=context.frequencies(), candidate=None if isinstance(picks, list) else picks,
                 candidates=picks if isinstance(picks, list) else None,
-                explanation=raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live),
+                explanation=explanation,
             )
             state = "success"
         except Unbilled:

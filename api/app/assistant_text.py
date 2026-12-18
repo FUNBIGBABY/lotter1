@@ -4,6 +4,8 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING
 
+from .ticket_facts import ticket_facts
+
 if TYPE_CHECKING:
     from .assistant_analysis import DrawAnalysis
     from .assistant_models import Candidate, DrawFrequencies
@@ -188,6 +190,12 @@ _TARGET = re.compile(
     rf"(?P<history>历史|样本|统计|({_COUNT})期)|(?P<old>原注|上一?[注组]|之前的号码|原号码|更换前|调整前)"
     r"|(?P<new>这[一]?[注组]|本注|候选|新号码|新注|更换后|调整后)"
 )
+_SPOKEN_PARITY = re.compile(r"(?<!\d)([0-6零一二两三四五六])个?([奇偶单双])数?[和、,]?([0-6零一二两三四五六])个?([奇偶单双])数?")
+_BALL_PAIR = re.compile(r"(?<!\d)(\d{1,2})号?[、和与及-](?:红球)?(\d{1,2})号?(?:是|为|构成|形成|组成)(?:一对)?(连号|同尾)")
+_TICKET_GROUP = re.compile(r"(没有|无|有|含有)(连号|同尾)(?!期|的期|的概率)")
+_FREQUENCY_RANK = re.compile(
+    rf"(红球|蓝球)(\d{{1,2}})号?(?:按?(?:开出次数|频次|次数))?(?:并列)?排[名在]?第({_COUNT})"
+)
 _ITEM = r"(?:红球|蓝球)?\d{1,2}号?"
 _GROUP = re.compile(rf"(?<!\d){_ITEM}(?:[、/,和与及]{_ITEM})*(?!\d)")
 _GROUP_COUNT = re.compile(
@@ -296,14 +304,36 @@ def validate_analysis(text: str, stats: "DrawFrequencies", data: "DrawAnalysis",
         values = (int(a), int(b), int(c)) if c else (int(a), int(b))
         odd_even, small_large, zones = data.odd_even, data.small_large, data.zones
         if ticket := ticket_at(match.start(), six_balls=sum(values) == 6):
-            reds = ticket.reds
-            odd = sum(ball % 2 for ball in reds)
-            small = sum(ball <= 16 for ball in reds)
-            odd_even, small_large = (odd, 6 - odd), (small, 6 - small)
-            zones = tuple(sum((ball - 1) // 11 == i for ball in reds) for i in range(3))
+            facts = ticket_facts(ticket)
+            odd_even, small_large, zones = facts.odd_even, facts.small_large, facts.zones
         actual = {
             "奇偶": odd_even, "单双": odd_even, "偶奇": odd_even[::-1],
             "大小": small_large[::-1], "小大": small_large, "三区": zones, "3区": zones,
         }[name]
         check(len(actual) == len(values) and sum(values) > 0 and all(
             a * sum(values) == b * sum(actual) for a, b in zip(actual, values)))
+    # A text-only follow-up can still make a claim about a signed ticket.
+    # Leave historical observations and hypothetical changes alone.
+    for pattern in (_SPOKEN_PARITY, _BALL_PAIR, _TICKET_GROUP):
+        for match in pattern.finditer(compact):
+            ticket = ticket_at(match.start())
+            clause = re.split(r"[,。!?;]", compact[:match.start()])[-1]
+            if not ticket or re.search("不|没|如果|若|想要|可以|建议|改成|换成|要求|避免|未必|是否", clause):
+                continue
+            if pattern is _SPOKEN_PARITY:
+                a, left, b, right = match.groups()
+                if left + right in ("奇偶", "偶奇", "单双", "双单"):
+                    odd = ticket_facts(ticket).odd
+                    check((_count(a), _count(b)) == ((odd, 6 - odd) if left in "奇单" else (6 - odd, odd)))
+            elif pattern is _BALL_PAIR:
+                x, y = int(match[1]), int(match[2])
+                check(x != y and x in ticket.reds and y in ticket.reds)
+                check(abs(x - y) == 1 if match[3] == "连号" else x % 10 == y % 10)
+            else:
+                present = (ticket_facts(ticket).longest_run > 1 if match[2] == "连号"
+                           else len({n % 10 for n in ticket.reds}) < 6)
+                check(present == (match[1] in ("有", "含有")))
+    for colour, number, rank in _FREQUENCY_RANK.findall(compact):
+        counts = stats.red_counts if colour == "红球" else stats.blue_counts
+        check(1 <= int(number) <= len(counts))
+        check(_count(rank) == 1 + sum(hits > counts[int(number) - 1] for hits in counts))

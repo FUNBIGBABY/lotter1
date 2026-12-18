@@ -222,7 +222,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   })
   const intent = route.kind === 'preference' ? route.value : undefined
   const preview = route.kind === 'instruction' && typeof route.value === 'object' ? route.value : undefined
-  const localQuery = route.kind === 'lookup' || route.kind === 'comparison'
+  const localQuery = route.kind === 'lookup' || route.kind === 'comparison' || route.kind === 'ranking'
   const localCommand = !sending && !strategies.busy && ((!strategies.disabled && route.kind === 'strategy') ||
     (!paused && localQuery) || (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   const quote = deepseek && route.kind !== 'strategy' && (preview?.follow?.reference || selected)
@@ -246,6 +246,17 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   function submit(command?: Command) {
     let line = text
     let guestHint = ''
+    if (!command && route.kind === 'ranking') {
+      if (sending || paused || sender.current || strategies.busy) return
+      const ranking = route.value
+      if (typeof ranking === 'string') return setNotice(ranking)
+      setTurns(items => [...items, { ...ranking, localRank: true, simulated: null, version: revision.current,
+        instruction: { action: 'suggest', draft, label: line.trim() } }])
+      setNotice('')
+      setSelected(undefined)
+      setText('')
+      return
+    }
     if (!command && route.kind === 'strategy') return strategies.submit(route.value, line)
     if (!command && route.kind === 'comparison') {
       const comparison = route.value
@@ -366,7 +377,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }
       setTurns(previous => [...previous, { ...context, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
-        statistics: action === 'analyze' || asking ? result.statistics : undefined }])
+        statistics: result.statistics }])
     } catch (error) {
       setDirect(null)
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
@@ -420,7 +431,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" onClick={props.onRemove} disabled={paused}><Trash2 size={14} />移除候选</button>
     </div>}
     {last?.ticket && <div className="assistant-result" aria-live="polite">
-      <span>第 {issue} 期 · {last.simulated ? '上次模拟' : 'DeepSeek 建议'}</span>
+      <span>第 {issue} 期 · {last.localRank ? '本机按频次取号' : last.simulated ? '上次模拟' : 'DeepSeek 建议'}</span>
       <span role="img" aria-label={'红球 ' + last.ticket.reds.map(digits).join('、') + '，蓝球 ' + digits(last.ticket.blue)}>
         <Numbers pick={last.ticket} />
       </span>

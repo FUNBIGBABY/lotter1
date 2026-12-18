@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
 from .assistant_analysis import DrawAnalysis, summarize
+from .ticket_facts import ticket_facts, validate_ticket_request
 from .assistant_runtime import Declined
 from .assistant_text import validate_analysis, validate_answer, validate_edit_description, validate_question
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
@@ -286,6 +287,8 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | li
             result = QuestionReply.model_validate(raw)
             validate_answer(result.answer, context.frequencies(), context.question)
             if context.analysis:
+                if result.candidate is not None:
+                    validate_ticket_request(context.question, result.candidate, context.frequencies())
                 validate_analysis(result.answer, context.frequencies(), context.analysis, result.candidate,
                                   context.previous.candidate if context.previous else None)
         else:
@@ -322,6 +325,31 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | li
         except ValueError:
             raise invalid from None
     return candidate
+
+
+def explain_picks(context: SuggestionContext, picks: Candidate | list[Candidate]) -> str:
+    """Compose the displayed and signed explanation from the final verified cards."""
+    if isinstance(picks, list):
+        red_count = len({n for pick in picks for n in pick.reds})
+        blue_count = len({pick.blue for pick in picks})
+        totals = [sum(pick.reds) for pick in picks]
+        return (f"这 {len(picks)} 注共用到 {red_count} 个不同红球、{blue_count} 个不同蓝球。"
+                f"各注红球和值从 {min(totals)} 到 {max(totals)}。")
+    facts = ticket_facts(picks)
+    blue_hits = context.blue_counts[picks.blue - 1]
+    blue_rank = 1 + sum(n > blue_hits for n in context.blue_counts)
+    prefix = ""
+    if context.editing and context.previous and context.previous.candidate:
+        old = context.previous.candidate
+        if old.blue != picks.blue:
+            prefix = f"蓝球 {old.blue:02} 换成 {picks.blue:02}，红球不变。"
+        else:
+            removed, = set(old.reds) - set(picks.reds)
+            added, = set(picks.reds) - set(old.reds)
+            prefix = f"红球 {removed:02} 换成 {added:02}，其余号码不变。"
+    return (prefix + f"本注红球和值 {facts.total}，跨度 {facts.span}，奇偶 {facts.odd}:{6 - facts.odd}。"
+            f"所选 {context.sample_size} 期内，蓝球 {picks.blue:02} 开出 {blue_hits} 次，"
+            f"按次数从多到少排第 {blue_rank}。")
 
 
 def explain(context: SuggestionContext, *, simulated: bool = True) -> str:

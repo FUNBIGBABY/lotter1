@@ -13,6 +13,7 @@ import type { Bounds } from '../domain/liveAnalysis'
 import type { PeriodComparison } from '../domain/periodComparison'
 import { PeriodComparisonCard } from './PeriodComparison'
 import { VerifiedAnalysis } from './VerifiedAnalysis'
+import { TicketFacts } from './TicketFacts'
 import { Numbers } from './Numbers'
 import { BatchOptions, BatchResults } from './BatchPicks'
 import { LocalTrendCard } from './TrendExplorer'
@@ -21,6 +22,7 @@ import type { StrategyTurn, useStrategies } from './useStrategies'
 
 type Frequencies = components['schemas']['DrawFrequencies']
 export type Turn = {
+  localRank?: boolean
   simulated: boolean | null
   memory?: string
   archived?: { issue: string; generation: number; version: number }
@@ -102,9 +104,10 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
     <div className="chat-user">{instruction.label}</div>
     <div className="chat-reply">
       <div className="chat-reply-header">
-        <div className="chat-meta">{instruction.action === 'compare' ? '本机比较 · 不计次数' :
+        <div className="chat-meta">{turn.localRank ? '本机按频次取号 · 不计次数 · ' + turn.range :
+          instruction.action === 'compare' ? '本机比较 · 不计次数' :
           asking ? 'DeepSeek · ' + (instruction.follow ? '追问' : '提问') + ' · ' + turn.range :
-          statistics ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
+          instruction.action === 'analyze' ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
             (turn.simulated ? '模拟组合' : 'DeepSeek 组合') + ' · 第 ' + issue + ' 期'}</div>
         {props.mode === 'DeepSeek 试用' && reference && !outdated &&
           <button type="button" className="chat-follow" aria-label="追问" aria-pressed={props.quote === reference}
@@ -132,18 +135,19 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
           <tbody><tr>{counts.map(({ label, count }) => <td key={label}>{count}次</td>)}</tr></tbody>
         </table>}
         <p className="chat-caution">基于 {statistics?.sample_size} 期已核实样本。AI 回答可能有误，历史统计不能提高中奖概率。</p>
-      </> : <p>{ticket && (constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')) + '。'}{answer}</p>}
+      </> : <p>{ticket && !turn.localRank && (constraints(instruction) || (turn.memory ? '本次未手动指定号码' : '没有指定必选或排除号码')) + '。'}{answer}</p>}
+      {live && (ticket || tickets) && <TicketFacts tickets={ticket ? [ticket] : tickets!} stats={statistics} />}
       {ticket && <>
         {turn.memory && <p className="memory-used">{turn.memory}</p>}
         {outdated ? <p className="chat-readonly">原期记录，仅供查看</p> : <div className="chat-card-actions">
           <button className="primary" disabled={props.paused} onClick={() => props.onPlace(turn)}>放到图上</button>
-          {!turn.archived && <button disabled={props.disabled} onClick={() => props.again(turn)}><RefreshCw size={13} />再生成</button>}
+          {!turn.archived && !turn.localRank && <button disabled={props.disabled} onClick={() => props.again(turn)}><RefreshCw size={13} />再生成</button>}
           <button aria-expanded={comparing} onClick={() => setComparing(!comparing)}>对比已存</button>
           <button disabled={props.paused || !!props.pending} onClick={() => props.onCheck(ticket)}>查历史</button>
         </div>}
         {comparing && <p role="status">{compareTickets(props.saved, ticket)}</p>}
       </>}
-      {statistics && <FrequenciesTable stats={statistics} />}
+      {statistics && (asking || instruction.action === 'analyze') && <FrequenciesTable stats={statistics} />}
     </div>
   </article>
 }
@@ -209,6 +213,7 @@ export function AssistantChat(props: Props) {
           <p>可直接指定近几期，不用先改图表。点一句填入输入框，编辑后再发送。</p>
           <div className="chat-ideas">
             {['对比近 10 期和前 10 期，哪些红球升温了？',
+              '取近20期次数最多的6红1蓝，同频取小号',
               ...(props.mode === 'DeepSeek 试用' ? ['请解读近 30 期的和值、跨度和重号', '根据最近 20 期走势选一注，解释理由'] :
                 ['最近 20 期红球 08 出现多少次？'])].map(idea =>
               <button type="button" key={idea} disabled={!!pending || !!props.text.trim()} onClick={() => {
@@ -216,7 +221,7 @@ export function AssistantChat(props: Props) {
                 field.current?.focus()
               }}>{idea}</button>)}
           </div>
-          <p>对比和统计在本机完成，不计次数。{props.mode === 'DeepSeek 试用' && 'AI 解读和选号按次计费。可接着问「那换成近 30 期呢？」'}</p>
+          <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' && '请求 DeepSeek 按次计费。可接着问「那换成近 30 期呢？」'}</p>
           <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和本机统计不存档。'}</p>
         </div>}
         {!live && !props.archived?.length && <div className="chat-welcome">

@@ -16,7 +16,8 @@ const redEdit = '红球 01 换成 18，其余号码不变。'
 const rules = '保留红球 01。排除蓝球 05'
 const expand = '那换成近30期呢？'
 const explain = '再详细解释一下'
-const requests = [withRules, expand, explain, pick, correction, repeat]
+const badRatio = '帮我选一注，让红球有3个奇数3个偶数，和值95到105，别有连号。'
+const requests = [withRules, expand, explain, pick, correction, repeat, badRatio]
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
 const system = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
@@ -188,6 +189,18 @@ async function check(mobile) {
     await previewOnly(pick, { size: 20 })
 
     const first = await ask(withRules, 20)
+    expect(first.result.explanation).toContain('本注红球和值 65，跨度 32，奇偶 3:3')
+    const facts = cards.first().getByTestId('ticket-facts')
+    await facts.locator('summary').click()
+    await expect(facts.locator('.ticket-metrics dd')).toHaveText(['65', '32', '3:3', '5:1', '4:1:1'])
+    await expect(facts.locator('.ticket-groups dd')).toHaveText(['04、05', '无'])
+    const hits = ['20', '20', '20', '20', '20', '20', '2']
+    await expect(facts.locator('tbody tr').first().locator('td')).toHaveText(hits)
+    await expect(facts.locator('tbody tr').last().locator('td')).toHaveText(Array(7).fill('1'))
+    await noOverflow(facts)
+    await noOverflow(chat.locator('.chat-log'))
+    await facts.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: tag + '-facts.png' })
     const firstQuote = { size: 20, rules, previous: first.result }
     await previewOnly(repeat, firstQuote)
     await clarify(repeat, true)
@@ -251,10 +264,31 @@ async function check(mobile) {
     await expect(comparisons).toHaveCount(0)
     await expect(cards).toHaveCount(3)
     await expect(cards.last().locator('.chat-answer')).toHaveText(third.result.explanation)
+    await expect(facts.locator('tbody tr').first().locator('td')).toHaveText(hits)
     await button(cards.first(), '追问').click()
     await previewOnly(repeat, firstQuote)
     const repeated = await ask(repeat, 20, { previous: archive.turns[0].result })
     expect(repeated.result.candidate).toEqual({ reds: [1, 3, 8, 11, 16, 31], blue: 4 })
+    await submit('给我一注，取近20期次数最多的6个红球和1个蓝球，同次数取小号。')
+    const local = chat.locator('.chat-reply').last()
+    await expect(local).toContainText('本机按频次取号 · 不计次数')
+    await expect(local.locator('.numbers .ball')).toHaveText(['01', '04', '05', '10', '12', '33', '01'])
+    await expect(local.getByTestId('ticket-facts')).toHaveCount(1)
+    await expect(button(local, '再生成')).toHaveCount(0)
+    await expect(consent).toHaveCount(0)
+    await expect(chat).toContainText(remaining())
+    expect(sent).toHaveLength(requests.length - 1)
+
+    // The offline provider sends a valid 6+1 whose odd/even split is wrong.
+    const before = await chat.locator('.chat-reply').count()
+    await submit(badRatio)
+    const [failed] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === path + 'suggest'),
+      button(consent, '确认发送').click(),
+    ])
+    expect(failed.status()).toBe(502)
+    await expect(chat.locator('.chat-reply')).toHaveCount(before)
+    await expect(chat).toContainText(remaining())
     await noOverflow(chat)
     expect(sent).toHaveLength(requests.length)
     expect(errors).toEqual([])
@@ -266,7 +300,7 @@ async function check(mobile) {
 try {
   await check(false)
   await check(true)
-  console.log(engine + ' AI02 contextual picks, corrections, analysis, comparisons, archive and temporary mode passed')
+  console.log(engine + ' AI03 verified picks and rejection, contextual picks, corrections, analysis, comparisons, archive and temporary mode passed')
 } finally {
   await browser.close()
 }

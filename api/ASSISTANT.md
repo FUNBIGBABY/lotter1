@@ -1,8 +1,12 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI02 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI03 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
 
 默认使用[本机模拟器](#operations)，不会读取模型密钥或产生真实费用。单独启用的 [DeepSeek 试用](#deepseek)有外部请求和费用，旧版须逐次确认。旧版使用固定开奖样本，真实入口使用已发布的核验结果。两者都不能预测开奖。普通游客、回放和默认账号版不挂载助手。
+
+**[AI03 候选核算](../docs/AI_UPGRADE.md#ai03)**　个人版完整的按频次取号指令由浏览器处理，不调用接口。对携带分析授权的单注 `ask`，`checked_candidate` 在核对返回结构和文字的同时，根据原问题、实际候选与当次 `frequencies()` 复核已识别的明确条件。无候选的分析仍走原回答校验，引用上一注时增加形态陈述核对。
+
+个人版带候选的分析提问和多注提问，由 `explain_picks` 在校验后按实际结果生成 `explanation`，签名与历史使用同一份文字。结构化选号继续使用原说明。浏览器用回复自身的 `statistics` 展示各球次数和同色并列名次。失败沿用既有错误和计费逻辑，已发出的模型请求可能计入尝试次数，不自动重试。无需改动 OpenAPI 或迁移数据库。
 
 **[AI02 会话条件和单球纠错](../docs/AI_UPGRADE.md#ai02)**　浏览器从所引单条答复的 `suggestion.draft` 或本轮内存恢复条件。`complete` 沿用 `pick`，其他选号沿用 `locked`，再与本次锁排合并。冲突先在本机提示。纠正继承的必选时可替换原球，不解除图上的当前锁定。合并后的必选同步写入新 `ask` 的 `pick` 和 `locked`。单球编辑用原有 `reference` 和 `edit`，只传一个已确认的引用，服务端按原注约束其余六球。普通历史恢复不依赖原问题或旧编辑指令，偏好相关回复不可引用。
 

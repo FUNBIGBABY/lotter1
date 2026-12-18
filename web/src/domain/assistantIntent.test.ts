@@ -25,7 +25,6 @@ it.each([
   '近20期帮我挑一注，别有连号',
   '我想要一注红球三区各取两个、蓝球取偶数，给我看看搭配思路。',
   '今天只买一注，帮我选个冷门一点的，别全是热号。',
-  '给我一注，取近20期次数最多的6个红球和1个蓝球，同次数取小号。',
   '请根据最近20期中奖球预测最有可能的一注球',
   '你可以根据过去10期中奖走势为我生成一期吗',
 ])('单注需求保留原文，不被统计查询截走 %s', text => {
@@ -101,4 +100,53 @@ it('输入矛盾时先提示，纯统计追问不能误带历史候选', () => {
   expect(routeAssistant('最近20期红球10出现几次？', thread).kind).toBe('lookup')
   const edited = routeAssistant('为什么选这几个红球？', { ...thread, selected: null })
   expect(edited.value).not.toHaveProperty('follow')
+})
+
+// Same six red balls, alternating blue ones and a pending issue at the end.
+// The chart has nine verified results, the explicitly requested window has 20.
+const uniform = all.map((row, i) => row.resultState !== 'verified' ? row :
+  { ...row, reds: [1, 4, 5, 10, 12, 33], blue: 1 + i % 2 })
+const ranked = { ...ctx, all: uniform, history: uniform.slice(-10) }
+const top = '给我一注，取近20期次数最多的6个红球和1个蓝球，同次数取小号。'
+
+it.each([
+  [top, 1],
+  ['按最近二十期出现次数最多的六红一蓝，组成一注。', 1],
+  ['帮我挑最近20期最热的6红+1蓝，同频优先取大号', 2],
+] as const)('按已核实期数在本机取号且不依赖模型 %s', (text, blue) => {
+  expect(routeAssistant(text, { ...ranked, deepseek: false })).toMatchObject({
+    kind: 'ranking', value: {
+      ticket: { reds: [1, 4, 5, 10, 12, 33], blue },
+      statistics: { sample_size: 20 }, range: all.at(-21)!.code + ' – ' + all.at(-2)!.code,
+    },
+  })
+})
+
+it('没有指定期数时取当前范围，冷号包括零次，并按同频规则排序', () => {
+  expect(routeAssistant('请取次数最少的6红1蓝，同频选大号', ranked)).toMatchObject({
+    kind: 'ranking', value: { ticket: { reds: [27, 28, 29, 30, 31, 32], blue: 16 }, statistics: { sample_size: 9 } },
+  })
+})
+
+it('范围不足、排除或锁定冲突、已选引用均先说明，不能偷偷换一个号码', () => {
+  const error = expect.stringContaining('冲突')
+  for (const change of [
+    { excluded: { reds: [33], blues: [] } }, { excluded: { reds: [], blues: [1] } },
+    { locked: { reds: [3], blue: null } }, { locked: { reds: [], blue: 2 } },
+  ]) {
+    expect(routeAssistant(top, { ...ranked, draft: { ...draft, ...change } })).toEqual({ kind: 'ranking', value: error })
+  }
+  expect(routeAssistant(top, { ...ranked, selected: reference })).toEqual({
+    kind: 'ranking', value: expect.stringContaining('取消引用'),
+  })
+  expect(routeAssistant(top.replace('20', '101'), ranked)).toEqual({ kind: 'ranking', value: expect.any(String) })
+})
+
+it.each([
+  '别取近20期次数最多的6红1蓝', '近20期最热的6红1蓝，红球必须有03', '取次数最多的6红和最少的1蓝',
+  '统计近20期次数最多的6个红球', '来一注，尽量偏热', '按近20期给我两注最热的6红1蓝',
+  '一注最少6红1蓝', '选6红和次数最多的1蓝',
+])('保留附加条件、否定、软偏好和多注的原始意图 %s', text => {
+  expect(routeAssistant(text, ranked).kind).not.toBe('ranking')
+  expect(routeAssistant(top, { ...ranked, live: false }).kind).not.toBe('ranking')
 })

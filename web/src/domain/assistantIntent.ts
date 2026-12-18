@@ -7,6 +7,7 @@ import { asksForInterpretation, continueLocal, continuesAnalysis, recentVerified
 import { periodComparison, type PeriodComparison } from './periodComparison'
 import type { Draft } from './picker'
 import { preferenceIntent, type Intent } from './preferences'
+import { rankedPick, type RankedPick } from './rankedPick'
 import { strategyIntent, type StrategyIntent } from './strategyIntent'
 import { toTicket, type Ticket } from './tickets'
 import { trendQuery, type TrendQuery } from './trendQuery'
@@ -23,6 +24,7 @@ type Context = ReturnType<typeof assistantContext> & {
 }
 
 export type AssistantRoute =
+  | { kind: 'ranking'; value: RankedPick | string }
   | { kind: 'strategy'; value: StrategyIntent | string }
   | { kind: 'preference'; value: Intent }
   | { kind: 'comparison'; value: PeriodComparison | string }
@@ -67,6 +69,10 @@ function withContext(text: string, ctx: Context, follow: Follow | string, addRul
 export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   const { live, deepseek, draft, history, all, selected, recent } = ctx
   const line = text.normalize('NFKC').replace(/\s/g, '')
+  if (live && line) {
+    const ranking = rankedPick(text, history, all, draft, !!selected)
+    if (ranking !== undefined) return { kind: 'ranking', value: ranking }
+  }
   const fresh = live && deepseek && /(?:不要|不想|不用|无需|别|不再|忽略|忘掉)(?:再)?(?:按|沿用|重复|用|照|参考)?(?:之前|刚才|刚刚|上次|上一?注|原来|同样)的?(?:要求|条件|规则|号码|思路)|重新开始/.test(line)
   const repeat = live && deepseek && !fresh && repeatsPick(line)
   const editing = live && deepseek && isBallEdit(text)
