@@ -25,6 +25,8 @@ REASONS = {
     "SOLVE_LIMIT": ("本机搜索达到上限", "原条件未改变，可重新搜索"),
     "TOOL_UNAVAILABLE": ("工具请求未通过", "核对本次授权、参数及模型返回格式"),
     "INVALID_SUGGESTION": ("结果校验失败", "复核格式、球号、统计和输出上限"),
+    "INVALID_TICKET": ("号码核验失败", "复核球号、注数及已确认条件"),
+    "INVALID_EXPLANATION": ("说明核验失败", "复核文字安全、说明和核实数据的一致性"),
     "INSUFFICIENT_COMBINATIONS": ("可选组合不足", "减少注数或放宽选号条件和偏好"),
     "BUDGET_EXHAUSTED": ("预算不足", "核对试用上限、已结算和预占"),
     "QUOTA_EXHAUSTED": ("个人次数用尽", "核实当前次数与待核实请求"),

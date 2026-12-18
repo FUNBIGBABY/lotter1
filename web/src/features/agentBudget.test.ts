@@ -213,6 +213,8 @@ it('缺少确认、错用模式、长问题含隐私、额度不足、停止等�
   await expect(requestSuggestion(ctx, 1, 'ask', valid, 0, [draw], AbortSignal.abort(), suggest)).rejects.toThrow()
   expect(suggest).not.toHaveBeenCalled()
   expect(providerError('BUDGET_EXHAUSTED', 'quick')).toContain('预算详情')
+  expect(providerError('INVALID_TICKET', 'smart')).toContain('号码格式')
+  expect(providerError('INVALID_EXPLANATION', 'quick')).toContain('说明未通过核验')
   expect(providerError('INPUT_LIMIT', 'smart')).toContain('深度分析')
   expect(fetchMock).not.toHaveBeenCalled()
 })

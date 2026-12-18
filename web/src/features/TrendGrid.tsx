@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, t
 import { ArrowDownToLine, MousePointerClick, PenLine } from 'lucide-react'
 import { newId } from '../domain/book'
 import { buildLines, canForecast, columns, countHits, empty, pickerHeight, type Color, type Selection } from '../domain/chart'
+import type { ChartSpotlight } from '../domain/chartSpotlight'
 import type { Draft } from '../domain/picker'
 import { assistantEnabled } from '../trialModes'
 import { excludedBall, lockedBall, type Picker } from './usePicker'
@@ -27,8 +28,10 @@ type GridProps = { connected: boolean; zoom: boolean; locate?: Point | null } & 
   rows?: CandidateRows
   link: boolean
   onLink: () => void
+  spotlight?: never
 } | {
   analysis: MarkPlot
+  spotlight?: ChartSpotlight
   next?: never
   picker?: never
   rows?: never
@@ -42,7 +45,7 @@ const jumps = [
   { col: 33, label: '蓝 01' }, { col: 41, label: '蓝 09' },
 ]
 
-const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
+const DrawRow = memo(function DrawRow({ draw, column }: { draw: Draw; column?: string }) {
   const valid = hasResult(draw)
   return (
     <div className="matrix-row history-row" role="row" data-code={draw.code} data-testid="draw-row">
@@ -54,10 +57,12 @@ const DrawRow = memo(function DrawRow({ draw }: { draw: Draw }) {
       </div>
       {columns.map(({ color, n, id, label }) => {
         const hit = valid && (color === 'red' ? draw.reds.includes(n) : draw.blue === n)
+        const marked = valid && draw.resultState === 'verified' && column === id
         return (
           <div key={id} data-ball={id} className={'cell ' + color}
-            data-hit={hit} role="gridcell" tabIndex={-1}
-            aria-label={draw.code + ' 期' + (color === 'red' ? '红球' : '蓝球') + label + (hit ? ' 已开出' : '')}>
+            data-hit={hit} data-spotlight={marked ? hit ? 'hit' : 'miss' : undefined} role="gridcell" tabIndex={-1}
+            aria-label={draw.code + ' 期' + (color === 'red' ? '红球' : '蓝球') + label +
+              (hit ? ' 已开出' : marked ? ' 未开出' : '') + (marked ? ' 高亮' : '')}>
             <span className="digit">{label}</span>
           </div>
         )
@@ -128,6 +133,14 @@ function locateCell(target: EventTarget): Point | null {
   return column ? { code, color: column.color, n: column.n } : null
 }
 
+function centerCell(view: HTMLDivElement, cell: HTMLElement) {
+  const rect = view.getBoundingClientRect()
+  const ball = cell.getBoundingClientRect()
+  const head = view.querySelector('.number-head .fixed-col')!.getBoundingClientRect()
+  view.scrollLeft += ball.left + ball.width / 2 - (rect.right + head.right) / 2
+  view.scrollTop += ball.top + ball.height / 2 - (rect.bottom + head.bottom) / 2
+}
+
 function revealPicker(view: HTMLDivElement) {
   const active = view.querySelector('.picker[data-active=true]')
   if (!active) {
@@ -169,18 +182,21 @@ function stepGrid(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 export function TrendGrid(props: GridProps) {
-  const { analysis, next = null, picker, connected, link, zoom, onLink, locate } = props
+  const { analysis, next = null, picker, connected, link, zoom, onLink, locate, spotlight } = props
   const { history, visible } = analysis
+  const codes = useMemo(() => spotlight && new Set(spotlight.codes), [spotlight])
+  const columnId = spotlight && spotlight.color + '-' + spotlight.number
   const editor = props.picker ? props.analysis.editor : null
   const replay = props.picker && props.analysis.replay
   const draft = picker?.draft.pick ?? empty
   const rows = assistantEnabled ? props.rows : undefined
   const activeRow = rows ? rows.candidates.findIndex(row => row.id === rows.active) + 1 : 0
-  const plotHeight = history.length + (1 + (rows?.candidates.length ?? 0)) * pickerHeight
+  const plotHeight = history.length + (spotlight ? 0 : (1 + (rows?.candidates.length ?? 0)) * pickerHeight)
   const editing = !!editor?.tool
   const [hover, setHover] = useState<Point | null>(null)
   const outer = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
+  const normalScroll = useRef({ history, left: 0, top: 0, restore: false })
   const [overflow, setOverflow] = useState(false)
   const [away, setAway] = useState(false)
   const [jump, setJump] = useState(0)
@@ -203,11 +219,23 @@ export function TrendGrid(props: GridProps) {
     const content = inner.current!
     const column = content.querySelector('.cell')!
     const row = content.querySelector('.history-row')!
-    const pickerRow = content.querySelector('.picker[data-active=true]') ?? content.querySelector('.picker')!
+    const pickerRow = content.querySelector('.picker[data-active=true]') ?? content.querySelector('.picker')
+    // Zero hits still has a useful destination: the latest checked row.
+    const highlighted = spotlight && (
+      Array.from(content.querySelectorAll<HTMLElement>('[data-spotlight=hit]')).at(-1) ??
+      Array.from(content.querySelectorAll<HTMLElement>('[data-spotlight=miss]')).at(-1)
+    )
     let lastSize = ''
     let anchor = { column: 0, row: 0, atRight: false, atBottom: true }
     let width = 0, height = 0, pickTop = 0, pickBottom = 0
-    revealPicker(view)
+    const scroll = normalScroll.current
+    if (spotlight) scroll.restore = true
+    else if (scroll.restore) {
+      view.scrollLeft = scroll.left
+      if (scroll.history === history) view.scrollTop = scroll.top
+      else revealPicker(view)
+      scroll.restore = false
+    } else revealPicker(view)
     function measure() {
       const maxX = view.scrollWidth - view.clientWidth
       const maxY = view.scrollHeight - view.clientHeight
@@ -215,11 +243,16 @@ export function TrendGrid(props: GridProps) {
       if (size !== lastSize) {
         width = column.getBoundingClientRect().width
         height = row.getBoundingClientRect().height
-        const rect = pickerRow.getBoundingClientRect()
-        pickTop = rect.top - content.getBoundingClientRect().top
-        pickBottom = rect.bottom - row.getBoundingClientRect().top
+        if (pickerRow) {
+          const rect = pickerRow.getBoundingClientRect()
+          pickTop = rect.top - content.getBoundingClientRect().top
+          pickBottom = rect.bottom - row.getBoundingClientRect().top
+        }
         if (!width || !height) return
-        if (lastSize) {
+        if (highlighted) {
+          cancelAnimationFrame(pendingJump.current)
+          centerCell(view, highlighted)
+        } else if (lastSize) {
           // Rotation and zoom change cell dimensions and clamp pixel offsets.
           // Preserve the visible row/column, or follow the end of the grid.
           cancelAnimationFrame(pendingJump.current)
@@ -233,7 +266,12 @@ export function TrendGrid(props: GridProps) {
       const atRight = maxX > 1 && maxX - view.scrollLeft <= 2
       const bottom = maxY - view.scrollTop
       anchor = { column: offset, row: view.scrollTop / height, atRight, atBottom: bottom <= 3 }
-      setAway(view.scrollTop + view.clientHeight <= pickTop || view.scrollTop >= pickBottom)
+      if (!spotlight) {
+        scroll.history = history
+        scroll.left = view.scrollLeft
+        scroll.top = view.scrollTop
+        setAway(view.scrollTop + view.clientHeight <= pickTop || view.scrollTop >= pickBottom)
+      }
       setJump(atRight && offset > 33 ? 41 : jumps.filter(j => j.col <= offset + 0.3).at(-1)?.col ?? 0)
     }
     const observer = new ResizeObserver(measure)
@@ -246,7 +284,7 @@ export function TrendGrid(props: GridProps) {
       view.removeEventListener('scroll', measure)
       cancelAnimationFrame(pendingJump.current)
     }
-  }, [history, rows?.active, rows?.candidates.length])
+  }, [history, rows?.active, rows?.candidates.length, spotlight])
 
   // Run only for an explicit endpoint click. Browsing another range should not jump back.
   useLayoutEffect(() => {
@@ -256,11 +294,7 @@ export function TrendGrid(props: GridProps) {
       locate.color + '-' + locate.n + '"]')
     if (!cell) return
     cancelAnimationFrame(pendingJump.current)
-    const rect = view.getBoundingClientRect()
-    const ball = cell.getBoundingClientRect()
-    const head = view.querySelector('.number-head .fixed-col')!.getBoundingClientRect()
-    view.scrollLeft += ball.left + ball.width / 2 - (rect.right + head.right) / 2
-    view.scrollTop += ball.top + ball.height / 2 - (rect.bottom + head.bottom) / 2
+    centerCell(view, cell)
     cell.focus({ preventScroll: true })
     view.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [locate])
@@ -328,7 +362,7 @@ export function TrendGrid(props: GridProps) {
         已统计 {hits.verified} / {history.length} 期 · {hits.verified ? '仅计入已核实的开奖' : '暂无已核实的开奖'}
       </div>}
       <div className={'grid-scroll' + (hits ? ' distribution' : '')} ref={outer} data-testid="grid-scroll" tabIndex={0}
-        role="region" aria-label={!picker ? '第 ' + analysis.target + ' 期分析图' :
+        role="region" aria-label={spotlight ? '助手高亮的历史走势，只读' : !picker ? '第 ' + analysis.target + ' 期分析图' :
           replay ? '历史回放及目标期试选' : next ? '双色球历史走势及下一期选号' : '双色球历史走势及临时试选'}
         onPointerDown={e => {
           cancelAnimationFrame(pendingJump.current)
@@ -343,7 +377,8 @@ export function TrendGrid(props: GridProps) {
           style={{ '--pick-ratio': pickerHeight } as CSSProperties}>
           <div className="matrix-row number-head" aria-hidden={!hits}>
             <div className="fixed-col">期号{hits && <small>次数</small>}</div>
-            {columns.map((c, index) => <div className={'cell ' + c.color} key={c.id}>
+            {columns.map((c, index) => <div className={'cell ' + c.color} key={c.id}
+              data-highlight={c.id === columnId || undefined}>
               {hits && <span className="sr-only">{c.color === 'red' ? '红球' : '蓝球'}</span>}
               {c.label}
               {hits && <small data-frequency={c.id}>
@@ -360,9 +395,10 @@ export function TrendGrid(props: GridProps) {
               height={plotHeight} activeRow={activeRow} />}
             <MarkLayer analysis={analysis} height={plotHeight} start={editor?.start} hover={hover} />
             <div className="history-grid" role="grid" aria-label="各期开奖" aria-readonly={!editing}>
-              {history.map(draw => <DrawRow key={draw.code} draw={draw} />)}
+              {history.map(draw => <DrawRow key={draw.code} draw={draw}
+                column={codes?.has(draw.code) ? columnId : undefined} />)}
             </div>
-            {!picker ? <div className="matrix-row picker analysis-target" data-code={analysis.target} data-testid="analysis-target">
+            {spotlight ? null : !picker ? <div className="matrix-row picker analysis-target" data-code={analysis.target} data-testid="analysis-target">
               <div className="fixed-col">{analysis.target}<small>目标期</small></div>
               {columns.map(c => <span key={c.id} className={'cell ' + c.color} data-ball={c.id} tabIndex={-1}
                 aria-label={'目标期' + (c.color === 'red' ? '红球' : '蓝球') + c.label}>
@@ -383,7 +419,8 @@ export function TrendGrid(props: GridProps) {
           <span><i className="red" />红球</span><span><i className="blue" />蓝球</span>
           {connected && next && <span><i className="dashed" />{forecast ? '试选连线' : '试选连线暂停'}</span>}
         </div>
-        {away ? <button type="button" onClick={() => revealPicker(outer.current!)}>
+        {spotlight ? <span>实心球为开出 · 清除高亮后恢复选号</span> :
+          away ? <button type="button" onClick={() => revealPicker(outer.current!)}>
           <ArrowDownToLine size={14} />{picker ? '回到选号' : '回到目标期'}</button> : !picker ?
           <span className="archive-legend">目标行保留当时的标记</span> :
           <>

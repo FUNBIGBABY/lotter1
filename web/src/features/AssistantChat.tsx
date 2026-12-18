@@ -20,7 +20,9 @@ import type { PeriodComparison } from '../domain/periodComparison'
 import { PeriodComparisonCard } from './PeriodComparison'
 import { VerifiedAnalysis } from './VerifiedAnalysis'
 import { TicketFacts } from './TicketFacts'
-import { Numbers } from './Numbers'
+import { Numbers, type InspectBall } from './Numbers'
+import { ReplyControls } from './ReplyControls'
+import type { useReplyView } from './useReplyView'
 import { BatchOptions, BatchResults } from './BatchPicks'
 import { LocalTrendCard } from './TrendExplorer'
 import { StrategyCard } from './StrategyCard'
@@ -52,6 +54,7 @@ export type Turn = {
 export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery } | { label: string; periods: PeriodComparison }
 
 type Props = {
+  view: ReturnType<typeof useReplyView>
   planReview?: ReactNode
   changePreview?: boolean
   changeBusy?: boolean
@@ -126,8 +129,24 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
   const issue = turn.archived?.issue ?? props.issue
   const outdated = issue !== props.issue || (turn.archived && turn.archived.generation !== props.generation)
   const [comparing, setComparing] = useState(false)
-  return <article className="chat-turn">
+  const picks = ticket ? [ticket] : tickets
+  const target = props.view.target?.turn === turn ? props.view.target : undefined
+  const [compact, setCompact] = useState(!!instruction.numbersOnly)
+  useLayoutEffect(() => {
+    if (target?.compact != null) setCompact(target.compact)
+  }, [target])
+  const inspect = !outdated && !turn.memory && props.view.highlight
+    ? (position: number): InspectBall => (color, number) =>
+      props.view.highlight?.(turn, { position, color, number }, compact)
+    : undefined
+  const controls = live && personal && picks && !outdated && <ReplyControls picks={picks} inspect={!!inspect}
+    compact={compact} toggle={() => setCompact(!compact)} />
+  return <article className="chat-turn" data-reply-target={target ? true : undefined}>
     <div className="chat-user">{instruction.label}</div>
+    {compact && picks && !outdated ? <div className="chat-reply reply-compact">
+      {picks.map((pick, i) => <div key={i}><Numbers pick={pick} inspect={inspect?.(i + 1)} /></div>)}
+      {controls}
+    </div> :
     <div className="chat-reply">
       <div className="chat-reply-header">
         <div className="chat-meta">{turn.localRank ? '本机按频次取号 · 不计次数 · ' + turn.range :
@@ -157,9 +176,9 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         {' · 模型请求 ' + toolResult.requests + ' 次'}
         {toolResult.fallback && ' · 本机说明'}
       </p>}
-      {ticket && <Numbers pick={ticket} />}
+      {ticket && <Numbers pick={ticket} inspect={inspect?.(1)} />}
       {tickets && <>
-        <BatchResults tickets={tickets} saved={props.saved} outdated={!!outdated} paused={props.paused || !!props.pending}
+        <BatchResults tickets={tickets} saved={props.saved} inspect={inspect} outdated={!!outdated} paused={props.paused || !!props.pending}
           disabled={props.disabled} place={choice => props.onPlace(turn, choice)}
           again={turn.archived || revised ? undefined : () => props.again(turn)} />
         {props.onChangePlan && !turn.memory && <PlanChangeActions turn={turn} editable={!outdated}
@@ -167,6 +186,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         {turn.memory && <p className="memory-used">{turn.memory}</p>}
         {constraints(instruction) && <p>{constraints(instruction)}。</p>}
       </>}
+      {controls}
       {asking ? <>
         {instruction.follow?.edit && <p className="chat-edit">{describeEdit(instruction.follow.edit)}</p>}
         {ticket && constraints(instruction) && <p>{constraints(instruction)}。</p>}
@@ -200,7 +220,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         {comparing && <p role="status">{compareTickets(props.saved, ticket)}</p>}
       </>}
       {!historyResult && statistics && (asking || instruction.action === 'analyze') && <FrequenciesTable stats={statistics} />}
-    </div>
+    </div>}
   </article>
 }
 
@@ -223,6 +243,11 @@ export function AssistantChat(props: Props) {
   }, [])
   useLayoutEffect(() => {
     const viewport = list.current!
+    const target = props.view.target && viewport.querySelector('[data-reply-target] .chat-reply')
+    if (target && !pending && !reviewing) {
+      viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
+      return
+    }
     const last = turns.at(-1)
     if (!pending && (reviewing || last && ('strategy' in last || 'periods' in last || (live && ('bounds' in last || 'tickets' in last && last.tickets))))) {
       const card = viewport.lastElementChild!
@@ -232,7 +257,7 @@ export function AssistantChat(props: Props) {
         ? reply : card
       viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12
     } else viewport.scrollTop = viewport.scrollHeight
-  }, [turns, pending, reviewing])
+  }, [turns, pending, reviewing, props.view.target])
 
   const summary = describe(draft.pick) || '暂未选号'
   const replyProps = { ...props, select(reference: Reference | null) {
@@ -267,7 +292,7 @@ export function AssistantChat(props: Props) {
         {props.archived?.map(turn => <Reply key={'old-' + turn.archived!.version} turn={turn} props={replyProps} />)}
         {live && !props.archived?.length && !turns.length && <div className="chat-welcome">
           <h3>想从哪段走势开始？</h3>
-          <p>可直接指定近几期，不用先改图表。点一句填入输入框，编辑后再发送。</p>
+          <p>可直接指定近几期，不用先改图表。想精简回复，可说「给我一注，只给号码」。点球可在走势图上查看。</p>
           <div className="chat-ideas">
             {['对比近 10 期和前 10 期，哪些红球升温了？',
               '取近20期次数最多的6红1蓝，同频取小号',
@@ -316,7 +341,8 @@ export function AssistantChat(props: Props) {
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
           {props.agent}
-          {props.changePreview ? <div className="agent-preview">本机版本操作 · 免费</div> :
+          {props.view.preview ? <div className="agent-preview">{props.view.preview}</div> :
+          props.changePreview ? <div className="agent-preview">本机版本操作 · 免费</div> :
           props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
           props.solvePreview ? <div className="agent-preview">条件选号 · {props.solvePreview} 注 · 本机免费</div> :
           props.historyPreview ? <div className="agent-preview">AI 历史分析 · 确认后计费</div> :

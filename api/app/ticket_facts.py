@@ -114,6 +114,15 @@ def _check(ok: bool) -> None:
         raise ValueError("候选与指定的选号条件不符")
 
 
+def validate_batch_request(question: str, tickets: list["Candidate"], stats: "DrawFrequencies") -> None:
+    """Simple shared requirements only. Targeted and cross-ticket rules use solve_spec."""
+    line = _compact(question)
+    if re.search(r"(?:第[一二三四五1-5]|最后[一1]|[前后][两二三四2-4]|各[一1])[注组]|其中|分别", line):
+        return
+    for ticket in tickets:
+        validate_ticket_request(question, ticket, stats)
+
+
 def validate_ticket_request(question: str, ticket: "Candidate", stats: "DrawFrequencies") -> None:
     """Check explicit requirements against the ticket, never against model prose."""
     facts = ticket_facts(ticket)

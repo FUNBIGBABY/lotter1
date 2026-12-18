@@ -89,6 +89,21 @@ def respond(request: httpx.Request) -> httpx.Response:
     })
 
 
+def reply_response(request: httpx.Request) -> httpx.Response:
+    body = json.loads(json.loads(request.content)["messages"][1]["content"])
+    pick = dict(reds=[30, 12, 10, 5, 4, 1], blue=1)
+    # Only diagnosis and checked data may reach the UI or the archive.
+    answer, candidate = {
+        PICK: ("未承诺中奖或提高中奖率。", pick),
+        "根据近20期给我一注双色球": ("红球和值为199。", pick),
+        "参考近10期帮我挑一注双色球": ("参考搭配", dict(reds=[1, 1, 4, 5, 10, 12], blue=2)),
+        "双色球怎么玩呢": ("保证中奖。", None),
+    }[body["question"]]
+    message = dict(role="assistant", content=json.dumps(dict(answer=answer, candidate=candidate)))
+    return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason="stop")],
+                                        usage=dict(prompt_tokens=600, completion_tokens=100)))
+
+
 async def agent_response(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     question = json.loads(payload["messages"][1]["content"])["question"]
@@ -244,6 +259,7 @@ def main():
     mode.add_argument("--history", action="store_true", help="Exercise AI07 read-only history and sample follow-ups")
     mode.add_argument("--solve", action="store_true", help="Exercise AI08 free solving and optional tool commentary")
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
+    mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -254,13 +270,15 @@ def main():
         provider = history_response
     if args.solve:
         provider = solve_response
+    if args.replies:
+        provider = reply_response
     with TemporaryDirectory(dir=work, prefix="check-questions-") as folder, socket.socket() as sock, offline(provider):
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
-            agent = args.agent or args.tools or args.plans or args.history or args.solve or args.revisions
+            agent = args.agent or args.tools or args.plans or args.history or args.solve or args.revisions or args.replies
             assistant = personal_assistant(False, provider_fixture=True, live=agent)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
@@ -285,11 +303,15 @@ def main():
                     script = "scripts/check-agent-solve.mjs"
                 if args.revisions:
                     script = "scripts/check-agent-revisions.mjs"
+                if args.replies:
+                    script = "scripts/check-agent-replies.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
             if args.revisions:
                 assert budget["attempts"] == budget["success"] == 0
+            elif args.replies:
+                assert budget["attempts"] == 8 and budget["success"] == 4
             elif args.solve:
                 assert budget["attempts"] == budget["success"] == 8
             elif args.history:

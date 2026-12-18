@@ -1,0 +1,60 @@
+.chart-spotlight, .chart-spotlight [role=status], .spotlight-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.chart-spotlight {
+  margin: 0 18px 12px;
+  padding: 9px 12px;
+  background: #fff7ef;
+  border: 1px solid #f2d7be;
+  border-radius: 11px;
+  color: #735541;
+  font-size: 13px;
+  line-height: 1.6;
+  scroll-margin-top: 78px;
+}
+.chart-spotlight:focus-visible { outline: 2px solid #c25227; outline-offset: 2px; }
+.chart-spotlight [role=status] { flex: 1 1 400px; overflow-wrap: anywhere; }
+.chart-spotlight strong {
+  background: var(--light);
+  border: 1px solid var(--edge);
+  padding: 2px 9px;
+  border-radius: 16px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.chart-spotlight .red { color: #b33028; }
+.chart-spotlight .blue { color: #2058a6; }
+.chart-spotlight b { color: #693413; }
+.spotlight-actions { gap: 8px; }
+.spotlight-actions button {
+  min-height: 36px;
+  padding: 0 12px;
+  background: white;
+  border: 1px solid #edc4a8;
+  border-radius: 8px;
+  color: #a53b10;
+  font-weight: 550;
+}
+.spotlight-actions button:hover { background: #ffecdc; }
+.chart .number-head .cell[data-highlight],
+.chart .history-grid .history-row .cell[data-spotlight] {
+  background: #ffebbf;
+  box-shadow: inset 2px 0 #eaad54, inset -2px 0 #eaad54, inset 0 -1px #f3d396;
+}
+.chart .history-row [data-spotlight=hit] .digit {
+  box-shadow: 0 0 0 1px white, 0 0 0 2px #a85810;
+}
+.chart .history-row [data-spotlight=miss] .digit {
+  color: #674831;
+  background: #ffebbf;
+  text-shadow: none;
+}
+@media (max-width: 710px) {
+  .chart-spotlight { margin: 0 8px 9px; padding: 8px 10px; gap: 8px; font-size: 12px; scroll-margin-top: 62px; }
+  .chart-spotlight [role=status] { gap: 4px 8px; }
+  .spotlight-actions { width: 100%; }
+  .spotlight-actions button { flex: 1; min-height: 40px; padding: 0 5px; }
+}

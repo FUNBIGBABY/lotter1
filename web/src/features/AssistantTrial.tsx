@@ -7,6 +7,8 @@ import { assistantContext } from '../domain/assistantContext'
 import { groupNumbers } from '../domain/planIdentity'
 import { usePlanReview, type ReadPlans } from './PlanReview'
 import { useBatchVersions, type Revise } from './useBatchVersions'
+import { useReplyView } from './useReplyView'
+import type { ChartSpotlight } from '../domain/chartSpotlight'
 import { questionHistory } from '../domain/assistantQuestion'
 import { enoughCombinations, insufficient } from '../domain/assistantBatch'
 import { localSolveOnly, solveSampleText } from '../domain/solveIntent'
@@ -34,6 +36,8 @@ import './assistantChat.css'
 import './candidateRows.css'
 
 export type TrialProps = TrialContext & {
+  onSpotlight?: (value: ChartSpotlight | undefined) => void
+  returnSignal?: number
   previousCode: string | null
   csrf?: string
   switchTemporary: (enabled: boolean) => void
@@ -269,7 +273,18 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const previousHistory = useMemo(() => recent && 'historyResult' in recent && recent.historyResult
     ? historyContext(recent, { issue, generation }, props.allHistory) ?? null : undefined,
   [recent, issue, generation, props.allHistory])
-  const route = routeAssistant(text, {
+  const view = useReplyView(props, {
+    text, thread, recent, selected, open, setOpen, enabled: live && personal, notify: setNotice,
+    busy: sending || strategies.busy || review.busy || changes.busy,
+    reset(typed) {
+      changes.dismiss()
+      review.dismiss()
+      setDirect(null)
+      if (typed) setText('')
+      setManagement(null)
+    },
+  })
+  const route = routeAssistant(view.line, {
     solver: canSolve ? { previousCode: props.previousCode } : undefined,
     tools: spending ? {
       previousCode: props.previousCode,
@@ -289,7 +304,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const preview = route.kind === 'instruction' && typeof route.value === 'object' ? route.value : undefined
   const recalling = !!review.query && !preview?.solve
   const localQuery = route.kind === 'lookup' || route.kind === 'comparison' || route.kind === 'ranking'
-  const localCommand = !review.busy && !changes.busy && !sending && !strategies.busy && (recalling ||
+  const localCommand = !review.busy && !changes.busy && !sending && !strategies.busy && ((!paused && !!view.preview) || recalling ||
     (!busy && (!!preview?.solve || !!changes.query)) ||
     (!strategies.disabled && route.kind === 'strategy') ||
     (!paused && localQuery) || (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
@@ -314,9 +329,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   function submit(command?: Command) {
-    let line = text
+    let line = view.line
     let guestHint = ''
     if (review.busy || changes.busy) return
+    if (!command && view.preview) return view.show()
+    view.clear()
     changes.dismiss()
     if (!command && changes.query) {
       setDirect(null)
@@ -334,7 +351,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       const ranking = route.value
       if (typeof ranking === 'string') return setNotice(ranking)
       setTurns(items => [...items, { ...ranking, localRank: true, simulated: null, version: revision.current,
-        instruction: { action: 'suggest', draft, label: line.trim() } }])
+        historySnapshot: { issue, generation },
+        instruction: { action: 'suggest', draft, label: text.trim(), numbersOnly: view.numbersOnly } }])
       setNotice('')
       setSelected(undefined)
       setText('')
@@ -397,7 +415,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       setNotice('仅提取月和日作为红球。请核对后再次发送，生日不会上传。')
       return
     }
-    void send(!command && intent ? { ...instruction, fromPreference: true } : instruction, !command, guestHint)
+    void send({ ...instruction, ...(!command && intent && { fromPreference: true }),
+      ...(!command && view.numbersOnly && { numbersOnly: true }) }, !command, guestHint)
   }
 
   async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek' | 'local') {
@@ -478,7 +497,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       setTurns(previous => [...previous, { ...context, temporaryGroup, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
         ...(result.solveResult && { solveResult: result.solveResult }),
-        ...(result.historyResult && { historyResult: result.historyResult, historySnapshot: { issue, generation } }),
+        historySnapshot: { issue, generation },
+        ...(result.historyResult && { historyResult: result.historyResult }),
         statistics: result.statistics, toolResult: result.toolResult, plan: result.plan }])
     } catch (error) {
       setDirect(null)
@@ -551,6 +571,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       <button type="button" onClick={() => setOpen(true)}>查看整组号码</button>
     </div>}
     {open && <AssistantChat turns={turns} pending={pending} disabled={disabled || review.busy || changes.busy}
+      view={view}
       groups={session?.earlier ? undefined : groupNumbers(thread)}
       planReview={changes.card || review.card} planPreview={recalling} solvePreview={preview?.solve?.spec.count} canSolve={canSolve}
       changePreview={!!changes.query} onChangePlan={live && personal && session ? changes.action : undefined}
@@ -586,6 +607,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       issue={issue} draft={draft} rowLabel={props.rowLabel} history={history} saved={saved}
       quote={quote || undefined} select={value => { setSelected(value); setNotice('') }}
       text={text} input={value => {
+        view.clear()
         changes.dismiss()
         if (!value.trim() && selected === null) setSelected(undefined)
         setText(value)

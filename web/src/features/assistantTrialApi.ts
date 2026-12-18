@@ -276,6 +276,8 @@ const providerErrors: Record<string, string> = {
   ASSISTANT_TIMEOUT: '助手响应超时，请先核实额度，避免重复发送。',
   ASSISTANT_BUSY: '助手正忙，请稍后再试。',
   ASSISTANT_UNAVAILABLE: '助手暂时不可用，仍可手选与存图。',
+  INVALID_TICKET: '号码格式、注数或选号条件不符，未展示这组号码。请先核对条件，本次尝试可能已计费。',
+  INVALID_EXPLANATION: '说明未通过核验，未展示这条回复。可用「走势统计」查证，本次尝试可能已计费。',
   INVALID_SUGGESTION: live ? '回答未通过核验，已停止展示。可先用「走势统计」查看本机结果，本次尝试可能已计费。' :
     '未能核实助手结果，请核对额度或继续手选。',
   INVALID_QUERY: '请刷新额度并重新确认发送范围。',

@@ -13,6 +13,7 @@ export type Instruction = {
   action: Command | 'ask'
   draft: Draft
   label: string
+  numbersOnly?: boolean
   birthday?: string
   follow?: Follow
   tool?: ToolRequest

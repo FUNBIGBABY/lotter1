@@ -43,9 +43,26 @@ _LIVE_PROMISE = re.compile(
     + r"|(?:一定|必定|肯定|保证)(?:会|能)?(?:开出|出现)|必出"
 )
 _NEGATED = re.compile(
-    r"(?:不|无|没|没有|不能|不会|无法|不能够|不可能|并非|不代表|不意味着|没有任何(?:策略|方法|组合))"
+    r"(?:不|无|没|未曾?|没有|不能|不会|无法|不能够|不可能|并非|不代表|不意味着|没有任何(?:策略|方法|组合))"
+    r"(?:(?:保证|承诺|确保)中奖(?:或(?:者)?|及|、|和))?"
     r"(?:保证|承诺|让|使)?(?:你|您|它|这注|下一?期)?(?:因此|能|会|可以)?$"
 )
+_REVERSED_NEGATION = re.compile(r"(?:不是|并非|绝非|不能|不会|不可能|不|未曾?|没有|没)$")
+# Tool comments otherwise reject even the bare word 中奖率. Exempt only
+# complete disclaimers from that keyword check, never from validate_answer.
+_DISCLAIMER = re.compile(
+    rf"(?:不|未曾?|不能|不会|无法|没有)(?:(?:保证|承诺|确保)中奖(?:或(?:者)?|及|、|和))?"
+    rf"(?:提高|提升|增加){_ODDS}"
+)
+_ASK_PICK = re.compile(
+    r"(?:给我|提供|生成|推荐|来|挑|配|选择?|换|想要|求|预测)(?:个|出|最有可能的?|概率最高的?)?[一1][注组期]"
+    r"|(?:pick|generate)(?:a)?new"
+)
+_DECLINE_PICK = re.compile(
+    r"(?:无需|不必|不想|不用|不需要|不要|不能|请勿|别)(?:再|帮我|给我)?(?:给|配|挑|生成|选|推荐|提供|换|预测|来)"
+    r"|只(?:解释|说明|分析|说理由)"
+)
+
 
 _COUNT = r"(?:\d+|[零一二三四五六七八九十百两]{1,3})"
 _WINDOW = rf"(?:在)?(?:近|过去|最近|这|本次)?(?P<size>{_COUNT})期(?:样本|开奖)?(?:中|内|里)?[,:]?"
@@ -62,6 +79,16 @@ _REPLACEMENT = re.compile(
 _METRIC = re.compile(r"(?:和值|跨度|奇偶比|大小比|比例)(?:从|由)?$")
 
 
+def without_disclaimer(compact: str) -> str:
+    return _DISCLAIMER.sub("", compact)
+
+
+def asks_for_ticket(text: str) -> bool:
+    """Do not rescue a model's unsolicited ticket on a text-only task."""
+    line = "".join(unicodedata.normalize("NFKC", text).lower().split())
+    return not _DECLINE_PICK.search(line) and bool(_ASK_PICK.search(line))
+
+
 def _count(text: str) -> int:
     if text.isdecimal():
         return int(text)
@@ -76,12 +103,16 @@ def _count(text: str) -> int:
     raise ValueError("回答中的次数格式不明")
 
 
+class UnsafeText(ValueError):
+    """Treat malformed or private text as an invalid envelope, never as a recoverable claim."""
+
+
 def _screen(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text)
     if (not normalized.strip() or any(
             unicodedata.category(c) in ("Cc", "Cf", "Cs") and c != "\n" for c in normalized
     ) or _PRIVATE.search(normalized) or _LINK.search(normalized)):
-        raise ValueError("请仅使用不含隐私信息或链接的纯文本")
+        raise UnsafeText("请仅使用不含隐私信息或链接的纯文本")
     return normalized
 
 
@@ -94,30 +125,43 @@ def validate_question(text: str, *, agent: bool = False) -> str:
 
 
 def validate_answer(text: str, stats: "DrawFrequencies", question: str = "", *, agent: bool = False) -> None:
+    plain = screen_answer(text, question, agent=agent)
+    validate_counts(plain, stats, question)
+
+
+def screen_answer(text: str, question: str, *, agent: bool) -> str:
+    """Safety checks must run before any recoverable numeric mismatch."""
     if not 1 <= len(text) <= (2000 if agent else 320):
-        raise ValueError("回答长度异常")
+        raise UnsafeText("回答长度异常")
     plain = _screen(text)
     if len(question) >= 8 and question in text:
-        raise ValueError("回答重复了问题原文")
+        raise UnsafeText("回答重复了问题原文")
 
     def check_promises(pattern: re.Pattern, words: str) -> None:
         for match in pattern.finditer(words):
-            if not _NEGATED.search("".join(words[:match.start()].split())):
+            prior = "".join(words[:match.start()].split())
+            denied = _NEGATED.search(prior)
+            if not denied or (question and _REVERSED_NEGATION.search(prior[:denied.start()])):
                 raise ValueError("回答包含中奖承诺")
 
+    # A new reply must also survive the snapshot reader, including claims
+    # split across lines that the sentence-level checks below do not see.
+    check_promises(_GUARANTEE, plain)
+    if question:
+        check_promises(_LIVE_PROMISE, "".join(plain.split()))
+    return plain
+
+
+def validate_counts(plain: str, stats: "DrawFrequencies", question: str) -> None:
     def verify(colour: str, number: str, count: str) -> None:
         counts = stats.red_counts if colour == "红球" else stats.blue_counts
         if not 1 <= int(number) <= len(counts) or counts[int(number) - 1] != _count(count):
             raise ValueError("回答中的开奖次数与核实数据不符")
 
-    # A new reply must also survive the snapshot reader, including claims
-    # split across lines that the sentence-level checks below do not see.
-    check_promises(_GUARANTEE, plain)
     for colour, number, count in _FREQUENCY.findall(plain):
         verify(colour, number, count)
     if not question:
         return
-    check_promises(_LIVE_PROMISE, "".join(plain.split()))
 
     # The live model can invert the requested format, e.g. “蓝球避开05，选
     # 近10期出现2次的09”. Resolve implicit colour within that sentence only.
@@ -191,7 +235,9 @@ _TARGET = re.compile(
     rf"(?P<history>历史|样本|统计|({_COUNT})期)|(?P<old>原注|上一?[注组]|之前的号码|原号码|更换前|调整前)"
     r"|(?P<new>这[一]?[注组]|本注|候选|新号码|新注|更换后|调整后)"
 )
-_SPOKEN_PARITY = re.compile(r"(?<!\d)([0-6零一二两三四五六])个?([奇偶单双])数?[和、,]?([0-6零一二两三四五六])个?([奇偶单双])数?")
+_SPOKEN_RATIO = re.compile(
+    r"(?<!\d)([0-6零一二两三四五六])个?([奇偶单双大小])[数号]?[和、,]?([0-6零一二两三四五六])个?([奇偶单双大小])[数号]?"
+)
 _BALL_PAIR = re.compile(r"(?<!\d)(\d{1,2})号?[、和与及-](?:红球)?(\d{1,2})号?(?:是|为|构成|形成|组成)(?:一对)?(连号|同尾)")
 _TICKET_GROUP = re.compile(r"(没有|无|有|含有)(连号|同尾)(?!期|的期|的概率)")
 _FREQUENCY_RANK = re.compile(
@@ -297,7 +343,7 @@ def validate_analysis(text: str, stats: "DrawFrequencies", data: "DrawAnalysis",
         if which:
             index = 0 if which.startswith(("最低", "最小")) else 1 if which.startswith(("最高", "最大")) else 2
             check(float(match["number"]) == summary[index])
-        elif ticket := ticket_at(match.start()):
+        elif ticket := ticket_at(match.start(), six_balls=candidate is not None):
             check(float(match["number"]) == (sum(ticket.reds) if match["field"] == "和值"
                                              else ticket.reds[-1] - ticket.reds[0]))
     for match in _RATIO.finditer(compact):
@@ -315,17 +361,19 @@ def validate_analysis(text: str, stats: "DrawFrequencies", data: "DrawAnalysis",
             a * sum(values) == b * sum(actual) for a, b in zip(actual, values)))
     # A text-only follow-up can still make a claim about a signed ticket.
     # Leave historical observations and hypothetical changes alone.
-    for pattern in (_SPOKEN_PARITY, _BALL_PAIR, _TICKET_GROUP):
+    for pattern in (_SPOKEN_RATIO, _BALL_PAIR, _TICKET_GROUP):
         for match in pattern.finditer(compact):
-            ticket = ticket_at(match.start())
+            ratio = pattern is _SPOKEN_RATIO
+            ticket = ticket_at(match.start(), six_balls=ratio and _count(match[1]) + _count(match[3]) == 6)
             clause = re.split(r"[,。!?;]", compact[:match.start()])[-1]
             if not ticket or re.search("不|没|如果|若|想要|可以|建议|改成|换成|要求|避免|未必|是否", clause):
                 continue
-            if pattern is _SPOKEN_PARITY:
+            if ratio:
                 a, left, b, right = match.groups()
-                if left + right in ("奇偶", "偶奇", "单双", "双单"):
-                    odd = ticket_facts(ticket).odd
-                    check((_count(a), _count(b)) == ((odd, 6 - odd) if left in "奇单" else (6 - odd, odd)))
+                if left + right in ("奇偶", "偶奇", "单双", "双单", "小大", "大小"):
+                    facts = ticket_facts(ticket)
+                    expected = facts.small_large if left in "大小" else facts.odd_even
+                    check((_count(a), _count(b)) == (expected if left in "奇单小" else expected[::-1]))
             elif pattern is _BALL_PAIR:
                 x, y = int(match[1]), int(match[2])
                 check(x != y and x in ticket.reds and y in ticket.reds)

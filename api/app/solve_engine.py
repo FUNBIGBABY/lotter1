@@ -12,7 +12,7 @@ from .agent_protocol import AgentTurn
 from .agent_tools import required_task
 from .assistant_models import Candidate, SolveResult, SuggestionContext, SuggestionInput, SuggestionResult, explain_picks
 from .assistant_runtime import Declined
-from .assistant_text import validate_answer
+from .assistant_text import validate_answer, without_disclaimer
 from .service import ApiError, View
 from .solve_models import SolveSpec
 from .ticket_solver import SolveError, solve, verify_solution
@@ -79,7 +79,7 @@ def _comment(ctx: SuggestionContext, text: str | None) -> str:
     if re.search(r"\d|[零〇二三四五六七八九十壹贰叁肆伍陆柒捌玖拾]|[红蓝]球?一|"
                  r"(?:全部|完全|均|都|所有).{0,6}(?:满足|符合|达标|实现)|(?:满足|符合).{0,4}(?:所有|全部)|"
                  r"冷号|热号|上升|明显|偏[高低]|更可能|更容易|概率更|中奖率|必中|推荐|换成|改为|"
-                 r"toolcall|reasoningcontent|generatetickets", plain):
+                 r"toolcall|reasoningcontent|generatetickets", without_disclaimer(plain)):
         raise ValueError
     validate_answer(text, ctx.frequencies(), ctx.question, agent=True)
     return text.strip()

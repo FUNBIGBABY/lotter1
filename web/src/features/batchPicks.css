@@ -32,11 +32,11 @@ dialog.batch-options {
 .batch-ticket { min-height: 48px; border-block-start: 1px solid #f4ebe3; }
 .batch-index { font-size: 11px; font-weight: 600; color: #896d5b; }
 .batch-results .batch-ticket .numbers { --ball-size: 28px; --ball-font: 13px; gap: 5px; margin: 0; }
-.batch-ticket button {
+.batch-ticket > button {
   gap: 3px; color: #903a18; font-size: 12px; font-weight: 650; border-radius: 8px; margin-left: auto;
   background: #fff2e6; min-height: 36px; min-width: 40px; padding: 0 7px;
 }
-.batch-ticket button:disabled { background: #f4eee7; color: #654834; }
+.batch-ticket > button:disabled { background: #f4eee7; color: #654834; }
 .batch-results > p { font-size: 12px; }
 @media (max-width: 640px) {
   .live-chat .long-command { display: none; }
@@ -46,6 +46,6 @@ dialog.batch-options {
 @media (max-width: 414px) {
   .batch-ticket { gap: 5px; min-height: 46px; }
   .batch-results .batch-ticket .numbers { --ball-size: clamp(21px, 7.35vw, 28px); --ball-font: 12px; gap: 3px; }
-  .batch-ticket button { padding: 0 4px; }
+  .batch-ticket > button { padding: 0 4px; }
   .batch-ticket button svg { display: none; }
 }

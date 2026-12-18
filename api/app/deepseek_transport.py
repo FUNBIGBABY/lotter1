@@ -11,7 +11,7 @@ import httpx
 from .agent_modes import MODES, AgentMode, disconnected
 from .agent_protocol import AgentTurn, check_messages, parse_turn, sent_step
 from .assistant_analysis import DrawAnalysis
-from .assistant_models import DrawFrequencies, PreviousReply, SuggestionContext, checked_candidate
+from .assistant_models import DrawFrequencies, PreviousReply, RejectedReply, SuggestionContext, checked_reply
 from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REPLY_BYTES,
                                  QUESTION_INPUT_BYTES, ProviderReply, _encode, _request, _unique_object)
 from .assistant_runtime import Declined
@@ -190,7 +190,15 @@ def _usage(response: dict) -> tuple[int, int, int]:
     return prompt, completion, cached
 
 
-def _validated(ctx: SuggestionContext, response: dict) -> bytes:
+def _ordered_ticket(raw: object) -> object:
+    """Only reorder a complete set of red balls, never add, deduplicate or coerce."""
+    if type(raw) is dict and type(reds := raw.get("reds")) is list and len(reds) == 6 and (
+            all(type(n) is int and 1 <= n <= 33 for n in reds) and len(set(reds)) == 6):
+        return raw | {"reds": sorted(reds)}
+    return raw
+
+
+def _validated(ctx: SuggestionContext, response: dict) -> bytes | RejectedReply:
     try:
         choice, = response["choices"]
         message = choice["message"]
@@ -213,11 +221,18 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes:
                 fields.add("candidates")
             if ctx.action == "ask":
                 fields.add("answer")
-            if type(raw) is not dict or set(raw) != fields:
+            if type(raw) is not dict or not set(raw).issubset(fields):
                 return b""
             raw["statistics"] = statistics
-        candidate = checked_candidate(ctx, raw)
-    except (ApiError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        if ctx.agent_mode and type(raw) is dict:
+            if "candidate" in raw:
+                raw["candidate"] = _ordered_ticket(raw["candidate"])
+            if ctx.count and type(raw.get("candidates")) is list and len(raw["candidates"]) == ctx.count:
+                raw["candidates"] = [_ordered_ticket(item) for item in raw["candidates"]]
+        candidate, answer = checked_reply(ctx, raw)
+    except ApiError as exc:
+        return next((reason for reason in RejectedReply if reason.value == exc.problem.code), b"")
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return b""
     # Always source counts locally. Only ask can carry validated plain text.
     if isinstance(candidate, list):
@@ -225,7 +240,7 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes:
     else:
         reply = {"statistics": statistics, "candidate": candidate.model_dump() if candidate else None}
     if ctx.action == "ask":
-        reply["answer"] = raw["answer"]
+        reply["answer"] = answer
     return _encode(reply)
 
 
@@ -308,7 +323,7 @@ class DeepSeekTransport:
         ctx, payload = prepared
         result, completion = await self._exchange(payload, agent_mode, task_id, max_output_tokens,
                                                    lambda response: _validated(ctx, response))
-        return ProviderReply(body=result if isinstance(result, bytes) else b"", output_tokens=completion)
+        return ProviderReply(body=result if isinstance(result, (bytes, RejectedReply)) else b"", output_tokens=completion)
 
     async def agent_turn(self, *, messages: list[dict], tools: list[dict], mode: AgentMode,
                          task_id: str, step: int) -> AgentTurn:
@@ -341,8 +356,8 @@ class DeepSeekTransport:
         return turn
 
     async def _exchange(self, payload: bytes, agent_mode: AgentMode | None, task_id: str | None,
-                        max_output_tokens: int, validate: Callable[[dict], bytes | AgentTurn | None],
-                        step: int | None = None) -> tuple[bytes | AgentTurn | None, int]:
+                        max_output_tokens: int, validate: Callable[[dict], bytes | RejectedReply | AgentTurn | None],
+                        step: int | None = None) -> tuple[bytes | RejectedReply | AgentTurn | None, int]:
         mode = MODES[agent_mode] if agent_mode else None
         try:
             async with asyncio.timeout(mode.timeout_seconds if mode else 20):

@@ -3,6 +3,7 @@ import {
   ChartSpline, Check, CircleHelp, History, NotebookPen, Plus, RefreshCw, RotateCcw, ShieldCheck, Star, Tickets,
 } from 'lucide-react'
 import type { DrawDataset, ReadonlyDataset } from './data/draws'
+import type { ChartSpotlight } from './domain/chartSpotlight'
 import type { Entry } from './domain/book'
 import { hasResult } from './domain/draw'
 import { createHistory } from './domain/picker'
@@ -112,10 +113,15 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
   const accessible = !conversations || (identity && controls?.remote)
   const scope = Assistant && accessible && next && data.source === assistantSource && !session?.locked
     ? next.code + ':' + data.generation + ':' + (identity ?? '') : ''
+  const [spotlight, setSpotlight] = useState<ChartSpotlight>()
+  const [returnSignal, setReturnSignal] = useState(0)
+  useLayoutEffect(() => {
+    setSpotlight(undefined)
+  }, [scope, analysis.history[0]?.code, analysis.history.at(-1)?.code, editor.tool])
   const candidates = useRows(scope, main, changeDraft, blocked, notify)
   const rows = scope ? candidates : undefined
   const picker = usePicker(rows?.history ?? main, rows?.change ?? changeDraft,
-    blocked, !!panel || !!editor.tool || pastOpen, notify)
+    blocked || !!spotlight, !!panel || !!editor.tool || pastOpen || !!spotlight, notify)
 
   const saving = controls?.status === 'saving' || controls?.blocked || analysis.status === 'saving'
   const unsaved = controls?.dirty || (!controls && (picker.started || picker.hasRules)) ||
@@ -158,6 +164,7 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
     if (rows?.active || picker.started || picker.hasRules) {
       return notify(controls ? '已有试选或规则，请先清空或加入号码单' : '已有试选或规则，请先清空后再使用')
     }
+    setSpotlight(undefined)
     if (editor.tool) analysis.dispatch({ type: 'tool', tool: null })
     picker.changeMode('pick')
     changeDraft(createHistory(item, 'origin' in item ? item.origin : 'manual'))
@@ -237,7 +244,9 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           </>}
         </>}
 
-        <TrendChart analysis={analysis} history={history} next={next} picker={picker}
+        <TrendChart spotlight={spotlight} onClearSpotlight={() => setSpotlight(undefined)}
+          onBackToAssistant={() => { setSpotlight(undefined); setReturnSignal(value => value + 1) }}
+          analysis={analysis} history={history} next={next} picker={picker}
           rows={rows && {
             main: rows.main, active: rows.active, candidates: rows.candidates,
             focus: id => { rows.focus(id); picker.changeMode('pick') },
@@ -246,15 +255,15 @@ function Workspace({ data, controls, retry, session }: AppProps & { controls?: B
           focus={focus} toggleFocus={() => setFocus(!focus)} />
 
         {controls?.destinations}
-        <SelectionBar picker={picker} paused={!!editor.tool || !!controls?.blocked} code={next?.code ?? null}
+        <SelectionBar picker={picker} paused={!!spotlight || !!editor.tool || !!controls?.blocked} code={next?.code ?? null}
           issueLocked={controls?.locked} title={rows?.label}>
-          {next ? <button className="primary" disabled={controls?.readonly || controls?.remote?.unavailable} onClick={addTicket}>
+          {next ? <button className="primary" disabled={!!spotlight || controls?.readonly || controls?.remote?.unavailable} onClick={addTicket}>
             {picker.filled ? <Check size={18} /> : <Plus size={18} />}{controls?.remote?.confirmLabel ?? '加入号码单'}
           </button> : <button className="secondary" onClick={() => setPanel('trialFavorites')}>
             <Star size={16} />常用号码</button>}
         </SelectionBar>
         {Assistant && next && rows && <Suspense fallback={null}>
-          <Assistant key={scope} issue={next.code} generation={data.generation}
+          <Assistant key={scope} onSpotlight={live && personal ? setSpotlight : undefined} returnSignal={returnSignal} issue={next.code} generation={data.generation}
             previousCode={next.gapBefore ? null : next.previousCode}
             csrf={identity} switchTemporary={rows.switchTemporary} clearReadOnlyRows={rows.clearReadOnlyRows}
             activeReadOnly={rows.activeReadOnly}

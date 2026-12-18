@@ -12,7 +12,7 @@ from .agent_protocol import AgentTurn, sent_step
 from .agent_tools import execute_tool, local_reason, tools_for, verify_ticket
 from .assistant_models import Candidate, SuggestionContext, ToolResult
 from .assistant_runtime import Declined
-from .assistant_text import validate_analysis, validate_answer
+from .assistant_text import validate_analysis, validate_answer, without_disclaimer
 from .service import ApiError
 
 _INSTRUCTIONS = {
@@ -29,6 +29,15 @@ _POLICY = (
     "说明用户条件如何限制组合，或解释指标的含义。不要自行判断指标居中、偏大、冷热或走势。"
 )
 _WHY = re.compile("原因|解释|理由|思路|依据|为什么|为啥|为何|分析一下|说说|说明|why|explain", re.I)
+_BRIEF = re.compile(
+    r"(?:^|[,。!?;\n])(?:请)?(?:(?:只|仅)(?:给我?|看|要|显示|返回|输出)(?:一下)?(?:号码|球号|数字)"
+    r"(?:就好|即可|就行|吧)?|(?:不要|不用|无需|不需要|别)(?:再)?(?:解释|说明|分析|给出理由))(?=$|[,。!?;\n])"
+)
+
+
+def _wants_comment(question: str) -> bool:
+    compact = re.sub(r"[^\S\n]", "", unicodedata.normalize("NFKC", question))
+    return not _BRIEF.search(compact) and bool(_WHY.search(compact))
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -53,7 +62,7 @@ def _comment(ctx: SuggestionContext, ticket: Candidate, answer: str | None) -> s
     # appends independently computed facts, including any requested ball.
     if not answer or not answer.strip() or len(answer) > 320:
         raise ValueError
-    plain = "".join(unicodedata.normalize("NFKC", answer).split())
+    plain = without_disclaimer("".join(unicodedata.normalize("NFKC", answer).split()))
     if re.search(r"\d|[零一二三四五六七八九十]{1,}[号至比]|[改换替调]成|替换|换号|重选|另选|推荐号码|"
                  r"下期会|更有可能|更可能|概率更高|必中|中奖率|工具调用|tool_call|reasoning_content|"
                  r"居中|中等|适中|不偏不倚|偏[高低大小冷热]|[冷热]号|[冷热]门|处于中间|接近平均", plain, re.I):
@@ -214,7 +223,7 @@ async def run_task(ctx: SuggestionContext, send: Callable[..., Awaitable[AgentTu
                     break
                 tools = [t for t in tools if t["function"]["name"] == "generate_ticket"]
             else:
-                if plan.task != "explain_ticket" and not _WHY.search(ctx.question):
+                if plan.task != "explain_ticket" and not _wants_comment(ctx.question):
                     break
                 if step == limits.max_calls:
                     fallback = True

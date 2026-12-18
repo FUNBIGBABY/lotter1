@@ -13,7 +13,8 @@ from fastapi import FastAPI, Header, Request, Response
 from pydantic import AwareDatetime, Field
 from starlette.concurrency import run_in_threadpool
 
-from .assistant_models import SuggestionInput, SuggestionResult, check_current, checked_candidate, explain, explain_picks, prepare
+from .assistant_models import (RECHECK_NOTICE, SuggestionInput, SuggestionResult, check_current, checked_reply,
+                               explain, explain_picks, prepare)
 from .assistant_quota import QuotaService, unavailable
 from .assistant_references import ReplySigner
 from .assistant_runtime import AssistantRuntime, Unbilled
@@ -248,11 +249,13 @@ class AssistantService:
                 from .agent_engine import checked_delivery
                 picks, explanation, receipt = checked_delivery(context, raw)
             else:
-                picks = checked_candidate(context, raw)
+                picks, answer = checked_reply(context, raw)
                 if data.action == "ask" and (context.analysis or context.count) and picks and getattr(request.state, "live_personal", False):
                     explanation = explain_picks(context, picks)
+                    if context.agent_mode and answer == RECHECK_NOTICE:
+                        explanation = RECHECK_NOTICE + explanation
                 else:
-                    explanation = raw["answer"].strip() if data.action == "ask" else explain(context, simulated=not live)
+                    explanation = answer.strip() if answer is not None else explain(context, simulated=not live)
             # A cutoff can move the active issue without a generation change.
             await run_in_threadpool(lambda: check_current(load()[0], data))
             require_enabled()

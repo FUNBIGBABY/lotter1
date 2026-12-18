@@ -9,7 +9,7 @@ from .agent_modes import MODES
 from .agent_protocol import AgentTurn
 from .assistant_models import SuggestionContext
 from .assistant_runtime import Declined
-from .assistant_text import validate_answer
+from .assistant_text import validate_answer, without_disclaimer
 from .history_tools import HistoryResult, execute_history, history_reason, history_tools
 
 
@@ -47,7 +47,7 @@ def _comment(ctx: SuggestionContext, answer: str | None) -> str:
     text, question = _compact(answer), _compact(ctx.question)
     # These refer to neighbours, not a claimed sample size or ball number.
     screened = re.sub(r"上一期|下一期|同一期|相邻两期|连续两期|前后两期", "相邻期", text)
-    if (len(question) >= 8 and question in text) or _UNSUPPORTED.search(screened):
+    if (len(question) >= 8 and question in text) or _UNSUPPORTED.search(without_disclaimer(screened)):
         raise ValueError
     validate_answer(answer, ctx.frequencies(), ctx.question, agent=True)
     return answer.strip()

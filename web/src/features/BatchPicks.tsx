@@ -5,7 +5,7 @@ import { constraints, describe } from '../domain/assistantCommands'
 import { complete, digits } from '../domain/chart'
 import type { Draft } from '../domain/picker'
 import { ticketKey, type Ticket } from '../domain/tickets'
-import { Numbers } from './Numbers'
+import { Numbers, type InspectBall } from './Numbers'
 import './batchPicks.css'
 
 type Options = {
@@ -63,10 +63,11 @@ type Results = {
   paused: boolean
   disabled: boolean
   place: (value: Ticket | Ticket[]) => void
+  inspect?: (position: number) => InspectBall
   again?: () => void
 }
 
-export function BatchResults({ tickets, saved, outdated, paused, disabled, place, again }: Results) {
+export function BatchResults({ tickets, saved, outdated, paused, disabled, place, again, inspect }: Results) {
   const existing = new Set(saved.map(ticketKey))
   const fresh = tickets.filter(ticket => !existing.has(ticketKey(ticket)))
   const uniqueRed = new Set(tickets.flatMap(ticket => ticket.reds))
@@ -80,7 +81,7 @@ export function BatchResults({ tickets, saved, outdated, paused, disabled, place
       const duplicate = !fresh.includes(ticket)
       return <div className="batch-ticket" key={i}>
         <span className="batch-index">{digits(i + 1)}</span>
-        <Numbers pick={ticket} />
+        <Numbers pick={ticket} inspect={inspect?.(i + 1)} />
         {!outdated && <button type="button" aria-label={'第' + (i + 1) + '注放到图上'}
           title={duplicate ? '已在本期号码单' : '放到图上'} disabled={paused || duplicate}
           onClick={() => place(ticket)}>

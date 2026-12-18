@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from enum import Enum
 from math import comb
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 from uuid import UUID
@@ -11,9 +12,10 @@ from pydantic import AfterValidator, Field, ValidationError, field_validator, mo
 from .agent_modes import AgentMode
 from .history_tools import HistoryPlan, HistoryQuery, HistoryResult
 from .assistant_analysis import DrawAnalysis, summarize
-from .ticket_facts import ticket_facts, validate_ticket_request
+from .ticket_facts import ticket_facts, validate_batch_request, validate_ticket_request
 from .assistant_runtime import Declined
-from .assistant_text import validate_analysis, validate_answer, validate_edit_description, validate_question
+from .assistant_text import (UnsafeText, asks_for_ticket, screen_answer, validate_analysis, validate_counts,
+                             validate_edit_description, validate_question)
 from .models import MAX_HISTORY, Blue, Code, Model, ResponseBase, Revision
 from .service import ApiError, View
 from .solve_models import SolveSpec
@@ -424,35 +426,86 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
     return context
 
 
-def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | list[Candidate] | None:
+class RejectedReply(Enum):
+    """Only fixed categories may cross the adapter on a failed paid response."""
+
+    TICKET = "INVALID_TICKET"
+    EXPLANATION = "INVALID_EXPLANATION"
+
+    def __bool__(self) -> bool:
+        # Like an empty provider body, settle the attempt as failed.
+        return False
+
+    def error(self) -> ApiError:
+        message = ("号码、注数或选号条件未通过核验" if self is self.TICKET else "助手说明未通过核验")
+        return ApiError(502, self.value, message + "，未自动重试", True)
+
+
+RECHECK_NOTICE = "原说明未通过核验，已按实际号码重新核算。"
+Picks = Candidate | list[Candidate] | None
+
+
+def checked_candidate(context: SuggestionContext, raw: object) -> Picks:
+    return checked_reply(context, raw)[0]
+
+
+def checked_reply(context: SuggestionContext, raw: object) -> tuple[Picks, str | None]:
     # Only ask permits a bounded text field. Reject model-supplied operations.
     invalid = ApiError(502, "INVALID_SUGGESTION", "未能核实助手结果，请核对额度或继续手选", True)
+    agent = context.agent_mode is not None
+    if agent and isinstance(raw, RejectedReply):
+        raise raw.error()
+    bad_ticket = RejectedReply.TICKET.error() if agent else invalid
+    bad_text = RejectedReply.EXPLANATION.error() if agent else invalid
     # Pydantic instances can be constructed without validation. Accept
     # only the decoded JSON objects here, including the nested objects.
-    if (type(raw) is not dict or type(raw.get("statistics")) is not dict or
-            (raw.get("candidate") is not None and type(raw["candidate"]) is not dict)):
+    if type(raw) is not dict or type(raw.get("statistics")) is not dict:
         raise invalid
+    if raw.get("candidate") is not None and type(raw["candidate"]) is not dict:
+        raise bad_ticket
     if context.count is None:
         if "candidates" in raw:
-            raise invalid
+            raise bad_ticket
     elif (raw.get("candidate") is not None or type(raw.get("candidates")) is not list
           or len(raw["candidates"]) != context.count or any(type(pick) is not dict for pick in raw["candidates"])):
-        raise invalid
+        raise bad_ticket
     try:
-        if context.action == "ask":
-            result = QuestionReply.model_validate(raw)
-            validate_answer(result.answer, context.frequencies(), context.question, agent=context.agent_mode is not None)
-            if context.analysis:
-                if result.candidate is not None:
-                    validate_ticket_request(context.question, result.candidate, context.frequencies())
-                validate_analysis(result.answer, context.frequencies(), context.analysis, result.candidate,
-                                  context.previous.candidate if context.previous else None)
-        else:
-            result = ModelReply.model_validate(raw)
-    except (ValidationError, ValueError):
+        result = (QuestionReply if context.action == "ask" else ModelReply).model_validate(raw)
+    except ValidationError as exc:
+        fields = {e["loc"][0] for e in exc.errors(include_input=False) if e["loc"]}
+        if fields.intersection(("candidate", "candidates")):
+            raise bad_ticket from None
         raise invalid from None
-    if result.statistics != context.frequencies():
+    stats = context.frequencies()
+    if result.statistics != stats:
         raise invalid
+    picks = _check_picks(context, result, bad_ticket)
+    if not isinstance(result, QuestionReply):
+        return picks, None
+    try:
+        plain = screen_answer(result.answer, context.question, agent=agent)
+        if context.editing:
+            validate_edit_description(result.answer, context.previous.candidate, result.candidate)
+    except UnsafeText:
+        raise invalid from None
+    except ValueError:
+        raise bad_text from None
+    try:
+        validate_counts(plain, stats, context.question)
+        if context.analysis:
+            validate_analysis(result.answer, stats, context.analysis, result.candidate,
+                              context.previous.candidate if context.previous else None)
+    except ValueError:
+        # A bad number in optional commentary never relaxes a ticket rule.
+        # Discard the text before signing, logging or saving any part of it.
+        requested = context.count or context.editing or asks_for_ticket(context.question)
+        if agent and picks and requested and (context.count or context.analysis):
+            return picks, RECHECK_NOTICE
+        raise bad_text from None
+    return picks, result.answer
+
+
+def _check_picks(context: SuggestionContext, result: ModelReply, invalid: ApiError) -> Picks:
 
     def allowed(pick: Candidate) -> bool:
         return (set(context.required_reds).issubset(pick.reds)
@@ -463,6 +516,11 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | li
     if result.candidates is not None:
         if context.action == "analyze" or context.previous or context.editing or not all(map(allowed, result.candidates)):
             raise invalid
+        if context.agent_mode and context.action == "ask":
+            try:
+                validate_batch_request(context.question, result.candidates, context.frequencies())
+            except ValueError:
+                raise invalid from None
         return result.candidates
     candidate = result.candidate
     if context.action == "ask" and candidate is None and not context.editing:
@@ -473,11 +531,11 @@ def checked_candidate(context: SuggestionContext, raw: object) -> Candidate | li
         return None
     if candidate is None or not allowed(candidate):
         raise invalid
-    if context.editing:
-        if not context.previous or not context.previous.candidate or context.action != "ask":
-            raise invalid
+    if context.editing and (not context.previous or not context.previous.candidate or context.action != "ask"):
+        raise invalid
+    if context.action == "ask" and context.analysis:
         try:
-            validate_edit_description(result.answer, context.previous.candidate, candidate)
+            validate_ticket_request(context.question, candidate, context.frequencies())
         except ValueError:
             raise invalid from None
     return candidate

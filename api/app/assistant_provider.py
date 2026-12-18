@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .agent_modes import MODES, AgentMode
-from .assistant_models import MockAdapter, SuggestionContext
+from .assistant_models import MockAdapter, RejectedReply, SuggestionContext
 from .assistant_runtime import Declined
 
 SCENARIOS = MockAdapter.scenarios
@@ -26,7 +26,7 @@ def validate_limits(max_input_bytes: int, max_output_tokens: int) -> None:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProviderReply:
-    body: bytes
+    body: bytes | RejectedReply
     output_tokens: int
 
 
@@ -106,8 +106,11 @@ class ProviderAdapter:
         # A completed but invalid reply can still incur a cost. Return
         # invalid data for checked_candidate instead of reporting a refusal.
         if (type(reply) is not ProviderReply or type(reply.output_tokens) is not int
-                or not 1 <= reply.output_tokens <= output_limit
-                or type(reply.body) is not bytes or len(reply.body) > reply_limit):
+                or not 1 <= reply.output_tokens <= output_limit):
+            return None
+        if mode and isinstance(reply.body, RejectedReply):
+            return reply.body
+        if type(reply.body) is not bytes or len(reply.body) > reply_limit:
             return None
         try:
             decoded = json.loads(reply.body.decode("utf-8"), object_pairs_hook=_unique_object)

@@ -2389,6 +2389,8 @@
               "ASSISTANT_TIMEOUT",
               "ASSISTANT_UNAVAILABLE",
               "INVALID_SUGGESTION",
+              "INVALID_TICKET",
+              "INVALID_EXPLANATION",
               "STALE_ISSUE",
               "NO_VERIFIED_DRAWS",
               "REFERENCE_UNAVAILABLE",
