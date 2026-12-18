@@ -3,6 +3,7 @@ import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import type { Reference } from '../domain/assistantFollow'
+import { assistantContext } from '../domain/assistantContext'
 import { questionHistory } from '../domain/assistantQuestion'
 import { enoughCombinations, insufficient } from '../domain/assistantBatch'
 import { liveQuestionRows } from '../domain/liveAnalysis'
@@ -208,22 +209,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   const thread = [...session?.archived ?? [], ...messages]
-  const eligible = ({ reference }: Turn) =>
-    reference?.issue === issue && reference.generation === generation ? [reference] : []
-  const available = thread.flatMap(eligible)
-  // Never let “上一注” silently refer to a different ticket before a batch.
-  const afterBatch = thread.slice(thread.reduce((start, turn, i) => turn.tickets ? i + 1 : start, 0))
-  const implicit = afterBatch.flatMap(eligible)
-  const previous = afterBatch.reduce<Ticket | null>((ticket, turn) =>
-    turn.ticket && (!turn.archived || (turn.archived.issue === issue && turn.archived.generation === generation))
-      ? turn.ticket : ticket, null)
+  const { available, implicit, previous } = assistantContext(thread, issue, generation)
   const recent = turns.at(-1) ?? session?.archived.at(-1)
   const route = routeAssistant(text, {
-    live, deepseek, draft, history, all: props.allHistory, saved, previous, implicit, selected,
+    live, deepseek, draft, history, all: props.allHistory, saved, previous, implicit, selected, available,
     recent: recent && {
       local: 'local' in recent ? recent.local : undefined,
       periods: 'periods' in recent ? recent.periods : undefined,
-      reference: 'reference' in recent && recent.reference && available.includes(recent.reference)
+      reference: 'reference' in recent && recent.reference && available.has(recent.reference)
         ? recent.reference : undefined,
     },
   })
@@ -321,7 +314,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       return setNotice('走势范围已变化，请重新选择。')
     }
     const asking = action === 'ask'
-    if (follow && (!deepseek || !available.includes(follow.reference))) {
+    if (follow && (!deepseek || !available.has(follow.reference))) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
     const rows = !asking && !instruction.count ? history : live

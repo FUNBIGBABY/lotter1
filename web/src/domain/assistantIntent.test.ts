@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { previewHistory } from '../data/preview'
+import { assistantContext } from './assistantContext'
 import type { Reference } from './assistantFollow'
 import { routeAssistant } from './assistantIntent'
 import type { Draw } from './draw'
@@ -11,11 +12,12 @@ const all: Draw[] = previewHistory.map((r, i) => i === previewHistory.length - 1
   ? { ...r, resultState: 'pending', reds: [], blue: null } : { ...r, resultState: 'verified' })
 const history = all.slice(-10)
 const draft = createHistory({ reds: [], blue: null }).present
-const ctx = { live: true, deepseek: true, all, history, saved: [], previous: null, implicit: [], draft }
+const ctx = { live: true, deepseek: true, all, history, saved: [], ...assistantContext([], '2026142', 1), draft }
 const candidate = { reds: [1, 4, 5, 10, 12, 33], blue: 2 }
 const reference: Reference = { issue: '2026142', generation: 1, token: 'a'.repeat(64),
   from_issue: all.at(-21)!.code, to_issue: all.at(-2)!.code, candidate, answer: '一注参考' }
-const thread = { ...ctx, implicit: [reference], recent: { reference } }
+const thread = { ...ctx, recent: { reference },
+  ...assistantContext([{ reference, ticket: candidate, instruction: { action: 'ask', draft } }], '2026142', 1) }
 
 // Fixed regressions from the 75-message trial. Check what would actually be
 // sent to the model, not whether a particular keyword matched.

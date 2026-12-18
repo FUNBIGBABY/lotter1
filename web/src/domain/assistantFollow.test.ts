@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { followQuestion, describeEdit, matchesEdit, referenceCounts, validReference, type Reference } from './assistantFollow'
+import { followQuestion, describeEdit, isBallEdit, matchesEdit, referenceCounts, validReference, type Reference } from './assistantFollow'
 import { questionHistory } from './assistantQuestion'
 import type { Draw } from './draw'
 import { createHistory } from './picker'
@@ -78,6 +78,69 @@ it('指定保留的球色不能被隐式换掉', () => {
   expect(followQuestion('蓝球别换成09', draft, recent)).toContain('请明确')
   expect(followQuestion('保留红球03，蓝球改成09', draft, recent)).toContain('每次请改一颗球')
 })
+
+const original = { reds: [3, 8, 14, 20, 25, 31], blue: 6 }
+const trial = { ...first, candidate: original }
+const correction = { color: 'red' as const, remove: 8, replace_with: 18 }
+
+it.each(['我说错了，红球不是08，是18，别的都不变', '不是08是18', '不是红球08，而是红球18',
+  '红球 ０８ 应该是 １８', '红球08号应为18号，保留其他球', '我说错了，把红球08改成18，其他不变',
+  '红球不是08，换成18，其余五个红球保持不变', '不是08，改为18，其他红球都别改',
+  '按近 20 期，红球不是 08，应该是 18，其他6个球都不要动'])('口语纠错只改指明的一颗红球 %s', text => {
+  expect(isBallEdit(text)).toBe(true)
+  expect(followQuestion(text, draft, [first, trial, analysis])).toEqual({ reference: trial, edit: correction })
+  expect(followQuestion(text, draft, [first, analysis], trial)).toEqual({ reference: trial, edit: correction })
+  expect(followQuestion(text, draft, [trial], analysis)).toContain('没有可引用的候选号')
+  expect(followQuestion(text, draft, [])).toContain('没有可引用的候选号')
+})
+
+it('复现实测第 27 次的纠错，拦住整注重选或偷换蓝球', () => {
+  const corrected = { reds: [3, 14, 18, 20, 25, 31], blue: 6 }
+  expect(matchesEdit(original, correction, corrected)).toBe(true)
+  expect(matchesEdit(original, correction, { ...corrected, blue: 5 })).toBe(false)
+  expect(matchesEdit(original, correction, { reds: [6, 9, 12, 16, 18, 27], blue: 5 })).toBe(false)
+  expect(describeEdit(correction)).toBe('红球 08 换成 18，其余号码不变。')
+})
+
+it('新旧号码同属蓝球，未指定替换值时允许只换一球', () => {
+  const ref = { ...first, candidate: { ...original, blue: 8 } }
+  for (const text of ['蓝球不是08是09', '蓝球应该是09，红球不变', '只换蓝球，把08改为09，红球不动']) {
+    expect(followQuestion(text, draft, [ref])).toEqual({
+      reference: ref, edit: { color: 'blue', remove: 8, replace_with: 9 },
+    })
+  }
+  for (const text of ['只换蓝球', '能不能换个蓝球？', '只改蓝球，保留其他球']) {
+    expect(followQuestion(text, draft, [ref])).toEqual({ reference: ref, edit: { color: 'blue', remove: 8 } })
+  }
+  expect(followQuestion('把红球05换掉吧，其他号码都不要动', draft, recent))
+    .toEqual({ reference: first, edit: { color: 'red', remove: 5 } })
+})
+
+it('纠错时不绕开球色歧义、旧球、重复、锁定和排除检查', () => {
+  expect(followQuestion('不是01，是09', draft, recent)).toContain('注明红球或蓝球')
+  expect(followQuestion('不是01，是09', draft, [trial])).toContain('没有这颗球')
+  expect(followQuestion('蓝球不是06，是18', draft, [trial])).toContain('蓝球范围')
+  expect(followQuestion('红球08应该是14', draft, [trial])).toContain('重复')
+  expect(followQuestion('红球别动，不是08是18', draft, [trial])).toContain('被要求保留')
+  expect(followQuestion('不是08是18', { locked: { reds: [8], blue: null }, excluded: draft.excluded }, [trial]))
+    .toContain('锁定')
+  expect(followQuestion('不是08是18', { locked: draft.locked, excluded: { reds: [18], blues: [] } }, [trial]))
+    .toContain('排除')
+})
+
+it.each(['红球不是08', '我说错了，红球08', '不是08，应该是', '不是08，是18还是19', '不是红球08，是蓝球09',
+  '我说错了，红球不是08是18，蓝球不是06是04', '红球08应该是-18', '红球08应该是1.8', '红球08应该是1 8',
+  '红球08应该是018', '我不想换掉红球08', '不要把红球08换成18', '不是让你把红球08换成18', '蓝球别改成09'])(
+  '不确定、否定和多球更改留在本机澄清 %s', text => {
+    expect(typeof followQuestion(text, draft, [trial])).toBe('string')
+  })
+
+it.each(['近20期红球08是不是开了3次？', '红球是不是08？', '蓝球08应该是4次吧', '不是10期，是20期',
+  '我说错了，改成近30期', '红球08的遗漏应该是18', '红球08不是热号吗', '请给我一注，红球08必须有'])(
+  '普通问题和统计数字不触发改球 %s', text => {
+    expect(isBallEdit(text)).toBe(false)
+    expect(followQuestion(text, draft, [trial])).toBeUndefined()
+  })
 
 it.each([
   ['把01换成08', '注明红球或蓝球'], ['把红球08换成12', '没有这颗球'],

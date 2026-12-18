@@ -20,12 +20,19 @@ from tests.serve_live import PUBLIC, synthetic_pages
 from tests.serve_personal import make_site, personal_assistant, running_site
 
 PICK = "请根据最近20期中奖球预测最有可能的一注球"
+WITH_RULES = "根据最近20期，保留红球01，排除蓝球05，给我一注"
+REPEAT = "再来一注，同样的要求"
+CORRECTION = "我说错了，红球不是01，是18，别的都不变"
 EXPAND = "那换成近30期呢？"
 EXPLAIN = "再详细解释一下"
 FIRST = dict(answer="给你一注参考，历史样本不能预测下期开奖。",
              candidate=dict(reds=[1, 4, 5, 10, 12, 33], blue=2))
 SECOND = dict(answer="这段已核实样本的红球平均和值为65，平均跨度为32。", candidate=None)
 THIRD = dict(answer="跨度用最大红球号减去最小红球号，和值则是六个红球号的总和。", candidate=None)
+CORRECTED = dict(answer="已将红球01换成18，其余号码不变。",
+                 candidate=dict(reds=[4, 5, 10, 12, 18, 33], blue=2))
+REPEATED = dict(answer="沿用上次保留和排除的要求，重新搭配一注。",
+                candidate=dict(reds=[1, 3, 8, 11, 16, 31], blue=4))
 
 
 def respond(request: httpx.Request) -> httpx.Response:
@@ -33,17 +40,31 @@ def respond(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     assert [m["role"] for m in payload["messages"]] == ["system", "user"]
     body = json.loads(payload["messages"][1]["content"])
+    question = body["question"]
     size, previous, answer = {
         PICK: (20, None, FIRST),
+        WITH_RULES: (20, None, FIRST),
+        REPEAT: (20, FIRST, REPEATED),
+        CORRECTION: (20, FIRST, CORRECTED),
         EXPAND: (30, FIRST, SECOND),
         EXPLAIN: (30, SECOND, THIRD),
-    }[body["question"]]
+    }[question]
     fields = {"action", "question", "statistics", "analysis", "variant",
               "required_reds", "excluded_reds", "required_blue", "excluded_blues"}
     if previous:
         fields.update(("previous", "editing"))
-        assert body["previous"] == previous and body["editing"] is False
+        assert body["previous"] == previous and body["editing"] is (question == CORRECTION)
     assert set(body) == fields and body["action"] == "ask"
+    if question in (WITH_RULES, EXPAND, EXPLAIN, REPEAT):
+        assert body["required_reds"] == [1] and body["excluded_blues"] == [5]
+        assert body["required_blue"] is None and body["excluded_reds"] == []
+    if question == PICK:
+        # A fresh temporary chat must not receive constraints from the ordinary one.
+        assert body["required_reds"] == body["excluded_blues"] == []
+    if question == CORRECTION:
+        assert body["required_reds"] == CORRECTED["candidate"]["reds"]
+        assert body["required_blue"] == 2
+        assert body["excluded_reds"] == [1] and body["excluded_blues"] == []
     # synthetic_pages fixes the red balls and cycles the blue through 01..16.
     blues = [1 + n % 16 for n in range(100 - size, 100)]
     assert body["statistics"] == {
@@ -94,7 +115,7 @@ def main():
                 subprocess.run(["node", "scripts/check-live-questions.mjs", args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
-            assert budget["success"] == budget["attempts"] == 8
+            assert budget["success"] == budget["attempts"] == 12
 
 
 if __name__ == "__main__":

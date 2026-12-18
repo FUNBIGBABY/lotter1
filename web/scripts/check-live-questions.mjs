@@ -9,8 +9,14 @@ if (extra.length || !['chrome', 'webkit'].includes(engine) || !/^http:\/\/127\.0
     !/^[a-f0-9]{32}$/.test(marker)) throw new Error('Run tests.check_live_questions instead')
 
 const pick = '请根据最近20期中奖球预测最有可能的一注球'
+const withRules = '根据最近20期，保留红球01，排除蓝球05，给我一注'
+const repeat = '再来一注，同样的要求'
+const correction = '我说错了，红球不是01，是18，别的都不变'
+const redEdit = '红球 01 换成 18，其余号码不变。'
+const rules = '保留红球 01。排除蓝球 05'
 const expand = '那换成近30期呢？'
 const explain = '再详细解释一下'
+const requests = [withRules, expand, explain, pick, correction, repeat]
 const button = (root, name) => root.getByRole('button', { name, exact: true })
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
 const system = existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe')
@@ -37,7 +43,7 @@ async function check(mobile) {
     }
     if (url.pathname === path + 'suggest') {
       const input = req.postDataJSON()
-      if (!fixture || input.suggestion?.message !== [pick, expand, explain, pick][sent.length]) {
+      if (!fixture || input.suggestion?.message !== requests[sent.length]) {
         errors.push('unexpected or repeated question')
         return route.abort()
       }
@@ -52,7 +58,7 @@ async function check(mobile) {
   const field = chat.getByRole('textbox', { name: '输入选号指令' })
   const cards = chat.locator('.chat-reply:has(.chat-answer)')
   const comparisons = chat.getByTestId('period-comparison')
-  const remaining = () => '总余量 ' + (50 - (mobile ? 4 : 0) - sent.length) + ' 次'
+  const remaining = () => '总余量 ' + (50 - (mobile ? requests.length : 0) - sent.length) + ' 次'
   const noOverflow = async locator => {
     expect(await locator.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   }
@@ -66,17 +72,35 @@ async function check(mobile) {
     await field.fill(text)
     await button(chat, '发送指令').click()
   }
-  async function previewOnly(text, { count, size, rules, edit, structured = false } = {}) {
+  async function clarify(text, cancelQuote = false) {
+    const before = sent.length
+    await field.fill(text)
+    if (cancelQuote) await button(chat, '取消引用').click()
+    await button(chat, '发送指令').click()
+    await expect(chat.locator('.chat-notice')).toContainText(cancelQuote ? '已取消引用' : '没有可引用')
+    await expect(consent).toHaveCount(0)
+    await expect(chat.locator('.chat-quote')).toHaveCount(0)
+    await expect(field).toHaveValue(text)
+    await expect(chat).toContainText(remaining())
+    expect(sent).toHaveLength(before)
+    expect(errors).toEqual([])
+    await field.fill('')
+  }
+  async function previewOnly(text, { count, size, rules, previous, edit, structured = false } = {}) {
     const before = sent.length
     await submit(text)
-    const kind = count ? '多注选号 · ' + count + ' 注' : edit ? '引用追问' : '自然语言提问'
+    const kind = count ? '多注选号 · ' + count + ' 注' : previous ? '引用追问' : '自然语言提问'
     await expect(consent.locator('#provider-details > strong')).toContainText(kind)
     if (structured) await expect(consent.locator('.provider-question')).toHaveCount(0)
     else await expect(consent.locator('.provider-question')).toHaveText(text)
     if (size) await expect(consent).toContainText('同时发送 ' + size + ' 期已核实样本')
     if (rules) await expect(consent.locator('.provider-rules').last()).toContainText(rules)
+    if (previous) {
+      await expect(consent.locator('.provider-reference')).toContainText(previous.explanation)
+      await expect(consent.getByRole('checkbox')).toHaveCount(0)
+    } else await expect(consent.locator('.provider-reference')).toHaveCount(0)
     if (edit) await expect(consent.locator('.provider-edit')).toHaveText(edit)
-    else await expect(consent.locator('.provider-reference')).toHaveCount(0)
+    else await expect(consent.locator('.provider-edit')).toHaveCount(0)
     await noOverflow(consent)
     await button(consent, '取消').click()
     await expect(consent).toHaveCount(0)
@@ -85,8 +109,9 @@ async function check(mobile) {
     expect(errors).toEqual([])
     await expect(chat).toContainText(remaining())
   }
-  async function ask(question, size, previous, temporary = false) {
+  async function ask(question, size, { previous, temporary = false, edit } = {}) {
     const before = sent.length
+    const cardCount = await cards.count()
     await submit(question)
     await expect(consent.locator('.provider-question')).toHaveText(question)
     await expect(consent).toContainText('和值')
@@ -108,16 +133,16 @@ async function check(mobile) {
     if (previous) {
       expect(input.suggestion.reference_consent).toBe(true)
       expect(input.suggestion.reference).toEqual(previous.reference)
-      expect(input.suggestion.edit).toBeUndefined()
+      expect(input.suggestion.edit).toEqual(edit)
     } else expect(input.suggestion.reference).toBeUndefined()
     expect(reply.result).toMatchObject({
       source: 'snapshot', action: 'ask', simulated: false, statistics: { sample_size: size },
     })
     if (temporary) expect(reply.conversation).toBeNull()
-    await expect(cards).toHaveCount(temporary ? 1 : sent.length)
+    await expect(cards).toHaveCount(cardCount + 1)
     const card = cards.last()
     await expect(card.locator('.chat-answer')).toHaveText(reply.result.explanation)
-    await expect(card.locator('.numbers .ball')).toHaveCount(previous ? 0 : 7)
+    await expect(card.locator('.numbers .ball')).toHaveCount(!previous || edit || question === repeat ? 7 : 0)
     const stats = card.getByTestId('verified-analysis')
     await expect(stats.locator('summary')).toContainText('本机核算')
     await expect(stats).toContainText(String(size))
@@ -136,6 +161,8 @@ async function check(mobile) {
     await expect(page.locator('.assistant-summary')).toContainText(remaining())
     await button(page, '选号助手').click()
     await expect(chat.locator('.chat-context')).toContainText('当前 10 期')
+    await clarify(repeat)
+    await clarify(correction)
     await submit('近101期帮我选一注')
     await expect(chat.locator('.chat-notice')).toContainText(/99|100/)
     await expect(field).toHaveValue('近101期帮我选一注')
@@ -160,10 +187,16 @@ async function check(mobile) {
     })
     await previewOnly(pick, { size: 20 })
 
-    const first = await ask(pick, 20)
-    await previewOnly('红球别动，蓝球改成09', { size: 20, edit: '蓝球 02 换成 09，其余号码不变。' })
-    const second = await ask(expand, 30, first.result)
-    const third = await ask(explain, 30, second.result)
+    const first = await ask(withRules, 20)
+    const firstQuote = { size: 20, rules, previous: first.result }
+    await previewOnly(repeat, firstQuote)
+    await clarify(repeat, true)
+    await previewOnly(correction, { ...firstQuote, edit: redEdit, rules: '保留红球 18。排除蓝球 05' })
+    await clarify(correction, true)
+    await previewOnly('红球别动，蓝球改成09', { ...firstQuote, edit: '蓝球 02 换成 09，其余号码不变。' })
+    const second = await ask(expand, 30, { previous: first.result })
+    await previewOnly('那按这个思路帮我配一注吧', { size: 30, previous: second.result })
+    const third = await ask(explain, 30, { previous: second.result })
     expect(third.result.from_issue).toBe(second.result.from_issue)
     expect(third.result.to_issue).toBe(second.result.to_issue)
     await cards.last().getByTestId('verified-analysis').scrollIntoViewIfNeeded()
@@ -192,9 +225,16 @@ async function check(mobile) {
     await button(chat, '临时对话').click()
     await expect(comparisons).toHaveCount(0)
     await expect(cards).toHaveCount(0)
-    await ask(pick, 20, undefined, true)
+    await clarify(repeat)
+    const temporary = await ask(pick, 20, { temporary: true })
+    const corrected = await ask(correction, 20, {
+      temporary: true, previous: temporary.result, edit: { color: 'red', remove: 1, replace_with: 18 },
+    })
+    expect(corrected.result.candidate).toEqual({ reds: [4, 5, 10, 12, 18, 33], blue: 2 })
+    await expect(cards.last().locator('.numbers .ball')).toHaveText(['04', '05', '10', '12', '18', '33', '02'])
     await button(chat, '结束临时对话').click()
     await expect(cards).toHaveCount(0)
+    await clarify(correction)
     await button(chat, '会话历史').click()
     const history = dialog(page, '会话历史')
     await expect(history.getByTestId('conversation-item')).toHaveCount(mobile ? 2 : 1)
@@ -211,8 +251,12 @@ async function check(mobile) {
     await expect(comparisons).toHaveCount(0)
     await expect(cards).toHaveCount(3)
     await expect(cards.last().locator('.chat-answer')).toHaveText(third.result.explanation)
+    await button(cards.first(), '追问').click()
+    await previewOnly(repeat, firstQuote)
+    const repeated = await ask(repeat, 20, { previous: archive.turns[0].result })
+    expect(repeated.result.candidate).toEqual({ reds: [1, 3, 8, 11, 16, 31], blue: 4 })
     await noOverflow(chat)
-    expect(sent).toHaveLength(4)
+    expect(sent).toHaveLength(requests.length)
     expect(errors).toEqual([])
   } finally {
     await context.close()
@@ -222,7 +266,7 @@ async function check(mobile) {
 try {
   await check(false)
   await check(true)
-  console.log(engine + ' L05 multi-turn questions, checked analysis, comparisons, archive and temporary mode passed')
+  console.log(engine + ' AI02 contextual picks, corrections, analysis, comparisons, archive and temporary mode passed')
 } finally {
   await browser.close()
 }

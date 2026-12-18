@@ -54,6 +54,7 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
           <p>{follow.reference.answer}</p>
           {follow.reference.candidate && <p>{describe(follow.reference.candidate)}</p>}
           {follow.edit && <p className="provider-edit">{describeEdit(follow.edit)}</p>}
+          {live && !follow.edit && <p>请核对下方的期数和选号条件。和值、奇偶等要求请在本次问题中写明。</p>}
         </div>}
         <p>同时发送 {verified} 期已核实样本的各球次数、操作类型和生成序号。</p>
         {live && <>

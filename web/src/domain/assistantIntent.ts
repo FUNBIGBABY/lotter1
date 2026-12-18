@@ -1,6 +1,7 @@
 import { batchInstruction, singlePickInstruction } from './assistantBatch'
 import { interpret, type Instruction } from './assistantCommands'
-import { followQuestion, type Reference } from './assistantFollow'
+import { inheritedDraft, type assistantContext } from './assistantContext'
+import { followQuestion, isBallEdit, type Follow, type Reference } from './assistantFollow'
 import type { Draw } from './draw'
 import { asksForInterpretation, continueLocal, continuesAnalysis, recentVerifiedRows } from './liveAnalysis'
 import { periodComparison, type PeriodComparison } from './periodComparison'
@@ -10,15 +11,13 @@ import { strategyIntent, type StrategyIntent } from './strategyIntent'
 import { toTicket, type Ticket } from './tickets'
 import { trendQuery, type TrendQuery } from './trendQuery'
 
-type Context = {
+type Context = ReturnType<typeof assistantContext> & {
   live: boolean
   deepseek: boolean
   draft: Draft
   history: readonly Draw[]
   all: readonly Draw[]
   saved: readonly Ticket[]
-  previous: Ticket | null
-  implicit: Reference[]
   selected?: Reference | null
   recent?: { local?: TrendQuery; periods?: PeriodComparison; reference?: Reference }
 }
@@ -38,19 +37,51 @@ function wantsNewPick(line: string) {
   return /(?:挑|选|配|来|生成|推荐|给我|想要|求|预测|买)(?:个|出)?[一1][注组]|(?:帮我|给我|为我)(?:挑|配|选)(?!的|过)|生成一期|预测最有可能的[一1]注/.test(line)
 }
 
+function repeatsPick(line: string) {
+  return /(?:同样|相同|一样)的?(?:要求|条件|规则)|(?:要求|条件|规则)(?:照旧|一样|不变|相同|同上)/.test(line) ||
+    /(?:沿用|照搬|照|按|用)(?:上次|上一?[注组]|刚才|之前|原来|刚刚)的?(?:要求|条件|规则)/.test(line) ||
+    /(?:跟|和)(?:刚才|上次|上一?[注组])一样/.test(line) && /再来|再选|要求|条件|规则/.test(line) ||
+    /^(?:请|帮我|那)?再(?:给我|帮我)?(?:来|配|选|挑|生成|推荐)[一1]注(?:吧|呗|好吗)?[。!?]*$/.test(line)
+}
+
+const noPick = '当前对话没有可引用的候选号，请先生成一注或点选有号码的答复。'
+const noReply = '当前没有可引用的答复，请点「追问」或写明新问题和期数。'
+const cancelled = '已取消引用。请重新选择要追问的答复，或写明独立的新要求。'
+
+function withContext(text: string, ctx: Context, follow: Follow | string, addRules = false): AssistantRoute {
+  if (typeof follow === 'string') return { kind: 'instruction', value: follow }
+  const source = ctx.available.get(follow.reference)
+  if (!source) return { kind: 'instruction', value: noReply }
+  let draft = ctx.live ? inheritedDraft(ctx.draft, source, follow) : ctx.draft
+  if (typeof draft === 'string') return { kind: 'instruction', value: draft }
+  if (addRules && !follow.edit) {
+    const extra = singlePickInstruction(text, draft, true)
+    if (typeof extra === 'string') return { kind: 'instruction', value: extra }
+    if (extra) draft = extra.draft
+  }
+  return { kind: 'instruction', value: { action: 'ask', draft, label: text.trim(), follow } }
+}
+
 // The composer preview and submit button consume the same decision. No side
 // effects here: a local question, a clarification or a cancel cannot spend quota.
 export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   const { live, deepseek, draft, history, all, selected, recent } = ctx
   const line = text.normalize('NFKC').replace(/\s/g, '')
+  const fresh = live && deepseek && /(?:不要|不想|不用|无需|别|不再|忽略|忘掉)(?:再)?(?:按|沿用|重复|用|照|参考)?(?:之前|刚才|刚刚|上次|上一?注|原来|同样)的?(?:要求|条件|规则|号码|思路)|重新开始/.test(line)
+  const repeat = live && deepseek && !fresh && repeatsPick(line)
+  const editing = live && deepseek && isBallEdit(text)
   const batch = live && line ? batchInstruction(text, draft, deepseek) : undefined
+  if ((repeat || editing) && batch !== undefined) {
+    return { kind: 'instruction', value: '追问暂时只支持一注。生成多注请单独写明条件。' }
+  }
   if (batch !== undefined) return { kind: 'instruction', value: batch }
   const strategy = line ? strategyIntent(text) : undefined
   if (strategy !== undefined) return { kind: 'strategy', value: strategy }
   const preference = preferenceIntent(text, deepseek)
   if (preference) return { kind: 'preference', value: preference }
 
-  const continuing = live && selected === undefined && continuesAnalysis(text)
+  const continuation = live && continuesAnalysis(text)
+  const continuing = continuation && selected === undefined
   const quoted = continuing && recent?.reference
   if (live && line) {
     const comparison = periodComparison(text, all, selected === undefined ? recent?.periods : undefined)
@@ -58,6 +89,26 @@ export function routeAssistant(text: string, ctx: Context): AssistantRoute {
     if (continuing && recent?.local) {
       const local = continueLocal(text, recent.local, all)
       if (local !== undefined) return { kind: 'lookup', value: local }
+    }
+    if (fresh && selected) return { kind: 'instruction', value: '请先取消引用，再按新要求选号。' }
+    if (fresh) {
+      if (editing || !/[一1][注组]|选号/.test(line)) {
+        return { kind: 'instruction', value: '本次不引用之前的答复，请写明新的选号要求。' }
+      }
+      return { kind: 'instruction', value: singlePickInstruction(text, draft, true) ?? interpret(text, draft, true) }
+    }
+    if (deepseek && selected === null && (repeat || editing || continuation)) {
+      return { kind: 'instruction', value: cancelled }
+    }
+    if (editing) {
+      return withContext(text, ctx, followQuestion(text, draft, ctx.implicit, selected ?? undefined) ?? noPick)
+    }
+    if (repeat) {
+      const reference = selected ?? [...ctx.implicit].reverse().find(r => r.candidate)
+      return withContext(text, ctx, reference?.candidate ? { reference } : noPick, true)
+    }
+    if (deepseek && continuing && !quoted && (recent || wantsNewPick(line) || /思路|再详细|上面|刚才|继续|接着/.test(line))) {
+      return { kind: 'instruction', value: noReply }
     }
     if (deepseek && !selected && !continuing && wantsNewPick(line)) {
       return { kind: 'instruction', value: singlePickInstruction(text, draft, deepseek) ?? interpret(text, draft, deepseek) }
@@ -75,11 +126,8 @@ export function routeAssistant(text: string, ctx: Context): AssistantRoute {
   // null means the user explicitly removed a reference.
   const canQuote = selected && !/生日|比较/.test(line)
   if (deepseek && selected !== null && (canQuote || typeof instruction === 'object' && instruction.action === 'ask')) {
-    const follow = quoted ? { reference: quoted } : continuing && recent
-      ? '请点要引用的答复旁的「追问」，或写明新问题和期数。'
-      : followQuestion(text.trim(), draft, ctx.implicit, selected)
-    if (typeof follow === 'string') return { kind: 'instruction', value: follow }
-    if (follow) return { kind: 'instruction', value: { action: 'ask', draft, label: text.trim(), follow } }
+    const follow = quoted ? { reference: quoted } : followQuestion(text.trim(), draft, ctx.implicit, selected)
+    if (follow) return withContext(text, ctx, follow, live && wantsNewPick(line))
   }
   return { kind: 'instruction', value: instruction }
 }

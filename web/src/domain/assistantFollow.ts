@@ -78,9 +78,38 @@ export function matchesEdit(old: Ticket, edit: Edit, next: Ticket | null) {
 const oneBall = '每次请改一颗球，例如「把红球 03 换成 09」或「换个蓝球」。'
 const noTicket = '当前对话没有可引用的候选号，请先生成一注或选择有号码的回复。'
 const unchanged = /(?:保持|保留|固定|(?:别|不要|不)(?:动|改|换))(?:全部|所有|原来?的?|六个)?[红蓝]球(?!\d)|[红蓝]球(?:都|保持|全部|先)?(?:别|不要|不)(?:变|动|改|换)(?!成|为|到|\d)/g
+const clarify = '请明确要更换的球色和目标号码，例如「红球 08 改成 18」。'
+const explicitChange = /换|改成|改为|调成|改掉|只改|改一下/
+
+function editLine(text: string) {
+  // “其余五个红球不变” does not lock every red ball or name a number to replace.
+  return text.normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '')
+    .replace(/(?:换成|改成|换到)(?=最近|近|过去|最新)/g, '').replace(livePeriodPattern, '')
+    .replace(/换[一1][注组]/g, '')
+    .replace(/(?:其[余它他]|别的|另外|剩下)的?(?:[五六56][颗个]?)?(?:号码|红球|球)?(?:都|全部)?(?:保持)?(?:别|不要|不)[变动改换](?!成|为|到|\d)/g, '其余不变')
+}
+
+// A correction must target a ticket, not a statistic or a question like
+// “红球是不是 08？”. Keep incomplete corrections local for clarification.
+function correction(line: string) {
+  if (/是不是|和值|跨度|频次|遗漏|奇偶|比例|\d(?:期|次|个|比|连号|注|组)/.test(line)) return false
+  return /不是(?:[红蓝]球?|\d)|(?:[红蓝]球?|\d号?)[,。;]?应该?[是为]/.test(line) ||
+    /(?:说|写|打|输|选)错了?|更正|纠正/.test(line) && /[红蓝]球?|号码|\d/.test(line)
+}
+
+function explicitEdit(change: string) {
+  return explicitChange.test(change) && /红|蓝|\d|其他不变|其余不变|换一个/.test(change)
+}
+
+export function isBallEdit(text: string) {
+  const line = editLine(text)
+  return correction(line) || explicitEdit(line.replace(unchanged, ''))
+}
 
 function parseEdit(line: string, old: Ticket): Edit | string {
-  if (/(?:别|不要|不用|不)(?:改|换|调)(?:成|为|到)/.test(line)) return '请明确要更换的球色和目标号码。'
+  if (/[+负-]\d|\d{3}|\d\.\d/.test(line)) return clarify
+  const negative = /(?:别|不(?:[想要用必能]|需要|是要|是让)?|无需)(?:你|再|给我|帮我)?(?:[把将][红蓝球\d]+)?(?:改|换|调)/
+  if (negative.test(line.replace(/能不能/g, ''))) return clarify
   const [left, right, extra] = line.split(/换(?:成|为|到)|改(?:成|为)|调成/)
   const before = left.match(/\d+/g) ?? []
   const after = right?.match(/\d+/g) ?? []
@@ -100,11 +129,12 @@ function parseEdit(line: string, old: Ticket): Edit | string {
 // user selects a card or uses an explicit conversational reference.
 export function followQuestion(question: string, rules: Rules, available: Reference[],
   selected?: Reference): Follow | string | undefined {
-  const line = question.normalize('NFKC').replace(/\s/g, '').replace(livePeriodPattern, '')
+  const line = editLine(question)
   // “保留红球，蓝球换成 07” names both colours but asks for a single edit.
   // Do not drop a numbered rule; conflicting instructions need clarification.
+  const correcting = correction(line)
   const change = line.replace(unchanged, '')
-  const editing = /换|改成|改为|调成|改掉/.test(change) && /红|蓝|\d|其他不变|其余不变|换一个/.test(change) ||
+  const editing = correcting || explicitEdit(change) ||
     /(?:不喜欢|去掉|不要|排除).*\d/.test(change) && (!!selected || /上一?注|这注|那注|刚才|不变|保留|不动/.test(change))
   const ticket = editing || /(?:上|这|那|刚才的|刚刚的)一?(?:注|组)|(?:为什么|为啥|为何)(?:[红蓝]球)?(?:会)?选|刚[刚才].*(?:球|号码|选)/.test(line)
   const refers = ticket || /上(?:一?[条轮次]|文)|刚刚|刚才|你说的|这个回答|这段话|再详细|继续(?:说|分析|解释)|接着说|^为什么[呢吗?。!]*$/.test(line)
@@ -113,7 +143,13 @@ export function followQuestion(question: string, rules: Rules, available: Refere
   if (ticket && !reference?.candidate) return noTicket
   if (!reference) return '当前对话没有可引用的回答，请先提问。'
   if (!editing || !reference.candidate) return { reference }
-  const edit = parseEdit(change, reference.candidate)
+  // Reuse the same ambiguity, range, lock and conflict checks as a direct
+  // replacement. Never interpret a lone correction as “choose a random ball”.
+  const request = correcting ? change
+    .replace(/不是((?:[红蓝]球?)?\d+号?)[,。;]?(?:而?是|应该?[是为]|[改换][成为])/, '$1改成')
+    .replace(/应该?[是为]/, '改成') : change
+  if (correcting && (!explicitChange.test(request) || request.includes('不是'))) return clarify
+  const edit = parseEdit(request, reference.candidate)
   if (typeof edit === 'string') return edit
   const keep = line.match(unchanged)
   if (keep?.some(clause => clause.includes(edit.color === 'red' ? '红' : '蓝'))) {

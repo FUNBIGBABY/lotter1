@@ -116,7 +116,7 @@ export function trendQuery(text: string, ctx: Context): TrendQuery | string | un
   // An explicit opt-out in its own clause is not a request for new numbers.
   // Only ignore it for action detection. Range and privacy checks use the original.
   const action = line.replace(/(?:试|候|已|所)选/g, '')
-    .replace(/(?:^|[,。!?;])(?:不用|不要|无需|别)(?:再)?(?:给我|帮我)?(?:选号|推荐号码|生成号码)(?=$|[,。!?;])/g, '')
+    .replace(/(?:^|[,。!?;])(?:然后)?(?:不用|不要|无需|别)(?:再)?(?:给我|帮我)?(?:选号|推荐号码|生成号码)(?=$|[,。!?;])/g, '')
   if (!line || /生成(?!的)|推荐(?!的)|补齐|换|改成|改为|选号|(?:选|来|给我)[一两二三\d]+[注组]|怎么选|记住|忘记|偏好|生日/.test(action) ||
     /为什么|为何|如何理解|怎么理解|什么意思|是什么意|什么是|怎么算|预测|概率|一定会|下(?:一)?期|会再开/.test(line)) return
   // Multiple spaced numbers also occur in keep/exclude commands. A reference

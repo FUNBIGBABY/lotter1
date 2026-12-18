@@ -32,6 +32,7 @@ export function batchInstruction(text: string, draft: Draft, deepseek: boolean):
   // “给我两组，每一组…” specifies a single count. “尽可能分散” is a
   // description of the requested batch, not the local 分散 strategy.
   const request = line.replace(/每\s*[一1]?\s*[注组]/g, ' ')
+    .replace(/([上这那])\s*[一1]\s*([注组])/g, '$1$2') // “上一注” is a reference, not a second count.
   const amounts = [...request.matchAll(/([-负+\.\d零一二三四五六七八九十百千两]+)\s*[注组]/g)]
   if (!amounts.length) return
   const count = periodCount(amounts[0][1])
