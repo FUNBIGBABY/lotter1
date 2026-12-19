@@ -105,6 +105,8 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     user = json.loads(payload["messages"][1]["content"])
     correction = "feedback" in user
     assert set(user) - {"planning"} == ({"clauses", "feedback"} if correction else {"clauses"})
+    if "planning" in user:
+        assert set(user["planning"]) == {"count", "periods", "known", "remaining"}
     clauses = user["clauses"]
     assert list(clauses) == [str(i) for i in range(1, len(clauses) + 1)]
     question = "".join(clauses.values())
@@ -120,8 +122,14 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     def rule(kind, target, values, source, soft=False):
         return dict(kind=kind, targets=[target], values=values, soft=soft, sources=[source])
 
-    if question == "来两注，按近18期看，红球每注三个奇数，蓝球别撞车。":
+    if question in ("来两注，按近18期看，红球每注三个奇数，蓝球别撞车。",
+                    "来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。",
+                    "来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。"):
+        # The model proposes the same two rules in all three cases. The
+        # independent review must vary with the source, not this response.
         rules = [rule("odd", 0, [3], 3), rule("distinct_blue", 0, [], 4)]
+        known = [item for item, text in zip(rules, ("红球每注三个奇数", "蓝球别撞车")) if text in question]
+        assert user["planning"]["known"] == known
         proposal = dict(status="ready", count=2, rules=rules, periods=18)
     elif question == "来两注，第三注保留红球12。":
         # No safe index exists. An old-format clarification still receives
@@ -135,7 +143,6 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         # The model can refer to an independently verified requirement by
         # its 1-based index. No frequency table or previous draw is sent.
         planning = user["planning"]
-        assert set(planning) == {"count", "periods", "known", "remaining"}
         assert planning["count"] == 2 and planning["periods"] == 20
         rules = [rule("avoid_previous", 0, [], 3), rule("frequency", 0, [2, 8], 4)]
         assert planning["remaining"] == [1, 2]
@@ -353,7 +360,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–17 interpretation, correction and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–18 interpretation, review and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")

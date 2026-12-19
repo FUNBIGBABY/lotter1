@@ -91,7 +91,8 @@ it.each([true, false])('纠错开关 %s 只改变当次理解授权，网页只�
   const [path, options] = fetchMock.mock.calls[0]
   expect(path).toBe('/api/v1/me/conversations/plan')
   expect(JSON.parse(String(options?.body))).toEqual({
-    message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true, include_workflow: true,
+    message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true,
+    include_workflow: true, include_review: true,
     ...(repair && { repair_consent: true }),
   })
 })

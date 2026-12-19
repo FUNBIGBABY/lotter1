@@ -8,6 +8,7 @@ import { preview, type AgentMode } from './agentBudget'
 
 type Props = {
   instruction: Instruction
+  focus?: readonly boolean[]
   range: string
   verified: number
   ordinary: boolean
@@ -32,7 +33,7 @@ function Workflow({ steps, verified, count }: { steps: Steps; verified: number; 
 }
 
 // A local solve never inherits a paid shortcut, even after a paid explanation.
-export function SolveConsent({ instruction, range, verified, ordinary, mode, onConfirm, onCancel }: Props) {
+export function SolveConsent({ instruction, focus, range, verified, ordinary, mode, onConfirm, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [explain, setExplain] = useState(false)
   const { solve, label } = instruction
@@ -61,7 +62,7 @@ export function SolveConsent({ instruction, range, verified, ordinary, mode, onC
         {interpretation.periods == null ? '使用当前走势图范围。' : '使用最近 ' + interpretation.periods + ' 期已核实开奖。'}
         {!interpretation.corrected && '如需修改，请取消并编辑原话。'}</p>}
       {solve && interpretation?.steps && <Workflow steps={interpretation.steps} verified={verified} count={solve.spec.count} />}
-      {solve && <SolvePreview {...solve} />}
+      {solve && <SolvePreview {...solve} focus={focus} />}
       {locks && <p className="provider-rules">每注还会遵守图上的锁定和排除条件。{locks}。</p>}
       <p>统计范围 {range}，已核实 {verified} 期。不使用长期偏好或未锁定的试选。
         {ordinary ? '本机保存条件和结果，不存提问原文。' : '本次临时对话不存档。'}</p>

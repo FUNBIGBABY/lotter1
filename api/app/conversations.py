@@ -16,7 +16,7 @@ from .conversation_models import (BatchRevision, BatchRevisionReply, Conversatio
                                   ConversationList, ConversationReply, StopReceipt)
 from .conversation_store import ConversationStore
 from .intent_plan import PlanInput, PlanResult, RepairReason
-from .plan_workflow import PlanWorkflow, workflow
+from .plan_workflow import PlanReview, PlanWorkflow, workflow
 from .plan_identity import TemporaryVersions, expired
 from .preference_models import apply_preferences
 from .preferences import PreferenceStore, add_preference_routes
@@ -33,6 +33,7 @@ class PlanReply(PlanResult):
     requests: Literal[1, 2] = Field(default_factory=lambda: 1)
     repair_reason: RepairReason | None = None
     workflow: PlanWorkflow | None = None
+    review: PlanReview | None = None
 
 
 class StopSignals:
@@ -116,6 +117,8 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         if body.include_workflow:
             receipt["workflow"] = workflow(preview.spec, preview.periods, preview.status,
                                            check.need, check.repair_reason)
+        if body.include_review:
+            receipt["review"] = check.reading.review(preview.spec.count) if preview.spec and check.reading else None
         return PlanReply(request_id=request.state.request_id, **preview.model_dump(), **receipt)
 
     @router.post("/revise", operation_id="reviseBatch", summary="从当前普通会话的多注方案追加本机修改或恢复版本")

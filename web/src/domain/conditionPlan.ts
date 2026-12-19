@@ -3,7 +3,7 @@ import type { Instruction } from './assistantCommands'
 import { isBallEdit } from './assistantFollow'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { readRequest } from './assistantRequest'
-import { scopeMismatch, scopedNewBatch, unresolvedSubject } from './planScope'
+import { reviewCoverage, scopeMismatch, scopedNewBatch, unresolvedSubject } from './planScope'
 import { previousUnavailable } from './assistantTools'
 import { hasResult, type Draw } from './draw'
 import { recentVerifiedRows } from './liveAnalysis'
@@ -14,6 +14,7 @@ import { solveIntent } from './solveIntent'
 type Plan = components['schemas']['PlanReply']
 type RepairReason = NonNullable<Plan['repair_reason']>
 type Workflow = NonNullable<Plan['workflow']>
+type Review = NonNullable<Plan['review']>
 export type Interpretation = Pick<Plan, 'evidence' | 'periods'> & { corrected?: RepairReason; steps?: Workflow['steps'] }
 type Context = {
   history: readonly Draw[]
@@ -21,6 +22,7 @@ type Context = {
   draft: Draft
   previousCode: string | null
   includeWorkflow?: boolean
+  includeReview?: boolean
 }
 export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。'
 
@@ -88,6 +90,19 @@ function exactKeys(value: object, keys: string[]) {
   return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 }
 
+function verbatim(message: string, quote: string) {
+  return typeof quote === 'string' && !!quote.trim() && [...quote].length <= 160 && message.includes(quote)
+}
+
+function validReview(message: string, review: Plan['review'], count: number): review is Review {
+  if (!review || !exactKeys(review, ['facts', 'complete']) || typeof review.complete !== 'boolean' ||
+      !Array.isArray(review.facts) || review.facts.length > 40) return false
+  if (!review.facts.length) return !review.complete
+  return review.facts.every(fact => fact && exactKeys(fact, ['rule', 'quote']) && verbatim(message, fact.quote) &&
+    fact.rule && exactKeys(fact.rule, ['kind', 'target', 'values', 'soft'])) &&
+    validSolveSpec({ count, rules: review.facts.map(fact => fact.rule) })
+}
+
 export function planRows(periods: number | null, { all, history }: Pick<Context, 'all' | 'history'>) {
   if (periods !== null) return recentVerifiedRows(all, periods)
   return history.some(d => d.resultState === 'verified' && hasResult(d)) ? history : '当前范围暂无已核实的开奖，请先调整期数。'
@@ -99,6 +114,10 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
   const fields = ['request_id', 'status', 'spec', 'periods', 'evidence']
   if (repair) fields.push('requests', 'repair_reason')
   if (ctx.includeWorkflow) fields.push('workflow')
+  if (ctx.includeReview) {
+    if (!ctx.includeWorkflow) return invalidPlan
+    fields.push('review')
+  }
   if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
   if (!repair) {
     const result = checkProposal(message, reply, ctx)
@@ -123,11 +142,12 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
 }
 
 function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: RepairReason):
-  { instruction: Instruction; rows: readonly Draw[] } | string {
-  const { spec, evidence, periods, status, workflow } = reply
+  { instruction: Instruction; rows: readonly Draw[]; focus?: readonly boolean[] } | string {
+  const { spec, evidence, periods, status, workflow, review } = reply
   if (ctx.includeWorkflow && (!workflow || !exactKeys(workflow, ['steps', 'need']) ||
       !Array.isArray(workflow.steps))) return invalidPlan
   if (status !== 'ready') {
+    if (ctx.includeReview && review !== null) return invalidPlan
     if (spec !== null || periods !== null || evidence.length || (status !== 'clarify' && status !== 'unsupported')) return invalidPlan
     if (workflow) {
       const { need, steps } = workflow
@@ -139,19 +159,28 @@ function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: R
   }
   if (!spec || !validSolveSpec(spec) || !exactKeys(spec, ['count', 'rules']) ||
       spec.rules.some(r => !exactKeys(r, ['kind', 'target', 'values', 'soft'])) ||
-      evidence.length !== spec.rules.length || evidence.some(q =>
-        typeof q !== 'string' || !q.trim() || [...q].length > 160 || !message.includes(q)) ||
+      evidence.length !== spec.rules.length || evidence.some(q => !verbatim(message, q)) ||
+      (ctx.includeReview && !validReview(message, review, spec.count)) ||
       (periods !== null && (!Number.isInteger(periods) || periods < 1 || periods > 100))) return invalidPlan
 
+  if (periods !== null && spec.rules.some(r => r.kind === 'frequency' && !r.soft && r.values[1] > periods)) {
+    return invalidPlan + '必须达到的出现次数不能超过参考期数。'
+  }
   const steps = localSteps(spec, periods)
   if (workflow && (workflow.need !== null || workflow.steps.length !== steps.length ||
       steps.some((step, i) => workflow.steps[i] !== step))) return invalidPlan + '本机执行计划与选号条件不一致。'
   const request = readRequest(message)
-  const known = solveIntent(message, request)
+  // The shortcut parser is a command interpreter. Its implicit defaults
+  // must not override the source-backed reading of a natural question.
+  const known = ctx.includeReview ? undefined : solveIntent(message, request)
   const needsPrevious = steps.includes('previous')
   const sampleText = needsPrevious ? request.line.replace(/(?:上[一1]?期|前[一1]期)/g, '') : request.line
-  const mismatch = scopeMismatch(request.line, spec, evidence, typeof known === 'object' ? known : undefined)
+  const mismatch = scopeMismatch(request.line, spec, evidence, {
+    known: typeof known === 'object' ? known : undefined, reviewed: !!review,
+  })
   if (mismatch) return invalidPlan + mismatch
+  const focus = review ? reviewCoverage(spec, evidence, review) : undefined
+  if (typeof focus === 'string') return invalidPlan + focus
   for (const match of sampleText.matchAll(livePeriodPattern)) {
     if (periodCount(match[1]) !== periods) return invalidPlan
   }
@@ -162,7 +191,7 @@ function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: R
       previous.resultState !== 'verified' || !hasResult(previous))) return previousUnavailable
   // No model answer, candidates or actions are accepted. The existing local
   // solver must still be approved and its receipt independently verified.
-  return { rows, instruction: {
+  return { rows, ...(focus && { focus }), instruction: {
     action: 'ask', label: message, draft: { ...ctx.draft, pick: ctx.draft.locked }, localOnly: true,
     ...(spec.count > 1 && { count: spec.count }),
     solve: { spec, previous, interpretation: { evidence, periods, ...(corrected && { corrected }), ...(workflow && { steps }) } },

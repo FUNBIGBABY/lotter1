@@ -18,7 +18,7 @@ from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REP
 from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
-from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, compile_plan, validate_plan_question
+from .intent_plan import PLAN_PROMPT, REVIEW_PROMPT, PlanContext, PlanResult, compile_plan, validate_plan_question
 from .plan_repair import CORRECTION_PROMPT, clarification, feedback
 from .plan_sources import clauses
 from .plan_workflow import PLANNING_PROMPT, Planning, prepare
@@ -376,7 +376,7 @@ class DeepSeekTransport:
             source = {"clauses": clauses(question)}
             planning = None
             if context.include_workflow:
-                planning, check.need = prepare(question)
+                planning, check.need = prepare(question, check.reading)
         except (KeyError, TypeError, ValueError, RecursionError):
             raise Declined(report_reason="INPUT_LIMIT") from None
 
@@ -385,7 +385,7 @@ class DeepSeekTransport:
             prompt = PLAN_PROMPT
             if planning:
                 content["planning"] = planning.payload()
-                prompt += PLANNING_PROMPT
+                prompt = REVIEW_PROMPT if check.reading else PLAN_PROMPT + PLANNING_PROMPT
             if hints:
                 content["feedback"] = hints
                 prompt += CORRECTION_PROMPT

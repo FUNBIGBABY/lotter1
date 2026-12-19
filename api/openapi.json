@@ -2266,6 +2266,10 @@
             "title": "Agent Mode",
             "type": "string"
           },
+          "include_review": {
+            "title": "Include Review",
+            "type": "boolean"
+          },
           "include_workflow": {
             "title": "Include Workflow",
             "type": "boolean"
@@ -2359,6 +2363,16 @@
             "title": "Requests",
             "type": "integer"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spec": {
             "anyOf": [
               {
@@ -2397,6 +2411,29 @@
           "request_id"
         ],
         "title": "PlanReply",
+        "type": "object"
+      },
+      "PlanReview": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedFact"
+            },
+            "maxItems": 40,
+            "title": "Facts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "facts",
+          "complete"
+        ],
+        "title": "PlanReview",
         "type": "object"
       },
       "PlanWorkflow": {
@@ -2874,6 +2911,26 @@
           "token"
         ],
         "title": "ReplyReference",
+        "type": "object"
+      },
+      "ReviewedFact": {
+        "additionalProperties": false,
+        "properties": {
+          "quote": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Quote",
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/SolveRule"
+          }
+        },
+        "required": [
+          "rule",
+          "quote"
+        ],
+        "title": "ReviewedFact",
         "type": "object"
       },
       "Selection": {

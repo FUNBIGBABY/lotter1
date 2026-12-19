@@ -20,6 +20,7 @@ from .assistant_references import ReplySigner
 from .assistant_runtime import AssistantRuntime, Unbilled
 from .intent_plan import PlanCheck, PlanContext, PlanInput, PlanResult, checked_plan
 from .models import Failure, Model, Source
+from .plan_workflow import Reading
 from .service import ApiError, View
 
 QUOTA_PATH = "/api/v1/assistant/quota"
@@ -188,6 +189,7 @@ class AssistantService:
         async with self._metered(subject, key) as attempt:
             await check()
             context = PlanContext(message=data.message, agent_mode=data.agent_mode, task_id=idempotency_key,
+                                  check=PlanCheck(reading=Reading(data.message) if data.include_review else None),
                                   repair_consent=data.repair_consent, include_workflow=data.include_workflow)
             token = disconnected.set(stopped)
             try:

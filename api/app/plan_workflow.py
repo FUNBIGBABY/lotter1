@@ -1,14 +1,16 @@
 """Read-only task planning. A recipe grants no permission to read data or run tools."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
+from pydantic import Field
+
 from .models import Model
-from .plan_facts import source_facts
-from .plan_sources import (_EDGE, _UNIT, _number, _text, clauses, explicit_count, scope, undecided,
+from .plan_facts import SourceFacts, source_facts
+from .plan_sources import (_EDGE, _UNIT, _number, _text, clauses, excerpt, explicit_count, scope, undecided,
                            unsupported_relation)
-from .solve_models import SolveSpec
+from .solve_models import SolveRule, SolveSpec
 from .ticket_solver import SolveError, check_static_constraints
 
 Step = Literal["sample", "previous", "frequency", "solve", "verify"]
@@ -34,6 +36,58 @@ PLANNING_PROMPT = (
 class PlanWorkflow(Model):
     steps: list[Step]
     need: Need | None
+
+
+class ReviewedFact(Model):
+    rule: SolveRule
+    quote: str = Field(min_length=1, max_length=160, repr=False)
+
+
+class PlanReview(Model):
+    facts: list[ReviewedFact] = Field(max_length=40)
+    complete: bool
+
+
+@dataclass(slots=True, repr=False)
+class Reading:
+    """One source of literal requirements for this request, never a model's proposal."""
+
+    question: str
+    _facts: dict[int, SourceFacts] = field(default_factory=dict, init=False)
+
+    def facts(self, count: int) -> SourceFacts:
+        # A correction may change the number of tickets. Resolve relative
+        # positions again in that case. Never cache across questions.
+        if type(count) is not int or not 1 <= count <= 5:
+            raise ValueError("invalid ticket count")
+        if count not in self._facts:
+            self._facts[count] = source_facts(self.question, count)
+        return self._facts[count]
+
+    def review(self, count: int) -> PlanReview:
+        source = self.facts(count)
+        parts = clauses(self.question)
+        facts = []
+        complete = source.complete
+        for requirement in source.rules:
+            # Match the anchor used by mismatch(). The proposal may include
+            # a longer quotation to show the subject and its antecedent.
+            try:
+                quote = excerpt(parts, [requirement.sources[-1]])
+            except ValueError:
+                complete = False
+                continue
+            fact = requirement.fact
+            for target in requirement.targets:
+                if len(facts) == 40:
+                    return PlanReview(facts=facts, complete=False)
+                try:
+                    rule = SolveRule(kind=fact.kind, target=target, values=list(fact.values), soft=fact.soft)
+                except ValueError:
+                    complete = False
+                    continue
+                facts.append(ReviewedFact(rule=rule, quote=quote))
+        return PlanReview(facts=facts, complete=complete and bool(facts))
 
 
 def execution_steps(spec: SolveSpec, periods: int | None) -> list[Step]:
@@ -75,9 +129,9 @@ def _periods(rest: str) -> set[int]:
 
 
 _DEFER = r"(?:没[有想]?定|还没说|没想好|待定|稍后|晚点|回头|等我补|接下来发)"
+_FIELD = r"(?:号码|球号|颜色|球色|哪个[红蓝]球|次数|期数|注数)"
 _MISSING = re.compile(
-    rf"(?P<item>号码|球号|哪个[红蓝]球|次数|期数|注数).{{0,5}}{_DEFER}"
-    rf"|{_DEFER}.{{0,5}}(?P<after>号码|球号|哪个[红蓝]球|次数|期数|注数)"
+    rf"(?P<item>{_FIELD}).{{0,5}}{_DEFER}|{_DEFER}.{{0,5}}(?P<after>{_FIELD})"
 )
 
 
@@ -95,8 +149,17 @@ def _missing(question: str) -> Need | None:
     return "subject" if undecided(question) else None
 
 
-def prepare(question: str) -> tuple[Planning | None, Need | None]:
+def impossible_window(spec: SolveSpec, periods: int | None) -> bool:
+    """One number can appear at most once per verified draw."""
+    return periods is not None and any(
+        r.kind == "frequency" and not r.soft and r.values[1] > periods for r in spec.rules
+    )
+
+
+def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | None, Need | None]:
     """Keep requirements scoped to the user's text, independent of the model."""
+    if reading and reading.question != question:
+        raise ValueError("reading belongs to another request")
     if need := _missing(question):
         return None, need
     if unsupported_relation(question):
@@ -123,11 +186,10 @@ def prepare(question: str) -> tuple[Planning | None, Need | None]:
     covered: set[int] = set()
     try:
         if count:
-            facts = source_facts(question, count)
+            facts = reading.facts(count) if reading else source_facts(question, count)
             if spec := facts.spec(count):
                 check_static_constraints(spec)
-                if periods and any(r.kind == "frequency" and not r.soft and r.values[1] > periods
-                                   for r in spec.rules):
+                if impossible_window(spec, periods):
                     return None, "periods"
                 known = tuple(r.directive() for r in facts.rules)
                 # A subject or antecedent may be cited by another rule, yet

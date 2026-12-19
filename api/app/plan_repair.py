@@ -28,7 +28,7 @@ CORRECTION_PROMPT = (
 )
 
 _DIFFERENCES = {
-    "reference": "use只填本题planning.known的顺序编号，从1开始，不能重复。原文分句编号仅用于sources。",
+    "reference": "use为数组时只填本题planning.known的顺序编号，从1开始，不能重复。原文分句编号仅用于sources。也可不用引用，完整列出rules。",
     "shape": "ready须给出总注数和非空规则，展开后最多40条。请逐条核对类型与参数数目。",
     "kind": "仅用规则清单里的kind。先判断原意能否表示，不能把多个条件拼成新类型。",
     "values": "values必须是整数数组。每种规则按其定义提供参数，指定蓝球列表表示任选一个。",
@@ -62,7 +62,7 @@ def feedback(question: str, check: PlanCheck) -> dict | None:
     try:
         count = explicit_count(question)
         if count and 1 <= count <= 5:
-            facts = source_facts(question, count)
+            facts = check.reading.facts(count) if check.reading else source_facts(question, count)
             if explicit := facts.spec(count):
                 check_static_constraints(explicit)
                 verified = [r.directive() for r in facts.rules]

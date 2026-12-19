@@ -1308,6 +1308,8 @@ export interface components {
              * @enum {string}
              */
             agent_mode: "quick" | "smart" | "deep";
+            /** Include Review */
+            include_review?: boolean;
             /** Include Workflow */
             include_workflow?: boolean;
             /** Message */
@@ -1343,6 +1345,7 @@ export interface components {
              * @enum {integer}
              */
             requests?: 1 | 2;
+            review?: components["schemas"]["PlanReview"] | null;
             spec: components["schemas"]["SolveSpec"] | null;
             /**
              * Status
@@ -1350,6 +1353,13 @@ export interface components {
              */
             status: "ready" | "clarify" | "unsupported";
             workflow?: components["schemas"]["PlanWorkflow"] | null;
+        };
+        /** PlanReview */
+        PlanReview: {
+            /** Complete */
+            complete: boolean;
+            /** Facts */
+            facts: components["schemas"]["ReviewedFact"][];
         };
         /** PlanWorkflow */
         PlanWorkflow: {
@@ -1504,6 +1514,12 @@ export interface components {
             to_issue: string;
             /** Token */
             token: string;
+        };
+        /** ReviewedFact */
+        ReviewedFact: {
+            /** Quote */
+            quote: string;
+            rule: components["schemas"]["SolveRule"];
         };
         /** Selection */
         Selection: {

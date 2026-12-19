@@ -40,12 +40,15 @@ async function exercise(mobile) {
   const consent = dialog(page, '确认 AI 理解条件')
   const review = dialog(page, '确认选号条件')
   const workflow = review.getByTestId('plan-workflow')
+  const lines = review.getByTestId('plan-evidence').locator('li')
   const notice = chat.locator('.chat-notice')
   const field = chat.getByRole('textbox', { name: '输入选号指令' })
   const repair = consent.getByTestId('plan-repair')
   const mode = chat.getByLabel('回答模式')
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
-  const screenshot = 'test-results/ai17-' + engine + (mobile ? '-mobile' : '-desktop')
+  const half = '来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。'
+  const different = '来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。'
+  const screenshot = 'test-results/ai18-' + engine + (mobile ? '-mobile' : '-desktop')
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
@@ -68,10 +71,32 @@ async function exercise(mobile) {
     ])
     expect(response.status()).toBe(status)
     expect(plans.at(-1)).toEqual({
-      message: text, provider_consent: 'deepseek', plan_consent: true, agent_mode: 'smart', include_workflow: true,
+      message: text, provider_consent: 'deepseek', plan_consent: true, agent_mode: 'smart',
+      include_workflow: true, include_review: true,
       ...(allowRepair && { repair_consent: true }),
     })
-    return response.json()
+    const reply = await response.json()
+    if (status === 200 && reply.status !== 'ready') expect(reply.review).toBeNull()
+    return reply
+  }
+
+  async function checkReview(plan, rules, quotes, pending = -1) {
+    // Facts follow the user's sentence order. The proposal may have a
+    // different order, so verify the annotations on the displayed rows too.
+    const facts = rules.map((rule, i) => ({ rule, quote: quotes[i] })).filter((_, i) => i !== pending)
+    expect(plan.review).toEqual({ facts, complete: pending === -1 })
+    expect(plan.evidence).toEqual(expect.arrayContaining(quotes))
+    await expect(lines.locator('.plan-source')).toHaveText(plan.evidence.map(q => '原话「' + q + '」'))
+    const markers = review.getByTestId('plan-focus')
+    await expect(markers).toHaveCount(pending === -1 ? 0 : 1)
+    if (pending !== -1) {
+      const focus = lines.nth(plan.evidence.indexOf(quotes[pending])).getByTestId('plan-focus')
+      await expect(focus).toHaveText('请重点核对')
+      await focus.scrollIntoViewIfNeeded()
+      await expect(focus).toBeInViewport({ ratio: 1 })
+      await expect(button(review, '本机生成')).toBeEnabled()
+      expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
   }
 
   async function checkWorkflow(plan, steps) {
@@ -114,9 +139,11 @@ async function exercise(mobile) {
     expect(local.solve_spec).toEqual(spec)
     expect(local.message).toBe('')
     for (const key of ['provider_consent', 'agent_mode', 'plan_consent', 'repair_consent', 'repair_reason',
-                       'evidence', 'interpretation', 'verified_rules', 'feedback', 'planning', 'include_workflow', 'workflow']) {
+                       'evidence', 'interpretation', 'verified_rules', 'feedback', 'planning', 'include_workflow',
+                       'workflow']) {
       expect(local).not.toHaveProperty(key)
     }
+    expect(JSON.stringify(runs.at(-1))).not.toMatch(/"(?:include_review|review|quote|facts|focus)":/)
     expect(reply.result.solve_result).toMatchObject({ spec, requests: 0 })
     expect(reply.result.candidates).toHaveLength(spec.count)
     return reply
@@ -164,8 +191,17 @@ async function exercise(mobile) {
     await expect(notice).toContainText('未生成号码')
     await reject('一注，保证能中大奖')
     await reject('帮我选一注，保留红球08和17，蓝球随意')
-    await checkWorkflow(await confirm(prompt), ['sample', 'solve', 'verify'])
-    await expect(review.getByTestId('plan-evidence').locator('li')).toHaveCount(2)
+    // Identical plans do not imply identical evidence. The literal version
+    // is fully checked. Its two paraphrases each need attention on one row.
+    const common = { count: 2, rules: [
+      { kind: 'odd', target: 0, values: [3], soft: false },
+      { kind: 'distinct_blue', target: 0, values: [], soft: false },
+    ] }
+    const clear = await confirm(prompt)
+    expect(clear).toMatchObject({ status: 'ready', spec: common, periods: 18 })
+    await checkWorkflow(clear, ['sample', 'solve', 'verify'])
+    await checkReview(clear, common.rules, ['红球每注三个奇数', '蓝球别撞车'])
+    await expect(lines).toHaveCount(2)
     await expect(review).toContainText('原话「蓝球别撞车」')
     await expect(review).toContainText('已核实 18 期')
     await expect(review.getByRole('checkbox')).toHaveCount(0)
@@ -174,10 +210,14 @@ async function exercise(mobile) {
     await button(review, '取消').click()
     await expect(field).toHaveValue(prompt)
     expect(runs).toHaveLength(0)
-    const plan = await confirm(prompt)
+    const plan = await confirm(half)
+    expect(plan).toMatchObject({ status: 'ready', spec: common, periods: 18, evidence: ['红球每注奇数恰好占一半', '蓝球别撞车'] })
+    await checkReview(plan, common.rules, plan.evidence, 0)
     expect(plan).not.toHaveProperty('requests')
     expect(plan).not.toHaveProperty('repair_reason')
     await expect(review.getByTestId('plan-by-ticket')).toHaveCount(0)
+    await page.screenshot({ path: screenshot + '-focus.png' })
+    expect(runs).toHaveLength(0)
     const { result } = await generate(plan.spec)
     expect(result.statistics.sample_size).toBe(18)
     expect(new Set(result.candidates.map(ticket => ticket.blue)).size).toBe(2)
@@ -188,6 +228,7 @@ async function exercise(mobile) {
     await button(dialog(page, '会话历史'), '继续对话第1项').click()
     await expect(chat.locator('.chat-reply .ball')).toHaveCount(14)
     await expect(chat).not.toContainText(prompt)
+    await expect(chat).not.toContainText(half)
     expect(runs).toHaveLength(1)
     expect(plans).toHaveLength(5)
 
@@ -208,10 +249,9 @@ async function exercise(mobile) {
     const evidence = ['第一注保留红球18', '第二注排除红球18', '两注蓝球不同']
     expect(accepted).toMatchObject({ status: 'ready', spec, periods: null, evidence })
     await checkWorkflow(accepted, ['solve', 'verify'])
-    const lines = review.getByTestId('plan-evidence').locator('li')
+    await checkReview(accepted, spec.rules, evidence)
     await expect(lines).toHaveCount(3)
     await expect(lines).toContainText(['第 1 注 · 保留红球 18', '第 2 注 · 排除红球 18', '整组 · 蓝球各不相同'])
-    await expect(lines.locator('.plan-source')).toHaveText(evidence.map(text => '原话「' + text + '」'))
     const byTicket = review.getByTestId('plan-by-ticket')
     const rows = byTicket.locator('dl > div')
     await expect(rows.first()).not.toBeVisible()
@@ -261,10 +301,17 @@ async function exercise(mobile) {
     expect(plans).toHaveLength(7)
 
     // Opt-in is per question. A good first answer needs no second request.
-    expect(await confirm(prompt, true)).toMatchObject({ status: 'ready', requests: 1, repair_reason: null })
+    const single = await confirm(different, true)
+    expect(single).toMatchObject({
+      status: 'ready', requests: 1, repair_reason: null, spec: common, periods: 18,
+      evidence: ['红球每注三个奇数', '蓝球别挑到相同的'],
+    })
+    await checkReview(single, common.rules, single.evidence, 1)
     await expect(review).toContainText('DeepSeek 1 次')
     await expect(review).not.toContainText('已纠错')
     await button(review, '取消').click()
+    await expect(field).toHaveValue(different)
+    expect(runs).toHaveLength(2)
 
     // The second failed interpretation cannot lead to a third request,
     // partially applied rules, another local generation, or a saved turn.
@@ -280,6 +327,7 @@ async function exercise(mobile) {
       { kind: 'distinct_blue', target: 0, values: [], soft: false },
     ] }
     expect(proposal).toMatchObject({ status: 'ready', requests: 2, repair_reason: 'target', spec: correctedSpec })
+    await checkReview(proposal, correctedSpec.rules, ['第一注保留红球27', '第二注排除红球27', '蓝球各不相同'])
     for (const text of ['DeepSeek 2 次', '已纠错', '注序']) await expect(review).toContainText(text)
     await expect(lines).toContainText(['第 1 注 · 保留红球 27', '第 2 注 · 排除红球 27', '整组 · 蓝球各不相同'])
     await expect(review.getByRole('checkbox')).toHaveCount(0)
@@ -315,7 +363,7 @@ async function exercise(mobile) {
     for (const text of ['DeepSeek 2 次', '已纠错', '球色和球号']) await expect(review).toContainText(text)
     await expect(lines.locator('b')).toHaveText(['必须', '尽量'])
     await expect(lines).toContainText(['第 1 注 · 保留红球 08', '第 2 注 · 排除蓝球 06'])
-    await expect(lines.locator('.plan-source')).toHaveText(original.map(text => '原话「' + text + '」'))
+    await checkReview(semantics, requirements.rules, original)
     await byTicket.locator('summary').click()
     await expect(rows.locator('dd')).toHaveText(['必须保留红球 08', '尽量排除蓝球 06'])
     expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
@@ -362,10 +410,10 @@ async function exercise(mobile) {
     const sources = ['避开上期', '每注至少两个红球出现至少8次', '两注蓝球不同']
     expect(arranged.spec.rules).toHaveLength(expected.length)
     expect(arranged.spec.rules).toEqual(expect.arrayContaining(expected))
+    await checkReview(arranged, expected, sources)
     for (const [index, rule] of arranged.spec.rules.entries()) {
       const source = sources[expected.findIndex(item => item.kind === rule.kind)]
       expect(arranged.evidence[index]).toBe(source)
-      await expect(lines.nth(index).locator('.plan-source')).toHaveText('原话「' + source + '」')
     }
     await expect(review).toContainText('已核实 20 期')
     await expect(review.getByRole('checkbox')).toHaveCount(0)
@@ -417,7 +465,8 @@ async function exercise(mobile) {
     expect(history.turns.at(-1).result.statistics).toEqual(batch.statistics)
     for (const text of [corrected, unresolved, ...proposal.evidence, reversedAction, ...original, wrongColor,
       '第一注必须保留红球09', '第二注尽量排除蓝球07', 'repair_reason', 'repair_consent', 'verified_rules',
-      ...missing.map(([text]) => text), task, ...sources, 'workflow', 'planning']) {
+      ...missing.map(([text]) => text), task, ...sources, 'workflow', 'planning', half, different,
+      ...plan.evidence, ...single.evidence, '"review":', '"include_review":', '"quote":', '"facts":', '"focus":']) {
       expect(JSON.stringify(history)).not.toContain(text)
     }
     expect(plans).toHaveLength(15)
@@ -434,7 +483,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13–17 consent, scope, correction, workflow, clarification, local solution, history and viewport passed')
+  console.log(engine + ' AI13–18 consent, scope, correction, workflow, review, clarification, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }

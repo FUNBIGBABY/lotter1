@@ -81,6 +81,7 @@ type PlanApproval = { message: string; version: number; mode: AgentMode; quota: 
 
 type Confirmation = {
   instruction: Instruction
+  focus?: readonly boolean[]
   typed: boolean
   guestHint: string
   quota: Quota
@@ -351,7 +352,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     try {
       const reply = await requestPlan(props.csrf, message, mode, controller.signal, repair, approval.quota.spending)
       proposal = reviewPlan(message, reply, {
-        history, all: props.allHistory, draft, previousCode: props.previousCode, includeWorkflow: true,
+        history, all: props.allHistory, draft, previousCode: props.previousCode, includeWorkflow: true, includeReview: true,
       }, repair)
     } catch (error) {
       proposal = controller.signal.aborted ? '已停止理解条件。已发出的请求可能计费，未生成号码。' :
@@ -369,8 +370,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           else if (!proposal || !status?.enabled || version !== revision.current) {
             setNotice('助手、开奖或试选状态已变化，未生成号码。请核对费用和条件。')
           } else {
-            const { rows, instruction } = proposal
-            setConfirmation({ quota: status, instruction, version, rows, typed: true, guestHint: '',
+            const { rows, instruction, focus } = proposal
+            setConfirmation({ quota: status, instruction, focus, version, rows, typed: true, guestHint: '',
               range: rows[0].code + ' – ' + rows.at(-1)!.code,
               verified: rows.filter(row => row.resultState === 'verified').length })
           }
@@ -704,7 +705,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       }} />}
     {approval && <PlanConsent message={approval.message} mode={approval.mode} localAvailable={!!preview?.solve}
       spending={approval.quota.spending} onCancel={() => setApproval(null)} onConfirm={repair => { void interpretPlan(repair) }} />}
-    {confirmation && (confirmation.instruction.solve ? <SolveConsent instruction={confirmation.instruction}
+    {confirmation && (confirmation.instruction.solve ? <SolveConsent instruction={confirmation.instruction} focus={confirmation.focus}
       range={confirmation.range} verified={confirmation.verified} ordinary={!!session && !session.temporary}
       mode={blocked ? undefined : agentMode} onCancel={() => setConfirmation(null)}
       onConfirm={paid => {

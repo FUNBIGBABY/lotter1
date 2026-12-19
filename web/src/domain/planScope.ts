@@ -1,3 +1,4 @@
+import type { components } from '../data/api.generated'
 import { livePeriodPattern, periodCount } from './assistantQuestion'
 import { ballClauses, normalizeBallChoices } from './ballClauses'
 import { parseSolveCondition, type SolveSpec } from './solveIntent'
@@ -7,7 +8,7 @@ type Segment = { targets: number[]; text: string }
 const unit = '(?:个?(?:[注张份套]|组(?!合)|单(?!数|号|球|双))|个方案)'
 const number = String.raw`(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})`
 const positions = number + '(?:(?:、|,|和|与|及|到|至|-|~)第?' + number + '){0,5}'
-const edge = '(?:头|首|末|最后)(?:那?[一1]|那)?|(?:[前后]面?|中间[的那]?)' + number + '|中间[的那]?'
+const edge = '(?:头|首|末|最后)(?:那?[一1]|那)?|(?:[前后]面?|头|中间[的那]?)' + number + '|中间[的那]?'
 const remaining = '(?:(?:其余|其[他它]|剩下|剩余|还剩)(?:未点名|没有点名)?|未点名|没有点名)(?:的|那)?'
 const marker = new RegExp([
   '(?:第(' + positions + ')|(' + edge + ')|(每[一1]?|各|所有|任意|任何|任选|任|另|其中)(' + number + ')?|(' + number + '))' + unit,
@@ -53,7 +54,25 @@ function freeBlues(line: string) {
 // Only a complete, explicitly summed series can establish implicit
 // ordinals. The original text remains the source for all quotations.
 const stage = new RegExp('(^|[,;。!?\\n])(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?(' + number + ')' + unit, 'g')
-const finalCount = new RegExp('[,;。!?\\n](?:一共|共计|总共|合计|总计|共)(' + number + ')' + unit + '[,;。!?\\n]*$')
+const statedTotal = '(?:一共|共计|总共|合计|总计|共)(' + number + ')' + unit
+const finalCount = new RegExp('[,;。!?\\n]' + statedTotal + '[,;。!?\\n]*$')
+const totals = new RegExp('(?:^|[,;。!?\\n])' + statedTotal + '(?=[,;。!?\\n]|$)', 'g')
+const perPerson = new RegExp('(?:每人|每位|每个人|各自?)(?:都)?(?:要|来|选|配|做|给|拿)?(' + number + ')' + unit, 'g')
+
+// A per-person quantity is neither the total nor an unresolved choice of
+// one ticket. Only distinguish it when a separate total was stated.
+function scopeLine(line: string) {
+  const counts = new Set([...line.matchAll(totals)].map(m => periodCount(m[1])))
+  if (counts.size > 1) return ''
+  if (!counts.size) return stagedLine(line)
+  const [total] = counts
+  for (const amount of line.matchAll(perPerson)) {
+    const n = periodCount(amount[1])
+    if (!(n >= 1 && n <= total)) return ''
+  }
+  return stagedLine(line.replace(perPerson, '每注'))
+}
+
 function stagedLine(line: string) {
   const total = line.match(finalCount)
   if (!total) return line
@@ -87,7 +106,7 @@ function quotedStage(line: string, quote: string) {
 }
 
 export function unresolvedSubject(line: string) {
-  const staged = stagedLine(line)
+  const staged = scopeLine(line)
   if (!staged) return true
   const pool = freeBlues(staged)
   const rest = pool ? staged.replace(pool.order, '') : staged
@@ -304,9 +323,50 @@ const assignment = '请核对注数、注序和每条要求适用的范围。'
 const colors = '请核对红蓝球号码，以及哪些要保留、哪些要排除。'
 const strength = '请核对必须满足和尽量满足的区别。'
 const sourceHint = '请核对每条要求引用的原话。'
+const extra = '请检查是否多出了原话中没有的条件。'
+type Coverage = ReturnType<typeof coverage>
 
-export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[], known?: SolveSpec) {
-  const staged = stagedLine(line)
+function compareCoverage(expected: Coverage, actual: Coverage, exactTargets: boolean, sources = expected, line?: string) {
+  for (const [key, destinations] of expected) {
+    const got = actual.get(key)
+    const [kind, soft, ...values] = key.split('/')
+    const opposite = actual.get([kind, soft !== 'true', ...values].join('/'))
+    for (const target of destinations.keys()) {
+      const citations = got?.get(target)
+      if (!citations) {
+        if (opposite?.has(target)) return strength
+        if (got) return assignment
+        return ball.test(kind) ? colors : '请检查是否遗漏或改变了形态、数值或跨注要求。'
+      }
+      // Check the quotation paired with each rule, even if the global set
+      // is correct. A shorter literal excerpt or a multi-clause quote is OK.
+      const refs = [...sources.get(key)?.get(target) ?? []].filter(ref => !line || line.includes(ref))
+      if (refs.length && [...citations].some(q => !refs.some(ref => q.includes(ref) || ref.includes(q)))) return sourceHint
+    }
+    if (exactTargets && got?.size !== destinations.size) return assignment
+  }
+}
+
+// A single row can combine several numbers or apply to several tickets.
+// Mark it for review if any of its actual obligations has no source fact.
+export function reviewCoverage(spec: SolveSpec, evidence: string[], review: components['schemas']['PlanReview']) {
+  const expected = coverage(review.facts.map(({ rule, quote }) => ({ ...rule, source: quote })), spec.count)
+  const actual = coverage(spec.rules.map((rule, i) => ({ ...rule, source: evidence[i] })), spec.count)
+  const mismatch = compareCoverage(expected, actual, review.complete)
+  if (mismatch) return mismatch
+  const focus = spec.rules.map(rule => {
+    for (const [key, destinations] of coverage([rule], spec.count)) {
+      const proven = expected.get(key)
+      if (!proven || [...destinations.keys()].some(target => !proven.has(target))) return true
+    }
+    return false
+  })
+  return review.complete && focus.some(Boolean) ? extra : focus
+}
+
+export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
+  { known, reviewed }: { known?: SolveSpec; reviewed: boolean }) {
+  const staged = scopeLine(line)
   if (!staged) return assignment
   const scope = subjects(staged, spec.count)
   if (!scope || (scope.total != null && scope.total !== spec.count) || (known && known.count !== spec.count)) return assignment
@@ -324,7 +384,11 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
   let complete = true
   for (const { text, targets } of scope.segments) {
     // A newly stated collective requirement ends the preceding ticket's scope.
-    const shared = text.search(/[,;。!！?\n](?:[红蓝](?:色球?|球|号)?|[2-5两二三四五]个|所有号码)(?:全都|统统|全部|都)/)
+    let shared = text.search(/[,;。!！?\n](?:[红蓝](?:色球?|球|号)?|[2-5两二三四五]个|所有号码)(?:全都|统统|全部|都)/)
+    // In the source-backed path a sentence ends a ticket's scope. A
+    // condition in the next sentence needs its own subject to inherit it.
+    const end = reviewed ? text.search(/[;。!?\n]/) : -1
+    if (end >= 0 && (shared < 0 || end < shared)) shared = end
     const individual = readConditions(shared < 0 ? text : text.slice(0, shared))
     for (const rule of individual.rules) {
       for (const target of relation(rule) ? all : targets) facts.push({ ...rule, target })
@@ -338,31 +402,15 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
   const actual = coverage(spec.rules.map((rule, i) => ({ ...rule, source: quotes[i] })), spec.count)
   const sources = coverage(facts, spec.count)
   const expected = known ? coverage(known.rules, spec.count) : sources
-  for (const [key, destinations] of expected) {
-    const got = actual.get(key)
-    const [kind, soft, ...values] = key.split('/')
-    const opposite = actual.get([kind, soft !== 'true', ...values].join('/'))
-    for (const target of destinations.keys()) {
-      const citations = got?.get(target)
-      if (!citations) {
-        if (opposite?.has(target)) return strength
-        if (got) return assignment
-        return ball.test(kind) ? colors : '请检查是否遗漏或改变了形态、数值或跨注要求。'
-      }
-      // Check the quotation paired with each rule, even if the global set
-      // is correct. A shorter literal excerpt or a multi-clause quote is OK.
-      const refs = [...sources.get(key)?.get(target) ?? []].filter(ref => line.includes(ref))
-      if (refs.length && [...citations].some(q => !refs.some(ref => q.includes(ref) || ref.includes(q)))) return sourceHint
-    }
-    if (got?.size !== destinations.size) return assignment
-  }
+  const mismatch = compareCoverage(expected, actual, true, sources, line)
+  if (mismatch) return mismatch
   // Unknown language elsewhere cannot justify adding a rule by citing
   // just a fully understood clause. Leave broader excerpts for review.
   const explicit = new Set(facts.map(rule => rule.source))
   for (const [key, destinations] of actual) {
     if (expected.has(key)) continue
     if (known || complete || [...destinations.values()].some(refs => [...refs].some(q => explicit.has(q)))) {
-      return '请检查是否多出了原话中没有的条件。'
+      return extra
     }
   }
 

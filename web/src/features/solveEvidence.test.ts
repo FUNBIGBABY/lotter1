@@ -31,6 +31,22 @@ function solution(rules: Rule[], count = 5): Result {
 const result = solution(rules)
 const html = (value: Result) => renderToStaticMarkup(createElement(SolveEvidence, { result: value, tickets, stats }))
 
+it('仅在对应预览行标出待核对的要求，保留逐条引文和生成后的核验内容', () => {
+  const evidence = ['三奇三偶', '和值95到105', '最多重两个红球', '蓝球别重样']
+  const focus = [true, false, false, true]
+  const preview = (show: boolean[]) => renderToStaticMarkup(createElement(SolvePreview, {
+    spec: result.spec, interpretation: { evidence }, focus: show,
+  }))
+  const lines = [...preview(focus).matchAll(/<li>(.*?)<\/li>/g)]
+  expect(lines).toHaveLength(evidence.length)
+  for (const [i, match] of lines.entries()) {
+    expect(match[1].includes('data-testid="plan-focus">请重点核对')).toBe(focus[i])
+    expect(match[1]).toContain('<small class="plan-source">原话「' + evidence[i] + '」</small>')
+  }
+  expect(preview(focus.map(() => false))).not.toContain('plan-focus')
+  expect(html(result)).not.toContain('plan-focus')
+})
+
 it('五注三奇三偶、和值两端都算，十对红球全部核验并显示，蓝球各不相同', () => {
   expect(checkSolution(result, tickets, stats, { spec: structuredClone(result.spec) })).toBe(true)
   expect(checkSolution(result, tickets, stats)).toBe(true)

@@ -146,6 +146,7 @@ def undecided(question: str) -> bool:
 
 _STAGE = re.compile(rf"^(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?({_POS}){_TICKET}")
 _TOTAL = re.compile(rf"^(?:一共|共计|总共|合计|总计|共)({_POS}){_TICKET}$")
+_PER_PERSON = re.compile(rf"(?:每人|每位|每个人|各自?)(?:都)?(?:要|来|选|配|做|给|拿)?({_POS}){_TICKET}")
 
 
 def staged_targets(parts: dict[str, str]) -> dict[int, tuple[int, ...]]:
@@ -208,6 +209,17 @@ def stages_match(question: str, spec: SolveSpec, evidence: list[str]) -> bool:
 def stated_count(rest: str) -> int | None:
     if "先" in rest and (groups := staged_targets(clauses(rest))):
         return sum(map(len, groups.values()))
+    # A quantity per person describes a distribution. An explicit total
+    # supplies the batch size. Never use the first person's share as it.
+    totals = {_number(m[1]) for part in clauses(rest).values()
+              if (m := _TOTAL.fullmatch(part.strip().strip(_EDGE)))}
+    if len(totals) > 1:
+        raise ValueError("conflicting totals")
+    if totals and (shares := _PER_PERSON.findall(rest)):
+        total = totals.pop()
+        if any(not 1 <= _number(n) <= total for n in shares):
+            raise ValueError("invalid per-person quantity")
+        rest = _PER_PERSON.sub(" ", rest)
     for match in _UNIT.finditer(rest):
         if match[2] != "期" and not rest[:match.start()].rstrip().endswith(
                 ("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
@@ -299,11 +311,16 @@ _RELATION = re.compile(
 _FREE_ORDER = re.compile(rf"(?:先后|次序|顺序|注序)(?:都)?(?:随意|随便|不拘|不限|无所谓|不讲究|不重要)"
                          rf"|不分(?:先后|顺序)|(?:随便|随意|任意)哪{_TICKET}(?:用|放|配|选)哪")
 _ONE_EACH = re.compile(rf"[一1]{_TICKET}(?:用|放|配|选)({_NUM})")
+_BLUE_MATH = re.compile(
+    r"蓝(?:球|号|色)?(?:号码)?(?:的|之间|彼此|相互|互相|两两|都|各|要|必须|至少|分别){0,6}"
+    r"(?:差值|距离|差距|相差|间隔|相隔|相减|相加|加起来|相乘|乘积|之和|绝对值|差[要在为值不大小<>＝=])"
+)
 
 
 def unsupported_relation(question: str) -> bool:
     """Only blue distinctness and red overlap can relate separate tickets."""
-    return bool(_RELATION.search(_text(question)))
+    line = _text(question)
+    return bool(_RELATION.search(line) or _BLUE_MATH.search(line))
 
 
 def _partitions_match(spec: SolveSpec, question: str) -> bool:

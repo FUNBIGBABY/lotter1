@@ -6,6 +6,10 @@
 .solve-preview strong, .solve-status { color: #8f3b18; font-weight: 650; }
 .solve-preview ul, .solve-evidence ul { margin: 3px 0 0; padding: 0; list-style: none; }
 .solve-preview li { margin-top: 4px; }
+.plan-focus {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 5px;
+  background: #ffe4b9; color: #7b390d; font-weight: 600; font-size: 12px;
+}
 .plan-workflow {
   display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin: 8px 0;
   color: #79452a; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums;
