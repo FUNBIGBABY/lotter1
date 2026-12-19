@@ -3,6 +3,7 @@ import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as Re
 import type { components } from '../data/api.generated'
 import { live, personal } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
+import type { ConditionEvidence } from '../domain/assistantContext'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
 import { agentTextLimit } from '../domain/assistantQuestion'
 import { historyContext } from '../domain/historyContext'
@@ -35,6 +36,7 @@ export type Turn = {
   toolResult?: components['schemas']['ToolResult']
   historyResult?: components['schemas']['HistoryResult']
   solveResult?: components['schemas']['SolveResult']
+  conditionEvidence?: ConditionEvidence
   historySnapshot?: { issue: string; generation: number }
   localRank?: boolean
   simulated: boolean | null

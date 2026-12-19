@@ -3,7 +3,7 @@ import { AccountError } from '../data/accountRequest'
 import { MessageCircle, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { compareTickets, interpret, needsChange, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import type { Reference } from '../domain/assistantFollow'
-import { assistantContext } from '../domain/assistantContext'
+import { assistantContext, conditionSource, editEvidence } from '../domain/assistantContext'
 import { groupNumbers } from '../domain/planIdentity'
 import { usePlanReview, type ReadPlans } from './PlanReview'
 import { useBatchVersions, type Revise } from './useBatchVersions'
@@ -235,11 +235,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   }
 
   const thread = [...session?.archived ?? [], ...messages]
-  const { available, implicit, previous } = assistantContext(thread, issue, generation)
+  const { available, implicit, previous } = assistantContext(thread, issue, generation, !!session?.earlier)
   // A reviewed card on an earlier page is available only after an explicit
   // choice. It never joins the sequence of implicit editing targets.
   if (selected && selected === recalled?.reference && selected.issue === issue && selected.generation === generation) {
-    available.set(selected, { ...recalled.instruction, conditions: recalled.solveResult?.spec })
+    available.set(selected, conditionSource(recalled, available))
   }
   const review = usePlanReview({
     enabled: live && personal && !!session, issue, generation, text, selected,
@@ -419,7 +419,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       ...(!command && view.numbersOnly && { numbersOnly: true }) }, !command, guestHint)
   }
 
-  async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek' | 'local') {
+  async function send(instruction: Instruction, typed = false, guestHint = '', consent?: 'deepseek' | 'local',
+    approvedRows?: readonly Draw[]) {
     if (sender.current || paused || review.busy || changes.busy) return
     changes.dismiss()
     review.dismiss()
@@ -430,14 +431,14 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       return setNotice('走势范围已变化，请重新选择。')
     }
     const asking = action === 'ask'
-    if (asking && personal && deepseek && !local && localSolveOnly(label) && (!solve || consent)) {
+    if (asking && personal && deepseek && !local && (instruction.localOnly || localSolveOnly(label)) && (!solve || consent)) {
       setDirect(null)
       return setNotice('未发送给 DeepSeek。请明确本机选号条件或要查询的期数和指标。')
     }
     if (follow && (!deepseek || !available.has(follow.reference))) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
-    const rows = historyRequest?.rows ?? (!asking && !instruction.count ? history : live
+    const rows = approvedRows ?? historyRequest?.rows ?? (!asking && !instruction.count ? history : live
       ? liveQuestionRows(solve ? solveSampleText(label) : label, history, props.allHistory, solve?.sample ?? follow?.reference,
         tool?.task === 'avoid_previous' || !!solve?.previous)
       : questionHistory(label, history, follow?.reference))
@@ -479,6 +480,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
         version, action, {
           quota, consent: consent === 'deepseek' ? consent : undefined, agentMode: local ? undefined : agentMode,
           tool, historyRequest, solve, count: instruction.count, question: asking && !local ? label : undefined,
+          expectedOutput: instruction.expectedOutput,
           contextId: !local && deepseek && (!session || session.temporary) ? contextId : undefined,
           follow, referenceConsent: follow && consent ? true : undefined,
         },
@@ -496,6 +498,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       const temporaryGroup = session?.temporary && result.plan?.revision === 1 ? ++temporarySerial.current : undefined
       setTurns(previous => [...previous, { ...context, temporaryGroup, ticket: result.ticket, tickets: result.tickets, answer: result.explanation + guestHint,
         memory: result.note, simulated: result.simulated, reference: result.reference,
+        ...(follow?.edit && { conditionEvidence: editEvidence(available.get(follow.reference)) }),
         ...(result.solveResult && { solveResult: result.solveResult }),
         historySnapshot: { issue, generation },
         ...(result.historyResult && { historyResult: result.historyResult }),
@@ -626,7 +629,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       mode={blocked ? undefined : agentMode} onCancel={() => setConfirmation(null)}
       onConfirm={paid => {
         setConfirmation(null)
-        void send(confirmation.instruction, confirmation.typed, confirmation.guestHint, paid ? 'deepseek' : 'local')
+        void send(confirmation.instruction, confirmation.typed, confirmation.guestHint, paid ? 'deepseek' : 'local', confirmation.rows)
       }} /> : <DeepSeekConsent instruction={confirmation.instruction} range={confirmation.range}
       agentMode={agentMode} spending={spending}
       allowDirect={allowDirect(confirmation.instruction)}
@@ -636,7 +639,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       onConfirm={remember => {
         if (allowDirect(confirmation.instruction)) setDirect(remember ? confirmation.instruction.action : null)
         setConfirmation(null)
-        void send(confirmation.instruction, confirmation.typed, confirmation.guestHint, 'deepseek')
+        void send(confirmation.instruction, confirmation.typed, confirmation.guestHint, 'deepseek', confirmation.rows)
       }} />)}
   </section>
 }

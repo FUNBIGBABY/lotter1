@@ -40,20 +40,28 @@ export function shapeMetric(text: string) {
 
 const boundsHint = '请指定一个有效范围，例如「近 10 期」或「2026132 至 2026141 期」。'
 
-// A single-window two-colour count is fully answerable from local data.
-// Match the whole question so extra instructions never get silently dropped.
+// Extract scope, subjects and metric separately. Changing the order of
+// those facts does not change the projection. Other tasks keep their route.
 export function pairedFrequency(text: string, history: readonly Draw[], all: readonly Draw[],
   recentRows: NonNullable<Context['recentRows']>): TrendQuery | string | undefined {
-  const line = text.normalize('NFKC').replace(/\s/g, '')
-  const match = /^(?:请|帮我|请帮我)?(?:查一下|查查|统计一下)?(?:(?:最近|近|过去)([\d零一二三四五六七八九十百两]+)期(?:中|内|里)?[,。]?)?([红蓝])球?(\d{1,2})(?:和|与|、|跟)([红蓝])球?(\d{1,2})(?:分别|各)?(?:开过|开了|开出过?|出现过?|出了)(?:几|多少)次[,。!?]*(?:(?:请|能)?(?:解释|说说)(?:一下)?(?:为什么不能只看热号来选|这两个次数的差别|差别|区别)(?:吗)?[。!?]*)?$/.exec(line)
-  if (!match || match[2] === match[4]) return
+  const line = text.normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '')
+  const subjects = [...line.matchAll(/([红蓝])球?(\d+)(?![\d期注])/g)]
+  if (subjects.length !== 2 || subjects[0][1] === subjects[1][1]) return
+  const metric = /频次|次数|几次|多少次|几回|多少回/
+  if (!metric.test(line) || /遗漏|跨度|和值|奇偶|逐期|选号|生成|推荐|挑|配|给我一注|换|改号|对比两段|deepseek|AI/i.test(line)) return
   const problem = textProblem(text)
   if (problem) return problem
-  const red = Number(match[2] === '红' ? match[3] : match[5])
-  const blue = Number(match[2] === '蓝' ? match[3] : match[5])
-  if (red < 1 || red > 33 || blue < 1 || blue > 16) return '红球范围为 01–33，蓝球范围为 01–16。'
-  const rows = match[1] ? recentRows(all, periodCount(match[1])) : history
-  return typeof rows === 'string' ? rows : { kind: 'frequency', rows, pair: { red, blue } }
+  const window = range(line, { history, all, saved: [], current: null, recentRows })
+  if (typeof window === 'string') return window
+  let rest = window.rest
+  for (const [subject] of subjects) rest = rest.replace(subject, '')
+  if (/\d|第|之前|上一?期|前一期|[红蓝]球|[注组]|概率|预测|保留|排除|选[一二两三四五]|查重/.test(rest)) return
+  const [r, b] = subjects[0][1] === '红' ? subjects : subjects.slice().reverse()
+  const red = Number(r[2]), blue = Number(b[2])
+  if (r[2].length > 2 || b[2].length > 2 || red < 1 || red > 33 || blue < 1 || blue > 16) {
+    return '红球范围为 01–33，蓝球范围为 01–16。'
+  }
+  return { kind: 'frequency', rows: window.rows, pair: { red, blue } }
 }
 const ticketHint = '请提供一注完整号码，例如「01 02 03 04 05 06 + 07」，红球不能重复。'
 // Include invalid values so e.g. "近 -1 期" produces an error, not a default window.

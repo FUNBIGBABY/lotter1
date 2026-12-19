@@ -356,6 +356,7 @@ it.each([
   { conversation: { ...item, id: crypto.randomUUID() } }, { turns: [] }, { next_before: 1 },
   { turns: [{ ...turn, version: 2 }] },
   { turns: [{ ...turn, suggestion: { ...turn.suggestion, provider_consent: 'deepseek' } }] },
+  { turns: [{ ...turn, suggestion: { ...turn.suggestion, expected_output: 'ticket' } }] },
   { turns: [{ ...turn, suggestion: input }] },
   { turns: [{ ...turn, result: { ...result, simulated: 'false' } }] },
   { turns: [{ ...turn, result: { ...result, generation: 2 } }] },

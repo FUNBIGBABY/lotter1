@@ -51,6 +51,14 @@ function page(first: number, last: number, version = 21) {
     next_before: first === 1 ? null : first }, { headers: { 'X-Request-ID': id, 'Cache-Control': 'no-store' } })
 }
 
+it('即使响应有合法号码，交付类型不符也不展示卡片', () => {
+  expect(() => checkedCard({ ...suggestion, expected_output: 'analysis' }, result)).toThrow('确认的任务')
+  expect(() => checkedCard({ ...suggestion, expected_output: 'ticket' },
+    { ...result, candidate: null })).toThrow('确认的任务')
+  expect(() => checkedCard({ ...suggestion, expected_output: 'ticket' },
+    { ...result, candidates: [candidate] })).toThrow('确认的任务')
+})
+
 it('从当前会话按页加载，号码相同的旧方案仍各有组号', async () => {
   fetchMock.mockResolvedValueOnce(page(2, 21)).mockResolvedValueOnce(page(1, 1))
   const turns = await readPlanTurns(csrf, conversation, signal)

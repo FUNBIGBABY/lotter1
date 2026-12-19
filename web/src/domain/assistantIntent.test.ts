@@ -168,7 +168,7 @@ it.each(['不用避开上期给一注', '别排除上期', '只避开上期蓝�
     expect(routeAssistant(text, agent)).toEqual({ kind: 'instruction', value: expect.any(String) })
   })
 
-it.each(['为什么这么选？', '为什么选了红球 01？', '解释一下这注，别换号', '这注怎么选的', '为什么这么选？别给我换一注'])(
+it.each(['为什么这么选？', '为什么选了红球 01？', '解释一下这注，别换号', '只解释一下这注的蓝球，不要选号', '这注怎么选的', '为什么这么选？别给我换一注'])(
   '解释原注只读取有效引用，缺失、取消都不发 %s', text => {
     expect(routeAssistant(text, followAgent).value).toEqual({
       action: 'ask', label: text, draft, tool: { task: 'explain_ticket' }, follow: { reference },
@@ -196,11 +196,18 @@ it.each(['帮我随机生成一注', '让助手给我选一注', '给我一注',
   }
 })
 
-it.each(['请根据最近20期中奖球预测最有可能的一注球', '分析开奖走势', '近10期连号分析', '把蓝球改为03', '生成两注',
-  '近20期帮我挑一注，别有连号', '按之前的思路再选一期', '双色球的奖级是怎么划分的？'])(
-  '其他生成、编辑和分析任务沿用原路由 %s', text => {
-    expect(routeAssistant(text, followAgent)).toEqual(routeAssistant(text, thread))
-  })
+it.each([
+  ['请根据最近20期中奖球预测最有可能的一注球', 'ticket'], ['分析开奖走势', 'analysis'],
+  ['近10期连号分析', undefined], ['把蓝球改为03', undefined], ['生成两注', undefined],
+  ['近20期帮我挑一注，别有连号', 'ticket'], ['按之前的思路再选一期', undefined],
+  ['双色球的奖级是怎么划分的？', undefined],
+] as const)('直答可声明交付类型，不改变编辑、查询及批量入口 %s', (text, output) => {
+  const direct = routeAssistant(text, thread)
+  const actual = routeAssistant(text, followAgent)
+  if (!output) return expect(actual).toEqual(direct)
+  if (direct.kind !== 'instruction' || typeof direct.value === 'string') throw Error('缺少原始请求')
+  expect(actual).toEqual({ kind: 'instruction', value: { ...direct.value, expectedOutput: output } })
+})
 
 // Fixed regressions from the 75-message trial. Check what would actually be
 // sent to the model, not whether a particular keyword matched.

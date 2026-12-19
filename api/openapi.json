@@ -3292,6 +3292,22 @@
               }
             ]
           },
+          "expected_output": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ticket",
+                  "analysis"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅个人版独立提问。ticket 要求交付单注，analysis 仅交付文字",
+            "title": "Expected Output"
+          },
           "from_issue": {
             "pattern": "^[0-9]+$",
             "title": "From Issue",

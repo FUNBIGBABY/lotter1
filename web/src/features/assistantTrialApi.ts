@@ -3,6 +3,7 @@ import { assistantSource, live, personal } from '../trialModes'
 import { instant } from '../data/drawApi'
 import { editProblem, matchesEdit, validReference, type Follow } from '../domain/assistantFollow'
 import { agentTextLimit, textProblem } from '../domain/assistantQuestion'
+import { localOnly } from '../domain/assistantRequest'
 import { batchSizes, insufficient } from '../domain/assistantBatch'
 import { previousConflict, previousUnavailable, toolConflict, type ToolRequest } from '../domain/assistantTools'
 import { countHits, digits } from '../domain/chart'
@@ -22,6 +23,7 @@ type Authorization = {
   quota: Quota; consent?: 'deepseek'; question?: string; contextId?: string
   follow?: Follow; referenceConsent?: true; count?: number; agentMode?: AgentMode; tool?: ToolRequest
   historyRequest?: HistoryRequest
+  expectedOutput?: Instruction['expectedOutput']
   solve?: Instruction['solve']
 }
 export type AssistantAction = Api['SuggestionInput']['action']
@@ -143,6 +145,9 @@ function explain(input: Api['SuggestionInput'], stats: Api['DrawFrequencies'], s
 
 export function validFollow(input: Api['SuggestionInput']) {
   const { reference, edit, reference_consent, draft } = input
+  if (input.expected_output != null && (!live || !input.agent_mode || input.action !== 'ask' ||
+    !['ticket', 'analysis'].includes(input.expected_output) || input.count != null || input.solve_spec != null ||
+    input.tool_task != null || input.history_query != null || reference != null || edit != null)) return false
   if (input.solve_spec != null && (!live || input.action !== 'ask' || !draft || input.tool_task != null ||
       input.history_query != null || reference != null || edit != null || input.solve_spec.count !== (input.count ?? 1) ||
       (input.agent_mode ? input.provider_consent !== 'deepseek' || !input.question_consent || !input.analysis_consent :
@@ -196,6 +201,9 @@ export function checkedCard(input: Api['SuggestionInput'], result: Api['Suggesti
   if (!validToolResult(input, result, tool)) throw new TrialError('工具结果与本次授权或号码条件不符，已停止展示。')
   const { draft, edit } = input
   const { candidate, candidates, explanation, simulated, reference, plan } = result
+  if (input.expected_output && (candidates != null || (input.expected_output === 'ticket') !== !!candidate)) {
+    throw new TrialError('回复与确认的任务不符，未展示结果。')
+  }
   const solution = result.solve_result
   if (solution != null || input.solve_spec != null || solve) {
     if (!solution || !live || simulated || result.source !== 'snapshot' || input.action !== 'ask' ||
@@ -319,6 +327,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
   signal.throwIfAborted()
   const { quota, consent, question, follow, referenceConsent, contextId, count, agentMode, tool, historyRequest, solve } = authorization
   const localSolve = !!solve && !consent
+  if (!localSolve && question && localOnly(question)) throw new TrialError('仅限本机处理，未发送给 AI。')
   if (localSolve ? !suggest || !live || agentMode || question || contextId :
     quota.spending ? !agentMode || !Object.hasOwn(modes, agentMode) || !suggest : agentMode !== undefined) {
     throw new TrialError('请核实助手模式并重新确认发送范围。')
@@ -348,6 +357,7 @@ export async function requestSuggestion(ctx: TrialContext, version: number, acti
     draft_version: version, draft: constraints(ctx.draft, action), action, message: question ?? '', variant,
     ...(count != null && { count }),
     ...(agentMode && { agent_mode: agentMode }),
+    ...(authorization.expectedOutput && { expected_output: authorization.expectedOutput }),
     ...(tool && { tool_task: tool.task }),
     ...(historyRequest && { history_query: historyRequest.query }),
     ...(solve && { solve_spec: solve.spec }),

@@ -137,7 +137,7 @@ function restoreTurn({ suggestion, result, label, version, memory }: Api['Conver
     [issue, from_issue, to_issue].every(id => typeof id === 'string' && /^\d+$/.test(id)) &&
     suggestion.provider_consent == null && suggestion.question_consent == null && suggestion.analysis_consent == null &&
     suggestion.message === '' && suggestion.agent_mode == null && suggestion.tool_task == null &&
-    suggestion.history_query == null && suggestion.solve_spec == null &&
+    suggestion.history_query == null && suggestion.solve_spec == null && suggestion.expected_output == null &&
     suggestion.reference == null && suggestion.reference_consent == null && suggestion.edit == null &&
     suggestion.context_id == null && !(memory && result.reference) &&
     typeof result.simulated === 'boolean' && result.source === assistantSource && result.issue === issue &&

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from .assistant_models import PlanIdentity, SuggestionResult
+from .assistant_models import PlanIdentity, SuggestionResult, check_output
 from .assistant_text import validate_answer
 from .conversation_models import BatchRevision, BatchRevisionReply, ConversationInput, ConversationSummary, ConversationTurn
 from .plan_identity import ordinary_plan, revision
@@ -17,7 +17,8 @@ from .sheet_store import SheetError, SheetStore
 PAGE = 20
 LABELS = {"complete": "保留已选并补齐", "suggest": "另选一组", "analyze": "分析当前走势", "ask": "自然语言提问"}
 REQUEST_ONLY = {"provider_consent", "question_consent", "analysis_consent", "context_id",
-                "reference", "reference_consent", "edit", "agent_mode", "tool_task", "history_query", "solve_spec"}
+                "reference", "reference_consent", "edit", "agent_mode", "tool_task", "history_query", "solve_spec",
+                "expected_output"}
 
 
 def unavailable() -> ApiError:
@@ -158,6 +159,7 @@ class ConversationStore:
             raise ValueError("临时对话不能写入历史")
         if data.memory_version != (memory.version if memory else None):
             raise ValueError("会话偏好版本不一致")
+        check_output(data.suggestion.expected_output, result.candidate, result.candidates)
         snapshot = data.suggestion.model_copy(update={"message": "", **dict.fromkeys(REQUEST_ONLY)})
         turn = ConversationTurn(version=data.base_version + 1, label=LABELS[snapshot.action],
                                 suggestion=snapshot, result=result, memory=memory)

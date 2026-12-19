@@ -21,7 +21,7 @@ export function SolveConsent({ instruction, range, verified, ordinary, mode, onC
   const [explain, setExplain] = useState(false)
   const { solve, label } = instruction
   const locks = constraints(instruction)
-  const local = localSolveOnly(label)
+  const local = instruction.localOnly ?? localSolveOnly(label)
   const canExplain = !local && !!mode && mode !== 'quick'
   const paid = explain && canExplain
   useLayoutEffect(() => {

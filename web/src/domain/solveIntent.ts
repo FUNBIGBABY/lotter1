@@ -1,5 +1,7 @@
 import type { components } from '../data/api.generated'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
+import { readRequest } from './assistantRequest'
+export { localOnly as localSolveOnly } from './assistantRequest'
 
 export type SolveSpec = components['schemas']['SolveSpec']
 type Rule = components['schemas']['SolveRule']
@@ -7,10 +9,6 @@ type Part = Pick<Rule, 'kind' | 'values'> & { length: number }
 
 const countHint = '请明确写出一次生成 1 至 5 注，例如「给我三注，每注三奇三偶」。'
 const noModel = /(?:不(?:用|要|想|需|必)|别|无需)(?:再)?(?:让|用|调用)?(?:AI|DeepSeek)/gi
-export function localSolveOnly(text: string) {
-  const line = text.normalize('NFKC').replace(/\s/g, '')
-  return /本机|免费|本地|不发/.test(line) || !!line.match(noModel)
-}
 const targetHint = '请核对指定的注序，整组要求可用「每注」，单独要求请写「第几注」。'
 const colorHint = '请注明球色和号码，例如「第三注不要蓝球 08」或「每注带红球 08、16」。'
 const verbHint = '请分别写明红蓝球要保留还是排除，例如「排除蓝球 08，保留红球 01」。'
@@ -33,8 +31,17 @@ const distribution = /蓝球(?:尽量|尽可能|最好|优先)?[一1]个(?:用|�
 const unique = /^(?:两两|各注|每注)?([红蓝])(?:球|号)?(?:要求|需要|要|必须|也)?(?:全部|都要|都|全|各|彼此|互相|相互|两两)*(?:互异|各异|不同|不(?:能|要)?(?:相同|一样|重复|重合))/
 const oddSmall = /^([0-6一二三四五六两零])[个颗枚]?([奇偶单双大小])(?:数|号|球)?(?:和|配|、|,)?([0-6一二三四五六两零])[个颗枚]?([奇偶单双大小])(?:数|号|球)?/
 const ratios = /^(奇偶|偶奇|单双|双单|大小|小大|三区|3区)(?:分布)?(?:比(?:例)?)?(?:要求|必须|要)?(?:是|为|取|等于|:|=)?([0-6一二三四五六两零])[:比/]([0-6一二三四五六两零])(?:[:比/]([0-6一二三四五六两零]))?/
-const bounds = /^(和值|跨度)(?:的)?(?:范围|区间)?(?:必须|要求|要)?(?:控制|保持|限制|限定|固定)?(?:在|介于|从|是|为|等于|:|=)?([0-9一二三四五六七八九十百零两]{1,6})(?:(?:到|至|~|—|–|-|和)([0-9一二三四五六七八九十百零两]{1,6})(?:之间)?)?/
-const threshold = /^(和值|跨度)(?:必须|要)?(至少|最少|不低于|不少于|最多|至多|不超过|不高于|不能超过|>=|<=|≥|≤)(\d{1,3})/
+const measureRange = /(和值|跨度)(?:的)?(?:范围|区间)?(?:必须|要求|要)?(?:控制|保持|限制|限定|固定)?(?:在|介于|从|是|为|等于|:|=)?([0-9一二三四五六七八九十百零两]{1,6})(?:(?:到|至|~|—|–|-|和)([0-9一二三四五六七八九十百零两]{1,6})(?:之间)?)?/
+const measureLimit = /(和值|跨度)(?:必须|要)?(至少|最少|不低于|不少于|最多|至多|不超过|不高于|不能超过|>=|<=|≥|≤)(\d{1,3})/
+const bounds = new RegExp('^' + measureRange.source)
+const threshold = new RegExp('^' + measureLimit.source)
+const measures = new RegExp(measureLimit.source + '|' + measureRange.source, 'g')
+
+// Reuse the solver's grammar in the ordinary single and batch pick paths.
+export function withoutMeasurements(line: string) {
+  return line.replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '').replace(measures, ' ')
+}
+
 const run = /^(?:不要|不能|不许|不得|别|避免|避开|不含|没有|无|禁止|排除)(?:有|出现|带|包含)?(?:([0-6一二三四五六两])个?(?:的)?连[号码]|连[号码]|连续号码|连续([0-6一二三四五六两])个?(?:号|球)?)/
 const hits = /^(?:至少|最少|不少于|不低于)(?:有|选|带|包含)?([1-6一二三四五六两])[个颗枚]?红球?(?:在|是)?(?:中|内|里)?(至少|最少)?(?:出现过?|开出过?|开过)了?(至少|最少|不低于|不少于|大于等于)?([\d一二三四五六七八九十百两]+)次(以上|及以上|或更多次?|或以上)?/
 const recentHits = /^(?:中|里|内)?(?:出现过?|开出过?|开过)(至少|最少|不低于|不少于)?([\d一二三四五六七八九十百两]+)次(以上|及以上|或更多次?|或以上)?的?红球?(?:要|有)?(?:至少|最少|不少于)(?:有|选|带)?([1-6一二三四五六两])[个颗枚]?/
@@ -161,8 +168,9 @@ function parsePart(line: string): Part | string | undefined {
 // A positive generation request and at least one solver-specific signal are
 // required. Once admitted, consume every clause or ask for clarification.
 // Never silently erase a negative, a target index, or an unfamiliar limit.
-export function solveIntent(text: string): SolveSpec | string | undefined {
-  let line = text.normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '')
+export function solveIntent(text: string, request = readRequest(text)): SolveSpec | string | undefined {
+  if (request.declined) return
+  let line = (request.localOnly ? request.lookupText.normalize('NFKC') : request.line).replace(/\n/g, '')
     .replace(/每[一1]([注组])/g, '每$1')
     .replace(/(?:头[一1]|首)([注组])/g, '第一$1')
     .replace(/(?:任意|每|任|任何|任选)[二两2][注组]/g, '两两')
@@ -182,7 +190,8 @@ export function solveIntent(text: string): SolveSpec | string | undefined {
       .replace(/([,;。])(?:别|不要|不能)让?[二两2][注组](?:长得)?(?:一模一样|完全相同|完全一样)(?=[,;。!?]|$)/g, '$1')
   }
   const multiPrevious = size !== 1 && /上[一1]?期|上次开奖|前[一1]期/.test(line)
-  if (!multiPrevious && !complex.test(line) && !shapeOnly.test(line) && !distribution.test(line)) return
+  const localPick = request.localOnly && request.generate
+  if (!localPick && !multiPrevious && !complex.test(line) && !shapeOnly.test(line) && !distribution.test(line)) return
   if (!/买|给我|帮我|挑|生成|推荐|预测|选|想要|我要|来|配|求/.test(line) &&
       !/^(?:请|要|来)?[\d零一二三四五六七八九十两]+[注组]/.test(line)) return
   const problem = textProblem(text, agentTextLimit)

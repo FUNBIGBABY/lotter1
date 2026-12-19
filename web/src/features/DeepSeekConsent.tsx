@@ -74,6 +74,10 @@ export function DeepSeekConsent({ instruction, range, verified, rows, ordinary, 
         <strong>{instruction.count ? '多注选号 · ' + instruction.count + ' 注' : follow ? '引用追问' : prompts[instruction.action]} · {range}</strong>}
       {instruction.count && <p className="provider-rules">发送注数，整组只请求 1 次。缺注、重复或不符合选号条件时整组不展示，不自动重试。</p>}
       {asking ? <>
+        {instruction.expectedOutput && <p className="provider-rules" data-testid="reply-contract">
+          {instruction.expectedOutput === 'ticket' ? '本次要生成一注，缺少号码时会提示。' :
+            '本次只回答问题，不生成号码，也不发送试选条件。'}
+        </p>}
         <p>将向 DeepSeek 发送下方问题原文，请先移除个人信息。</p>
         <p className="provider-question">{instruction.label}</p>
         {follow && <div className="provider-reference">

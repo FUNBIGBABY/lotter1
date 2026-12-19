@@ -1,5 +1,6 @@
 import { validDraft } from './book'
 import type { Follow, Reference } from './assistantFollow'
+import type { Output } from './assistantRequest'
 import type { ToolRequest } from './assistantTools'
 import type { HistoryRequest } from './historyQuery'
 import type { SolveSpec } from './solveIntent'
@@ -14,6 +15,8 @@ export type Instruction = {
   draft: Draft
   label: string
   numbersOnly?: boolean
+  expectedOutput?: Output
+  localOnly?: boolean
   birthday?: string
   follow?: Follow
   tool?: ToolRequest

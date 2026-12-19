@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from .solve_engine import SolvePlan
 
 Action = Literal["complete", "suggest", "analyze", "ask"]
+ExpectedOutput = Literal["ticket", "analysis"]
 ToolTask = Literal["avoid_previous", "explain_ticket", "generate_ticket"]
 ToolName = Literal["get_previous_draw", "generate_ticket", "get_ticket_facts"]
 Count = Annotated[int, Field(ge=0, le=MAX_HISTORY)]
@@ -160,6 +161,8 @@ class SuggestionInput(Model):
     message: str = Field(default="", max_length=2000, repr=False, description="仅真实开奖个人版指定模式时可超过 256 字符")
     agent_mode: AgentMode | None = Field(default=None, exclude_if=lambda mode: mode is None,
                                          description="仅真实开奖个人版金额预算启用时，确认本次请求的模式")
+    expected_output: ExpectedOutput | None = Field(default=None, exclude_if=lambda value: value is None,
+                                                  description="仅个人版独立提问。ticket 要求交付单注，analysis 仅交付文字")
     tool_task: ToolTask | None = Field(default=None, exclude_if=lambda task: task is None,
                                        description="仅确认本轮工具、外发范围和最多请求次数后填写。不可用于多注或改球")
     history_query: HistoryQuery | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -196,6 +199,10 @@ class SuggestionInput(Model):
 
     @model_validator(mode="after")
     def check_question(self) -> Self:
+        if self.expected_output is not None and (
+                not self.agent_mode or self.action != "ask" or self.reference or self.edit
+                or self.count or self.tool_task or self.history_query or self.solve_spec):
+            raise ValueError("仅个人版独立提问可指定回复类型")
         if self.solve_spec:
             if (self.action != "ask" or not self.draft or self.history_query or self.tool_task or self.reference
                     or self.edit or self.solve_spec.count != (self.count or 1)
@@ -361,6 +368,7 @@ class SuggestionContext:
     tool_plan: "ToolPlan | None" = None
     history_plan: HistoryPlan | None = None
     solve_plan: "SolvePlan | None" = None
+    expected_output: ExpectedOutput | None = None
 
     def frequencies(self) -> DrawFrequencies:
         return DrawFrequencies(sample_size=self.sample_size,
@@ -419,7 +427,7 @@ def prepare(view: View, data: SuggestionInput) -> SuggestionContext:
         previous=previous, editing=data.edit is not None,
         analysis=summarize(rows) if (data.action == "ask" and data.analysis_consent
                                      and not data.history_query and not data.solve_spec) else None,
-        count=data.count,
+        count=data.count, expected_output=data.expected_output,
     )
     # Preferences have already been merged. Never reserve quota or loosen a
     # binding rule just to satisfy a requested batch size.
@@ -445,6 +453,12 @@ class RejectedReply(Enum):
 
 RECHECK_NOTICE = "原说明未通过核验，已按实际号码重新核算。"
 Picks = Candidate | list[Candidate] | None
+
+
+def check_output(expected: ExpectedOutput | None, candidate: Candidate | None, candidates: list[Candidate] | None):
+    """A confirmed output type can only narrow what an ordinary ask may deliver."""
+    if expected is not None and (candidates is not None or (expected == "ticket") != (candidate is not None)):
+        raise RejectedReply.TICKET.error()
 
 
 def checked_candidate(context: SuggestionContext, raw: object) -> Picks:
@@ -481,6 +495,7 @@ def checked_reply(context: SuggestionContext, raw: object) -> tuple[Picks, str |
     stats = context.frequencies()
     if result.statistics != stats:
         raise invalid
+    check_output(context.expected_output, result.candidate, result.candidates)
     picks = _check_picks(context, result, bad_ticket)
     if not isinstance(result, QuestionReply):
         return picks, None
@@ -505,7 +520,8 @@ def checked_reply(context: SuggestionContext, raw: object) -> tuple[Picks, str |
     except ValueError:
         # A bad number in optional commentary never relaxes a ticket rule.
         # Discard the text before signing, logging or saving any part of it.
-        requested = context.count or context.editing or asks_for_ticket(context.question)
+        requested = (context.expected_output == "ticket" if context.expected_output is not None else
+                     context.count or context.editing or asks_for_ticket(context.question))
         if agent and picks and requested and (context.count or context.analysis):
             return picks, RECHECK_NOTICE
         raise bad_text from None
@@ -540,7 +556,7 @@ def _check_picks(context: SuggestionContext, result: ModelReply, invalid: ApiErr
         raise invalid
     if context.editing and (not context.previous or not context.previous.candidate or context.action != "ask"):
         raise invalid
-    if context.action == "ask" and context.analysis:
+    if context.action == "ask" and (context.analysis or context.expected_output == "ticket"):
         try:
             validate_ticket_request(context.question, candidate, context.frequencies())
         except ValueError:

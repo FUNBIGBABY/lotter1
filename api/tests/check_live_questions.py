@@ -98,6 +98,7 @@ def reply_response(request: httpx.Request) -> httpx.Response:
         "根据近20期给我一注双色球，考虑冷热搭配": ("红球和值为199。", pick),
         "参考近10期帮我挑一注双色球，考虑冷热搭配": ("参考搭配", dict(reds=[1, 1, 4, 5, 10, 12], blue=2)),
         "双色球怎么玩呢": ("保证中奖。", None),
+        "请解释红球和值和跨度的区别，不要推荐号码": ("参考搭配", pick),
     }[body["question"]]
     message = dict(role="assistant", content=json.dumps(dict(answer=answer, candidate=candidate)))
     return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason="stop")],
@@ -315,7 +316,7 @@ def main():
             if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
             elif args.replies:
-                assert budget["attempts"] == 8 and budget["success"] == 4
+                assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:
                 assert budget["attempts"] == budget["success"] == 8
             elif args.history:

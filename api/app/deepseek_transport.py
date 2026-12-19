@@ -11,7 +11,8 @@ import httpx
 from .agent_modes import MODES, AgentMode, disconnected
 from .agent_protocol import AgentTurn, check_messages, parse_turn, sent_step
 from .assistant_analysis import DrawAnalysis
-from .assistant_models import DrawFrequencies, PreviousReply, RejectedReply, SuggestionContext, checked_reply
+from .assistant_models import (DrawFrequencies, ExpectedOutput, PreviousReply, RejectedReply, SuggestionContext,
+                               checked_reply)
 from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REPLY_BYTES,
                                  QUESTION_INPUT_BYTES, ProviderReply, _encode, _request, _unique_object)
 from .assistant_runtime import Declined
@@ -30,6 +31,10 @@ MAX_RESPONSE_BYTES = 16 * 1024
 # Includes the provider envelope and, in deep mode, private reasoning.
 AGENT_RESPONSE_BYTES = 128 * 1024
 ANSWER_LENGTH = {"quick": 500, "smart": 1000, "deep": 2000}
+_OUTPUT = {
+    "ticket": "本次已确认需要一注，须在 candidate 交付符合条件的单注。不能满足时不得编造或放宽条件。",
+    "analysis": "本次仅需文字分析，candidate 必须为 null。不得在文字中推荐或列出整注号码。",
+}
 PROMPT = (
     '只输出一个 JSON 对象，仅含 statistics 和 candidate。逐项原样复制输入的 statistics，保留数组顺序。'
     '当 action 为 analyze 时 candidate 必须为 null。否则提供一组符合以下条件的号码，'
@@ -98,7 +103,8 @@ def _reference_counts(previous: PreviousReply, stats: DrawFrequencies) -> str:
     return f"引用号码本次次数：红{reds}，蓝{pick.blue:02}={stats.blue_counts[pick.blue - 1]}。"
 
 
-def _prepare(body: bytes, limit: int, *, agent_mode: AgentMode | None = None) -> tuple[SuggestionContext, bytes]:
+def _prepare(body: bytes, limit: int, *, agent_mode: AgentMode | None = None,
+             expected_output: ExpectedOutput | None = None) -> tuple[SuggestionContext, bytes]:
     mode = MODES[agent_mode] if agent_mode is not None else None
     if (type(body) is not bytes or len(body) > (mode.prompt_tokens if mode else QUESTION_INPUT_BYTES)
             or type(limit) is not int or not 1 <= limit <= (mode.output_tokens if mode else MAX_OUTPUT_TOKENS)):
@@ -137,6 +143,13 @@ def _prepare(body: bytes, limit: int, *, agent_mode: AgentMode | None = None) ->
             prompt = prompt.replace("200字", f"{ANSWER_LENGTH[agent_mode]}字")
     elif len(body) > DEFAULT_INPUT_BYTES:
         raise ValueError
+    # Keep dispatch metadata out of the question. Only fixed server instructions
+    # can specialize this request and they count against the same input limit.
+    if expected_output is not None:
+        if (type(expected_output) is not str or expected_output not in _OUTPUT or not mode
+                or action != "ask" or previous or count):
+            raise ValueError
+        prompt += _OUTPUT[expected_output]
     # Count one token per UTF-8 byte of the two messages, plus chat framing.
     # The JSON-over-HTTP envelope can additionally escape each byte once.
     if mode:
@@ -154,7 +167,7 @@ def _prepare(body: bytes, limit: int, *, agent_mode: AgentMode | None = None) ->
     ctx = SuggestionContext(action, variant, tuple(required.reds), required.blue, tuple(excluded.reds),
                             tuple(excluded.blues), stats.sample_size, tuple(stats.red_counts), tuple(stats.blue_counts),
                             question=question, previous=previous, editing=editing, analysis=analysis, count=count,
-                            agent_mode=agent_mode)
+                            agent_mode=agent_mode, expected_output=expected_output)
     # Exact canonical form prevents smuggling extra fields, including questions
     # in structured shortcuts or old messages alongside the current question.
     if body != _request(ctx) or (count and count > ctx.combinations()):
@@ -304,7 +317,7 @@ class DeepSeekTransport:
                 return ticket, 200, json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
 
     async def __call__(self, body: bytes, *, max_output_tokens: int, agent_mode: AgentMode | None = None,
-                       task_id: str | None = None) -> ProviderReply:
+                       task_id: str | None = None, expected_output: ExpectedOutput | None = None) -> ProviderReply:
         prepared = None
         try:
             if isinstance(self._budget, PersonalBudget):
@@ -313,7 +326,7 @@ class DeepSeekTransport:
                     raise ValueError
             elif agent_mode is not None or task_id is not None:
                 raise ValueError
-            prepared = _prepare(body, max_output_tokens, agent_mode=agent_mode)
+            prepared = _prepare(body, max_output_tokens, agent_mode=agent_mode, expected_output=expected_output)
         except (KeyError, TypeError, ValueError, RecursionError):
             # Leave the handler before raising. Validation may contain private text.
             pass

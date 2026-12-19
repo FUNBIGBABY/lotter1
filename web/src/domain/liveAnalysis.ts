@@ -1,4 +1,5 @@
 import type { Reference } from './assistantFollow'
+import { queryDelta } from './assistantRequest'
 import { livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { hasResult, type Draw } from './draw'
 import { shapeMetric, type TrendQuery } from './trendQuery'
@@ -83,8 +84,20 @@ export function asksForInterpretation(text: string) {
 
 // A local card has no server-side conversation or signature. Recompute it
 // here without forwarding its text, a saved ticket, or a stale AI reference.
-export function continueLocal(text: string, last: TrendQuery, all: readonly Draw[]): TrendQuery | string | undefined {
-  if (last.ticket || last.kind === 'overlap' || !continuesAnalysis(text)) return
+export function continueLocal(text: string, last: TrendQuery, all: readonly Draw[],
+  change = queryDelta(text)): TrendQuery | string | undefined {
+  if (last.ticket || last.kind === 'overlap' || (!change && !continuesAnalysis(text))) return
+  if (change) {
+    const { count, color, number } = change
+    const rows = count === undefined ? last.rows : recentVerifiedRows(all, count)
+    if (typeof rows === 'string') return rows
+    if (!color) return { ...last, rows }
+    if (number !== undefined && (number < 1 || number > (color === 'red' ? 33 : 16))) {
+      return color === 'red' ? '红球范围为 01–33。' : '蓝球范围为 01–16。'
+    }
+    return { kind: last.kind === 'omission' ? 'omission' : 'frequency', rows, color,
+      ball: number ? { color, number } : undefined }
+  }
   const line = compact(text)
   const count = [...line.matchAll(livePeriodPattern)][0]
   if (count) {

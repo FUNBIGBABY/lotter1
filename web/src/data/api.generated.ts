@@ -1641,6 +1641,11 @@ export interface components {
             /** Draft Version */
             draft_version: number;
             edit?: components["schemas"]["BallEdit"] | null;
+            /**
+             * Expected Output
+             * @description 仅个人版独立提问。ticket 要求交付单注，analysis 仅交付文字
+             */
+            expected_output?: ("ticket" | "analysis") | null;
             /** From Issue */
             from_issue: string;
             /** Generation */

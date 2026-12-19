@@ -1,11 +1,12 @@
-import { interpret, type Instruction } from './assistantCommands'
+import { applyBallClauses, ballClauses, hasBallVerb, ruleHint } from './ballClauses'
+import type { Instruction } from './assistantCommands'
 import { periodCount, textProblem } from './assistantQuestion'
 import type { Draft } from './picker'
+import { withoutMeasurements } from './solveIntent'
 
 export const batchSizes = [2, 3, 4, 5]
 export const insufficient = '当前条件能生成的不同组合不足，请减少注数，或调整保留、排除和偏好。'
 const sizeHint = '请指定 2 至 5 注中的一个数量，例如「根据近 20 期走势推荐 3 注」。'
-const ruleHint = '请写明球色和号码，例如「保留红球 08、16，排除蓝球 05」。'
 const memoryRequest = /(?:按照?|使用|用|根据|参考|结合|沿用)(?:我的)?(?:个人|长期|已有)?偏好/
 const memoryChange = /记住|忘记|忘掉|删除|移除|清空|开启|关闭|以后|今后|下次|存入|保存|写入|修改偏好/
 
@@ -53,49 +54,40 @@ export function batchInstruction(text: string, draft: Draft, deepseek: boolean):
   return pickWithRules(text.trim(), request.replace(amounts[0][0], ' '), draft, deepseek, count, memory)
 }
 
+// Unparsed numerals on a ball request must not become unenforced prose.
+// Strip units first. A count, range, ratio or measure isn't a ball ID.
+function unassignedBall(rest: string, hasRule: boolean) {
+  if (!hasRule && !/[红蓝]/.test(rest)) return false
+  const residual = withoutMeasurements(rest)
+    .replace(/\d+\s*(?:比|:)\s*\d+|\d+\s*(?:至|到|[-~])\s*\d+\s*期/g, ' ')
+    .replace(/\d+\s*(?:期|次|回|注|组|个|颗|枚|连[号码]|[奇偶单双大小区])/g, ' ')
+  return /\d/.test(residual)
+}
+
 // Called only for a new single ticket. Leave plain questions, memory and
 // implicit references to their existing handlers.
 export function singlePickInstruction(text: string, draft: Draft, deepseek: boolean): Instruction | string | undefined {
   const line = text.normalize('NFKC').trim().replace(/[。!?]+$/, '')
   if (/偏好|记忆|生日/.test(line) || memoryChange.test(line)) return
-  if (!verbs.test(line)) return
+  const body = line.replace(/[一1]\s*[注组]/, ' ')
+  if (!hasBallVerb(line)) return unassignedBall(body, false) ? ruleHint : undefined
   const problem = textProblem(text.trim())
   if (problem) return problem
-  return pickWithRules(text.trim(), line.replace(/[一1]\s*[注组]/, ' '), draft, deepseek)
+  return pickWithRules(text.trim(), body, draft, deepseek)
 }
-
-// Only complete ball lists may become hard constraints. A number followed
-// by a unit (期, 连号, 比, 个…) describes something else, not a ball.
-const ball = String.raw`(?:[红蓝]球?\s*)?\d{1,2}(?!\d)`
-const values = String.raw`${ball}(?:[\s,、和]+${ball})*`
-const verbs = /保留|留下|留着|带上|锁定|固定(?:为)?|必须有|必须是|一定是|排除|避开|别选|别来|不能有|不要(?=\s*[红蓝\d])/
-const rule = new RegExp(
-  String.raw`(?:([红蓝]球?)\s*)?(${verbs.source})\s*(${values})(?:\s*(?:作为|做|当|作)\s*([红蓝]球))?` +
-  String.raw`(?=\s*(?:$|[,、;。]|并|再|请|帮|给|来|选|生成|推荐|补齐|补全))`, 'g')
 
 function pickWithRules(label: string, line: string, draft: Draft, deepseek: boolean,
   count?: number, memory = false): Instruction | string | undefined {
   const keep = /保留(?:本行|当前)?(?:已选|手选|试选)|补齐|补全/.test(line)
-  if (/(?:不[要用必想能]?|别|取消|无需)\s*(?:再|给我|帮我|把|将|让|\s|[红蓝球\d、和])*(?:保留|留下|留着|锁定|固定|带上|排除|避开|一定是|必须有|必须是)/.test(line)) return ruleHint
   const base = keep ? draft : { ...draft, pick: draft.locked }
-  let rest = line.replace(/保留(?:本行|当前)?(?:已选|手选|试选)(?:号码)?/g, '')
-    .replace(/([红蓝]球?)\s*(?:务必|必须|一定要)\s*(?=留下|保留)/g, '$1')
-    .replace(/([红蓝]球?\s*\d{1,2})\s*(?:给我)?留着(?=\s*[,。;!?]|$)/g, '保留$1')
-    .replace(/([红蓝]球?\s*\d{1,2}(?:[\s,、和]+\d{1,2})*)\s*(必须有|必须保留|不能有)/g, '$2$1')
-  const rules: string[] = []
-  rest = rest.replace(rule, (full, before, verb, list: string, after) => {
-    if ((before && after) || ((before || after) && /[红蓝]/.test(list))) return full
-    const action = /排除|不要|避开|别选|别来|不能有/.test(verb) ? '排除' : '保留'
-    const numbers = (before || after || '') + list
-    for (const group of numbers.split(/[\s,、和]+(?=[红蓝])/)) rules.push(action + group)
-    return ''
-  })
+  const result = ballClauses(line.replace(/保留(?:本行|当前)?(?:已选|手选|试选)(?:号码)?/g, ''))
+  if (typeof result === 'string') return result
+  const { rules, rest } = result
   const unresolved = rest.replace(/不要\s*\d+\s*(?:连号|个连号|比\s*\d+|期)/g, '')
-  if (!count && !rules.length) return /\d/.test(unresolved.replace(/\d+\s*期/g, '')) ? ruleHint : undefined
-  if (verbs.test(unresolved) || /[红蓝]球?\s*\d/.test(unresolved)) return ruleHint
-  const parsed = rules.length ? interpret(rules.join('，'), base) : undefined
-  if (typeof parsed === 'string') return parsed
-  const combined = parsed?.draft ?? base
+  if (!count && !rules.length) return unassignedBall(unresolved, true) ? ruleHint : undefined
+  if (hasBallVerb(unresolved.replace(/\d+\s*期/g, '')) || unassignedBall(unresolved, !!rules.length)) return ruleHint
+  const combined = applyBallClauses(base, rules)
+  if (typeof combined === 'string') return combined
   const simple = rest.replace(/\s/g, '').replace(/(?:请|帮我|可以|给我|为我|一下|我想要?|我要|再|另|来|选出?|推荐|生成|补齐|补全|不同的?|号码|球码|方案|组合|双色球|吧|吗|并|[,、]|AI|DeepSeek)/gi, '')
   if (simple && !memory && !deepseek) {
     return count ? '模拟模式请点「多注选号」或输入「生成 3 注」。' : '模拟模式请直接输入保留和排除号码。'

@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-18 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI11 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI12 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI12 任务与交付](#ai12)**　个人版独立提问可明确要求一注或纯分析。改号和工具调用继续走各自的校验。
 
 **[AI11 综合复测](#ai11)**　临时库演练整组改号到恢复，离线评分按整项计算。
 
@@ -345,6 +347,19 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai12"></a>
+
+## AI12 独立提问的交付要求
+
+`suggestion.expected_output` 可省略。仅限带 `agent_mode` 的个人版独立 `ask`。不得与引用、编辑、批量、工具、历史分析或条件求解混用。旧请求保持原行为。
+
+- `ticket` 要求恰好一个合法的 `candidate`。仍须通过锁号、排除和说明核验。
+- `analysis` 要求没有候选。页面发起独立分析时使用空试选，原注解释另走 `explain_ticket`。
+- 两者均不接受 `candidates` 数组。适配器按枚举增加固定指令，服务端在展示和保存前检查结果。交付类型冲突返回 `INVALID_TICKET`，不自动重试。已外发的请求仍按账本计费。
+- 字段不进历史，不放进后续引用。浏览器再次检查候选与本次确认是否相符。只在本机求解时不带模型授权或问题原文。
+
+运行 `python -m pytest tests/test_expected_output.py` 可离线复核协议。浏览器联调覆盖确认窗、模拟供应商返回多余号码时的拒绝、历史恢复与禁止外发。
 
 <a id="ai11"></a>
 ## AI11 离线复核

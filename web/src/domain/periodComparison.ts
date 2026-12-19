@@ -1,3 +1,4 @@
+import type { queryDelta } from './assistantRequest'
 import { periodCount, textProblem } from './assistantQuestion'
 import type { Draw } from './draw'
 import { trendStats, type Summary } from './trendStats'
@@ -40,10 +41,16 @@ export function comparisonFocus(rest: string): Focus | string {
   if (ball && red && blue) return colorHint
   const color = red === blue ? undefined : red ? 'red' : 'blue'
   const number = ball ? Number(ball[2]) : undefined
-  if (ball && (ball[2].length > 2 || !number || number > (red ? 33 : 16))) {
-    return red ? '红球范围为 01–33。' : '蓝球范围为 01–16。'
+  if (ball && ball[2].length > 2) return red ? '红球范围为 01–33。' : '蓝球范围为 01–16。'
+  return checkedFocus({ color, number, shape: shape.test(rest) })
+}
+
+function checkedFocus(target: Focus): Focus | string {
+  const { color, number } = target
+  if (number !== undefined && (number < 1 || number > (color === 'red' ? 33 : 16))) {
+    return color === 'red' ? '红球范围为 01–33。' : '蓝球范围为 01–16。'
   }
-  return { color, number, shape: shape.test(rest) }
+  return target
 }
 
 function sample(rows: readonly Draw[], label: string) {
@@ -72,7 +79,8 @@ type PriorWindows = { adjacent: boolean; recent: { size: number }; baseline: { s
 
 // The local comparison and its optional AI interpretation share exactly the
 // same draw positions. Pending results take a place but never count as a hit.
-export function comparisonRows({ ranges, rest }: ReturnType<typeof comparisonInput>, all: readonly Draw[], previous?: PriorWindows) {
+export function comparisonRows({ ranges, rest }: ReturnType<typeof comparisonInput>, all: readonly Draw[], previous?: PriorWindows,
+  resized?: number) {
   if (ranges.length > 2 || /第?\d+期/.test(rest) || (!previous && ranges.length !== 2)) return boundsHint
   const sizes = ranges.map(m => periodCount(m[1]))
   const earlier = ranges.map(m => /^(?:上|前|之前|此前)/.test(m[0]))
@@ -80,7 +88,8 @@ export function comparisonRows({ ranges, rest }: ReturnType<typeof comparisonInp
   let adjacent: boolean, near: number, base: number
   if (previous && ranges.length < 2) {
     adjacent = previous.adjacent
-    near = sizes[0] ?? previous.recent.size
+    near = resized ?? sizes[0] ?? previous.recent.size
+    if (!Number.isSafeInteger(near) || near < 1) return boundsHint
     base = adjacent && previous.recent.size === previous.baseline.size ? near : previous.baseline.size
   } else {
     adjacent = earlier.includes(true)
@@ -100,12 +109,13 @@ export function comparisonRows({ ranges, rest }: ReturnType<typeof comparisonInp
   return { latest, earlierRows, adjacent }
 }
 
-export function periodComparison(text: string, all: readonly Draw[], previous?: PeriodComparison):
+export function periodComparison(text: string, all: readonly Draw[], previous?: PeriodComparison,
+  delta?: ReturnType<typeof queryDelta>):
 PeriodComparison | string | undefined {
   const input = comparisonInput(text)
   const { line, ranges, rest } = input
-  const changeColor = previous && !ranges.length && continuation.test(line)
-  const changeSize = previous && ranges.length === 1 && resize.test(rest)
+  const changeColor = previous && (delta?.color || !ranges.length && continuation.test(line))
+  const changeSize = previous && !changeColor && (delta?.count !== undefined || ranges.length === 1 && resize.test(rest))
   if (ranges.length < 2 && !changeColor && !changeSize) return
   const problem = textProblem(text)
   if (problem) return problem
@@ -113,9 +123,10 @@ PeriodComparison | string | undefined {
     return '本机可以比较两个范围。请为选号或 AI 解读指定一个范围，例如「根据近 20 期选一注」。'
   }
   if (/遗漏|未开|未出|没出|查重|重合|逐期/.test(rest)) return '这项查询请一次指定一个范围。'
-  const windows = comparisonRows(input, all, previous)
+  const windows = comparisonRows(input, all, previous, delta?.count)
   if (typeof windows === 'string') return windows
-  const target = changeSize ? previous : comparisonFocus(rest)
+  const target = changeSize ? previous : delta?.color
+    ? checkedFocus({ color: delta.color, number: delta.number, shape: false }) : comparisonFocus(rest)
   if (typeof target === 'string') return target
   const { latest, earlierRows, adjacent } = windows
   const recent = sample(latest, '近 ' + latest.length + ' 期')

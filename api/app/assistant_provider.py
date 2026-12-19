@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .agent_modes import MODES, AgentMode
-from .assistant_models import MockAdapter, RejectedReply, SuggestionContext
+from .assistant_models import ExpectedOutput, MockAdapter, RejectedReply, SuggestionContext
 from .assistant_runtime import Declined
 
 SCENARIOS = MockAdapter.scenarios
@@ -32,7 +32,7 @@ class ProviderReply:
 
 class Transport(Protocol):
     async def __call__(self, body: bytes, *, max_output_tokens: int, agent_mode: AgentMode | None = None,
-                       task_id: str | None = None) -> ProviderReply:
+                       task_id: str | None = None, expected_output: ExpectedOutput | None = None) -> ProviderReply:
         """Local dispatch metadata must never become part of the provider message."""
         ...
 
@@ -102,7 +102,8 @@ class ProviderAdapter:
             if type(mode) is not str or mode not in MODES or len(body) > MODES[mode].prompt_tokens:
                 raise Declined(report_reason="INPUT_LIMIT")
             output_limit, reply_limit = MODES[mode].output_tokens, AGENT_REPLY_BYTES
-            reply = await self._send(body, max_output_tokens=output_limit, agent_mode=mode, task_id=context.task_id)
+            reply = await self._send(body, max_output_tokens=output_limit, agent_mode=mode, task_id=context.task_id,
+                                     expected_output=context.expected_output)
         # A completed but invalid reply can still incur a cost. Return
         # invalid data for checked_candidate instead of reporting a refusal.
         if (type(reply) is not ProviderReply or type(reply.output_tokens) is not int
@@ -124,8 +125,8 @@ def local_adapter(scenario: str = "ok", *, max_input_bytes: int = DEFAULT_INPUT_
     fixture = MockAdapter(scenario)
 
     async def simulate(body: bytes, *, max_output_tokens: int, agent_mode: AgentMode | None = None,
-                       task_id: str | None = None) -> ProviderReply:
-        if agent_mode is not None or task_id is not None:
+                       task_id: str | None = None, expected_output: ExpectedOutput | None = None) -> ProviderReply:
+        if agent_mode is not None or task_id is not None or expected_output is not None:
             raise Declined("Offline simulation does not support paid modes")
         # Reconstruct the fixture input exclusively from the serialized request.
         data = json.loads(body)

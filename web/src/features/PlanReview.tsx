@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { BookOpen, Reply } from 'lucide-react'
 import { AccountError } from '../data/accountRequest'
+import { assistantContext, editEvidence } from '../domain/assistantContext'
 import { digits } from '../domain/chart'
 import { groupNumbers, samePlan, validPlan } from '../domain/planIdentity'
 import { parseRecall, recallPlans, type RecallItem, type RecallResult } from '../domain/planRecall'
@@ -18,6 +19,7 @@ type Review = { question: string; result: Result; records: RecordItem[] }
 // even when two generations happened to return the same six reds and blue.
 export function planRecords(turns: readonly Turn[], issue: string, generation: number) {
   const groups = groupNumbers(turns)
+  const { available } = assistantContext(turns, issue, generation)
   const seen = new Map<string, { revisions: Set<number>; tickets: string[] }>()
   const identities = new Set<string>()
   const records: RecordItem[] = []
@@ -38,8 +40,12 @@ export function planRecords(turns: readonly Turn[], issue: string, generation: n
       seen.set(plan.set_id, { revisions: new Set([1]), tickets: plan.ticket_ids })
       for (const id of [plan.set_id, ...plan.ticket_ids]) identities.add(id)
     }
+    // A later revision may be on a different page from its original. Preserve
+    // only the frozen rule evidence when discarding the unselected pages.
+    const evidence = turn.reference && !turn.solveResult && editEvidence(available.get(turn.reference))
     records.push({
-      turn, plan, group: groups.get(plan.set_id)!, tickets: picks, answer: turn.answer,
+      turn: evidence ? { ...turn, conditionEvidence: evidence } : turn,
+      plan, group: groups.get(plan.set_id)!, tickets: picks, answer: turn.answer,
       issue: turn.archived?.issue ?? issue, generation: turn.archived?.generation ?? generation,
       from: bounds?.from ?? turn.range.split(' – ')[0], to: bounds?.to ?? turn.range.split(' – ').at(-1)!,
       sampleSize: turn.statistics?.sample_size, label: turn.range,
