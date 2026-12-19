@@ -18,6 +18,7 @@ from .assistant_models import (RECHECK_NOTICE, SuggestionInput, SuggestionResult
 from .assistant_quota import QuotaService, unavailable
 from .assistant_references import ReplySigner
 from .assistant_runtime import AssistantRuntime, Unbilled
+from .intent_plan import PlanContext, PlanInput, PlanResult, checked_plan
 from .models import Failure, Model, Source
 from .service import ApiError, View
 
@@ -87,6 +88,29 @@ class Guests:
         return hmac.digest(self.secret, b"guest-ledger:" + identity.encode(), "sha256")
 
 
+@dataclass(slots=True)
+class _Attempt:
+    state: str = "failed"
+    charge: int | None = 0
+
+    def dispatch(self):
+        self.state, self.charge = "uncertain", None
+
+    def received(self, charge: int):
+        self.state, self.charge = "failed", charge
+
+
+def _request_key(request: Request, key: str) -> UUID:
+    if request.query_params or request.headers.getlist("idempotency-key") != [key]:
+        raise ApiError(422, "INVALID_QUERY", "请仅提供一个请求编号且不要携带查询参数")
+    return UUID(key)
+
+
+def _local_origin(request: Request) -> bool:
+    return (request.url.hostname == "127.0.0.1"
+            and request.headers.getlist("origin") == [f"http://{request.url.netloc}"])
+
+
 @dataclass(frozen=True)
 class AssistantService:
     runtime: AssistantRuntime
@@ -125,13 +149,72 @@ class AssistantService:
         return AssistantQuota(request_id=request.state.request_id, enabled=self.runtime.enabled, **usage)
 
     @asynccontextmanager
+    async def _metered(self, subject: bytes, key: UUID) -> AsyncIterator[_Attempt]:
+        # Planning and generation share the same idempotency namespace. A
+        # receipt stays uncertain from dispatch until the adapter returns.
+        await run_in_threadpool(self.meter.reserve, subject, key)
+        attempt = _Attempt()
+        try:
+            yield attempt
+            attempt.state = "success"
+        except Unbilled:
+            attempt.received(0)
+            raise
+        finally:
+            if not await run_in_threadpool(self.meter.finish, subject, key, attempt.state, attempt.charge):
+                raise unavailable()
+
+    async def plan(self, request: Request, data: PlanInput, subject: bytes, idempotency_key: str,
+                   permitted: Callable[[], bool]) -> PlanResult:
+        from .agent_modes import disconnected
+
+        key = _request_key(request, idempotency_key)
+        if not self.personal_budget(request) or not _local_origin(request):
+            raise ApiError(422, "INVALID_QUERY", "请在真实开奖个人版确认本次条件解析")
+        runtime = self.runtime
+        epoch = runtime.epoch
+
+        async def stopped():
+            return (not await run_in_threadpool(permitted) or not runtime.enabled or epoch != runtime.epoch
+                    or await request.is_disconnected())
+
+        async def check():
+            if not runtime.enabled or epoch != runtime.epoch:
+                raise ApiError(503, "ASSISTANT_DISABLED", "助手已停用，仍可手选与存图")
+            if await stopped():
+                raise ApiError(409, "REQUEST_STOPPED", "条件解析已停止，已发送的请求可能计费")
+
+        await check()
+        async with self._metered(subject, key) as attempt:
+            await check()
+            context = PlanContext(message=data.message, agent_mode=data.agent_mode, task_id=idempotency_key)
+            token = disconnected.set(stopped)
+            try:
+                attempt.dispatch()
+                raw = await runtime.generate(context)
+            finally:
+                disconnected.reset(token)
+            attempt.received(self.meter.policy.charge_units)
+            await check()
+            result = checked_plan(raw, data.message, context.check)
+            if result is None:
+                error = ApiError(502, "INVALID_SUGGESTION", "条件解析未通过核验，请核对原文")
+                error.report_reason = context.check.stage
+                raise error
+        try:
+            await check()
+        except Exception:
+            await run_in_threadpool(self.meter.withhold, subject, key)
+            raise
+        return result
+
+    @asynccontextmanager
     async def suggest(self, request: Request, data: SuggestionInput, subject: bytes,
                       idempotency_key: str, *, before_generate: Callable[[], None] | None = None,
                       scope: str | None = None
                       ) -> AsyncIterator[SuggestionResult]:
         """An error during delivery (including a failed history write) restores the slot."""
-        if request.query_params or request.headers.getlist("idempotency-key") != [idempotency_key]:
-            raise ApiError(422, "INVALID_QUERY", "请仅提供一个请求编号且不要携带查询参数")
+        key = _request_key(request, idempotency_key)
         runtime, meter, load = self.runtime, self.meter, self.load
         if data.count is not None and (self.source != "snapshot" or not getattr(request.state, "live_personal", False)):
             raise ApiError(422, "INVALID_QUERY", "多注选号仅适用于真实开奖个人版")
@@ -143,14 +226,12 @@ class AssistantService:
         if not local_solve and self.personal_budget(request) != (data.agent_mode is not None):
             raise ApiError(422, "INVALID_QUERY", "助手预算或模式已变更，请刷新额度并重新确认")
         if local_solve:
-            if (request.url.hostname != "127.0.0.1"
-                    or request.headers.getlist("origin") != [f"http://{request.url.netloc}"]):
+            if not _local_origin(request):
                 raise ApiError(422, "INVALID_QUERY", "请在本机页面确认本次条件")
         elif live:
             # Browser consent is per request. A stale mock page must never spend a real trial slot.
             if (data.provider_consent != "deepseek" or (data.action == "ask") != bool(data.message)
-                    or (data.action == "ask") != bool(data.question_consent) or request.url.hostname != "127.0.0.1"
-                    or request.headers.getlist("origin") != [f"http://{request.url.netloc}"]):
+                    or (data.action == "ask") != bool(data.question_consent) or not _local_origin(request)):
                 raise ApiError(422, "INVALID_QUERY", "请在本机页面核对并确认本次 DeepSeek 发送范围")
         elif data.provider_consent is not None or data.action == "ask":
             raise ApiError(422, "INVALID_QUERY", "助手模式已变更，请刷新额度")
@@ -166,7 +247,6 @@ class AssistantService:
 
         require_enabled()
         self.references.verify(data, scope, subject, epoch)
-        key = UUID(idempotency_key)
         # Each synchronous read finishes (and releases its connection) before
         # the next step. No account store, replay reader or draft write here.
         def prepare_task():
@@ -193,9 +273,7 @@ class AssistantService:
 
         context = await run_in_threadpool(prepare_task)
         require_enabled()
-        await run_in_threadpool(meter.reserve, subject, key)
-        state, charge = "failed", 0
-        try:
+        async with self._metered(subject, key) as attempt:
             if before_generate is not None:
                 # A grant can expire or be revoked during a reservation lock wait.
                 await run_in_threadpool(before_generate)
@@ -203,7 +281,8 @@ class AssistantService:
                 raise ApiError(409, "REQUEST_STOPPED", "发送前已停止本次请求")
             require_enabled()
             # Once dispatched, keep both reservations until cost is known.
-            state, charge = ("failed", 0) if local_solve else ("uncertain", None)
+            if not local_solve:
+                attempt.dispatch()
             if local_solve:
                 from .agent_engine import BoundDelivery
                 raw = BoundDelivery("generate_tickets", 0, None)
@@ -230,7 +309,7 @@ class AssistantService:
                     disconnected.reset(token)
             else:
                 raw = await runtime.generate(context)
-            state, charge = "failed", 0 if local_solve else meter.policy.charge_units
+            attempt.received(0 if local_solve else meter.policy.charge_units)
             if data.agent_mode and await request.is_disconnected():
                 # A dispatched call may still cost money. Let the transport
                 # settle it, but withhold the card and ordinary history.
@@ -267,13 +346,6 @@ class AssistantService:
                 candidates=picks if isinstance(picks, list) else None,
                 explanation=explanation, tool_result=receipt, history_result=history, solve_result=solution,
             )
-            state = "success"
-        except Unbilled:
-            state, charge = "failed", 0
-            raise
-        finally:
-            if not await run_in_threadpool(meter.finish, subject, key, state, charge):
-                raise unavailable()
         # Waiting for a settlement lock can itself span a cutoff or a stop.
         # Only the server knows that this answer was never handed to HTTP.
         try:

@@ -14,6 +14,11 @@ from .service import ApiError
 
 # Only these aggregate keys and fixed descriptions can reach a report.
 REASONS = {
+    "PLAN_ENVELOPE": ("条件回复格式异常", "核对完成状态、JSON 和输出上限"),
+    "PLAN_SCHEMA": ("条件结构异常", "核对字段、类型和范围"),
+    "PLAN_SCOPE": ("条件与要求冲突", "核对任务、注数和期数"),
+    "PLAN_EVIDENCE": ("条件原话不符", "核对原文摘录是否连续完整"),
+    "PLAN_BALL": ("球号缺少依据", "核对对应原话是否包含指定号码"),
     "ASSISTANT_TIMEOUT": ("响应超时", "核实预占和服务状态，避免重复发送"),
     "ASSISTANT_UNAVAILABLE": ("服务不可用", "检查服务状态和未决预占"),
     "PROVIDER_AUTH": ("模型凭据失效", "暂停助手并核实凭据配置"),

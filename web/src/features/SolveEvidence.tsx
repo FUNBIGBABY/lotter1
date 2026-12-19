@@ -9,7 +9,7 @@ import './solveEvidence.css'
 
 type Api = components['schemas']
 type Rule = Api['SolveRule']
-type Preview = { spec: Api['SolveSpec']; previous?: Draw }
+type Preview = { spec: Api['SolveSpec']; previous?: Draw; interpretation?: { evidence: string[] } }
 type Evidence = { result: Api['SolveResult']; tickets: readonly Ticket[]; stats: Api['DrawFrequencies'] }
 const balls = (values: readonly number[]) => values.map(digits).join('、')
 
@@ -43,11 +43,12 @@ function Previous({ code, draw }: { code: string; draw: Pick<Draw, 'reds' | 'blu
   return <div className="solve-previous">上期 {code} · 红 {balls(draw.reds)} · 蓝 {digits(draw.blue!)}</div>
 }
 
-export function SolvePreview({ spec, previous }: Preview) {
+export function SolvePreview({ spec, previous, interpretation }: Preview) {
   return <section className="solve-preview" data-testid="solve-preview">
     <strong>本机求解 · {spec.count} 注</strong>
-    <ul>{spec.rules.map((rule, i) => <li key={i}>
+    <ul data-testid={interpretation && 'plan-evidence'}>{spec.rules.map((rule, i) => <li key={i}>
       <b>{rule.soft ? '尽量' : '必须'}</b>{scope(rule)} · {describe(rule)}
+      {interpretation && <small className="plan-source">原话「{interpretation.evidence[i]}」</small>}
     </li>)}</ul>
     {previous?.blue && <Previous code={previous.code} draw={previous} />}
     {spec.rules.some(rule => rule.soft) && <small>尽量满足的条件允许未达成。必须满足的条件不会放宽。</small>}

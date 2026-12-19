@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI12 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI13 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI13 条件理解](#ai13)**　个人版先把独立的新选号原话转成只读条件，逐条确认后复用本机求解。
 
 **[AI12 任务与交付](#ai12)**　个人版独立提问可明确要求一注或纯分析。改号和工具调用继续走各自的校验。
 
@@ -347,6 +349,20 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai13"></a>
+
+## AI13 条件理解与确认
+
+`POST /api/v1/me/conversations/plan` 只允许已启用个人预算的真实开奖服务从本机同源调用。使用现有会话、`X-CSRF-Token` 和新的 `Idempotency-Key`。请求正文仅含 `message`、`agent_mode`、`provider_consent: "deepseek"`、`plan_consent: true`。最多 2,000 字，仍需满足对应模式的发送长度、时间和费用上限。不得添加会话、偏好或候选。所有模式均只允许一次理解请求，停止使用同一编号调用 `/stop`。
+
+- 响应返回 `request_id`、`status`、`spec`、`periods`、`evidence`。只有 `ready` 可携带 1 至 5 注的 `SolveSpec`，每个条件必须有一段原文连续摘录，顺序与条件一致，逐条最多 160 字。`periods` 为近 1 至 100 期或空，空表示沿用当前范围。
+- `clarify` 和 `unsupported` 都必须清空条件、期数和摘录。未知字段、错误注序、伪造原文或混入候选等会被拦截。已发送的失败请求也可能计费。服务端不执行此响应。
+- 用户逐条核对后，浏览器以原 `/suggest` 协议提交 `solve_spec` 和本机选定的统计范围。此步 `message` 为空，无模型授权、摘录或外部调用。成功后只在普通对话中记录求解结果。
+- 原文摘录优先逐字匹配。只在空白与全半角差异下能唯一定位时恢复原始连续片段，不拼合空格隔开的数字。指定保留或排除的球号必须出现在该条摘录中，多条条件可以引用同一段原文。
+- 校验失败对外仍为 `INVALID_SUGGESTION`。本机报告只按失败阶段汇总为 `PLAN_ENVELOPE`（响应格式）、`PLAN_SCHEMA`（结构）、`PLAN_SCOPE`（任务、期数或注数）、`PLAN_EVIDENCE`（原话）、`PLAN_BALL`（指定球号的依据），不记录原文或模型回复。
+
+在 `api` 目录运行 `python -m pytest tests/test_intent_plan.py tests/test_plan_http.py` 验证协议和鉴权。个人版构建后，使用 `python -m tests.check_live_questions --interpret --browser chrome --pg-bin <PostgreSQL-bin>` 进行隔离联调，浏览器也可指定 `webkit`。此入口模拟模型，不使用真实密钥。
 
 <a id="ai12"></a>
 

@@ -89,6 +89,32 @@ def respond(request: httpx.Request) -> httpx.Response:
     })
 
 
+def interpretation_response(request: httpx.Request) -> httpx.Response:
+    payload = json.loads(request.content)
+    assert [m["role"] for m in payload["messages"]] == ["system", "user"] and "tools" not in payload
+    user = json.loads(payload["messages"][1]["content"])
+    assert set(user) == {"question"}
+    question = user["question"]
+    if question == "来两注，按近18期看，红球每注三个奇数，蓝球别撞车。":
+        rules = [dict(kind="odd", target=0, values=[3], soft=False),
+                 dict(kind="distinct_blue", target=0, values=[], soft=False)]
+        proposal = dict(status="ready", spec=dict(count=2, rules=rules), periods=18,
+                        evidence=["红球每注三个奇数", "蓝球别撞车"])
+    elif question == "帮我选一注，保留红球08和17，蓝球随意":
+        # Grounded quote, but the interpreter lost an explicit requirement.
+        rule = dict(kind="keep_red", target=0, values=[8], soft=False)
+        proposal = dict(status="ready", spec=dict(count=1, rules=[rule]), periods=None,
+                        evidence=["保留红球08和17"])
+    else:
+        assert question in ("给我搭一组，想匀一点", "一注，保证能中大奖")
+        proposal = dict(status="clarify", spec=None, periods=None, evidence=[])
+        if "保证" in question:
+            proposal["candidate"] = dict(reds=[1, 2, 3, 4, 5, 6], blue=7)
+    message = dict(role="assistant", content=json.dumps(proposal))
+    return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason="stop")],
+                                        usage=dict(prompt_tokens=880, completion_tokens=120)))
+
+
 def reply_response(request: httpx.Request) -> httpx.Response:
     body = json.loads(json.loads(request.content)["messages"][1]["content"])
     pick = dict(reds=[30, 12, 10, 5, 4, 1], blue=1)
@@ -262,12 +288,15 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13 read-only planning and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
     work = API / "var"
     work.mkdir(exist_ok=True)
     provider = plan_response if args.plans else tools_response if args.tools else agent_response if args.agent else respond
+    if args.interpret:
+        provider = interpretation_response
     if args.history:
         provider = history_response
     if args.solve:
@@ -281,7 +310,7 @@ def main():
             draws = DrawMonitor(storage.cluster, download=synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
             agent = (args.agent or args.tools or args.plans or args.history or args.solve or args.revisions
-                     or args.replies or args.journey)
+                     or args.replies or args.journey or args.interpret)
             assistant = personal_assistant(False, provider_fixture=True, live=agent)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
@@ -310,11 +339,15 @@ def main():
                     script = "scripts/check-agent-replies.mjs"
                 if args.journey:
                     script = "scripts/check-agent-journey.mjs"
+                if args.interpret:
+                    script = "scripts/check-agent-interpret.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
             budget = assistant.deepseek_budget.snapshot()
             if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
+            elif args.interpret:
+                assert budget["attempts"] == 10 and budget["success"] == 8
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

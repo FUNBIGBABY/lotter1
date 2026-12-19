@@ -18,6 +18,7 @@ from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REP
 from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
+from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, checked_plan, validate_plan_question
 from .personal_budget import PersonalBudget
 from .service import ApiError
 from .sync_models import Exclusions, Selection, check_selection
@@ -257,6 +258,23 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes | RejectedReply:
     return _encode(reply)
 
 
+def _plan_reply(response: dict, context: PlanContext) -> PlanResult | None:
+    """Account for a malformed completion, but never expose it as a suggestion."""
+    try:
+        choice, = response["choices"]
+        msg = choice["message"]
+        if (choice["finish_reason"] != "stop" or msg["role"] != "assistant" or msg.get("refusal")
+                or msg.get("function_call") is not None or msg.get("tool_calls") not in (None, [])
+                or msg.get("server_tool_calls") not in (None, [])):
+            return None
+        text = msg["content"]
+        if type(text) is not str or len(text.encode("utf-8")) > AGENT_REPLY_BYTES:
+            return None
+        return checked_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
 class DeepSeekTransport:
     def __init__(self, key: str, budget: DeepSeekBudget):
         if type(key) is not str or not key or any(not 33 <= ord(c) <= 126 for c in key):
@@ -338,6 +356,34 @@ class DeepSeekTransport:
                                                    lambda response: _validated(ctx, response))
         return ProviderReply(body=result if isinstance(result, (bytes, RejectedReply)) else b"", output_tokens=completion)
 
+    async def interpret_plan(self, context: PlanContext) -> PlanResult | None:
+        """One consented, budgeted JSON response. No tools, previous turns or retries."""
+        mode, task_id = context.agent_mode, context.task_id
+        payload = None
+        try:
+            if (not isinstance(self._budget, PersonalBudget) or type(mode) is not str or mode not in MODES
+                    or type(task_id) is not str or str(UUID(task_id, version=4)) != task_id):
+                raise ValueError
+            question = validate_plan_question(context.message)
+            config = MODES[mode]
+            body = _encode({
+                "model": MODEL, "thinking": {"type": "enabled" if config.thinking else "disabled"},
+                "max_tokens": config.output_tokens, "stream": False, "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": PLAN_PROMPT},
+                    {"role": "user", "content": _encode({"question": question}).decode("utf-8")},
+                ],
+            })
+            if len(body) + 128 <= config.prompt_tokens:
+                payload = body
+        except (KeyError, TypeError, ValueError, RecursionError):
+            pass
+        if payload is None:
+            raise Declined(report_reason="INPUT_LIMIT")
+        result, _ = await self._exchange(payload, mode, task_id, config.output_tokens,
+                                         lambda response: _plan_reply(response, context), 1)
+        return result if isinstance(result, PlanResult) else None
+
     async def agent_turn(self, *, messages: list[dict], tools: list[dict], mode: AgentMode,
                          task_id: str, step: int) -> AgentTurn:
         """One bounded exchange. Only the caller may execute tools or request another turn."""
@@ -369,8 +415,8 @@ class DeepSeekTransport:
         return turn
 
     async def _exchange(self, payload: bytes, agent_mode: AgentMode | None, task_id: str | None,
-                        max_output_tokens: int, validate: Callable[[dict], bytes | RejectedReply | AgentTurn | None],
-                        step: int | None = None) -> tuple[bytes | RejectedReply | AgentTurn | None, int]:
+                        max_output_tokens: int, validate: Callable[[dict], bytes | RejectedReply | AgentTurn | PlanResult | None],
+                        step: int | None = None) -> tuple[bytes | RejectedReply | AgentTurn | PlanResult | None, int]:
         mode = MODES[agent_mode] if agent_mode else None
         try:
             async with asyncio.timeout(mode.timeout_seconds if mode else 20):

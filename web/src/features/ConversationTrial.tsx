@@ -189,7 +189,7 @@ function AccountAssistant({ csrf, ...props }: TrialProps & { csrf: string }) {
 
   // A fresh subtree cancels outstanding requests and discards the previous
   // input, comparison results and in-memory cards, including on temporary exit.
-  return <AssistantTrial {...props} key={thread.serial} conversation={{
+  return <AssistantTrial {...props} csrf={csrf} key={thread.serial} conversation={{
     startOpen: thread.serial > 0, temporary: thread.temporary, archived: thread.archived,
     variant: (thread.current?.version ?? 0) % 100, notice: thread.notice, read,
     readPlans: thread.current ? signal => readPlanTurns(csrf, thread.current!, signal) : undefined,

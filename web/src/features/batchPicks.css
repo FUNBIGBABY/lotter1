@@ -1,3 +1,12 @@
+.live-chat .chat-commands[data-planner] button:nth-child(n+3):not(.batch-open) { grid-column: span 2; }
+.live-chat .chat-commands .plan-open { background: #ffedda; color: #963610; font-weight: 650; }
+.solve-preview .plan-source {
+  margin: 3px 0 7px; border-left: 2px solid #e0af8a; padding-left: 9px;
+  white-space: pre-wrap; color: #715447;
+}
+@media (max-width: 640px) {
+  .live-chat .chat-commands[data-planner] .plan-open { order: -2; }
+}
 .live-chat .chat-commands {
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }

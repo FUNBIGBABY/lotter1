@@ -82,6 +82,8 @@ type Props = {
   historyPreview?: boolean
   solvePreview?: number
   canSolve?: boolean
+  onPlan?: () => void
+  planning?: boolean
   strategies: ReturnType<typeof useStrategies>
   strategyPreview: boolean
   batchPreview?: number
@@ -154,7 +156,7 @@ function Reply({ turn, props }: { turn: Turn; props: Props }) {
         <div className="chat-meta">{turn.localRank ? '本机按频次取号 · 不计次数 · ' + turn.range :
           instruction.action === 'compare' ? '本机比较 · 不计次数' :
           revised ? '本机改号 · 免费 · ' + turn.range :
-          turn.solveResult ? '条件选号 · ' + turn.range :
+          turn.solveResult ? (instruction.solve?.interpretation ? 'AI 理解条件 · 本机选号 · ' : '条件选号 · ') + turn.range :
           historyResult ? 'DeepSeek · 历史分析' :
           asking ? 'DeepSeek · ' + (instruction.follow ? '追问' : '提问') + ' · ' + turn.range :
           instruction.action === 'analyze' ? (turn.simulated ? '本机模拟' : 'DeepSeek') + ' · 走势分析 · ' + turn.range :
@@ -309,6 +311,7 @@ export function AssistantChat(props: Props) {
           </div>
           <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' &&
             (props.agent ? '请求 DeepSeek 按用量计费。生成一注后可追问「为什么这么选？」' : '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」')}</p>
+          {props.onPlan && <p>要求比较多时，输入后点「AI 理解条件」。先核对每条要求，再在本机生成。</p>}
           {props.agent && <p>比较后可问「让 AI 解读一下」，再问「那蓝球呢？」。每次解读前会确认范围和费用。</p>}
           <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和免费统计不存档。'}</p>
           {props.navigation && <p>想看之前的号码，可以问「刚才那组第二注的蓝球是多少？」。本机回看不计费。</p>}
@@ -336,7 +339,7 @@ export function AssistantChat(props: Props) {
           : <Reply key={index} turn={turn} props={replyProps} />)}
         {props.planReview}
         {pending && <article className="chat-turn"><div className="chat-user">{pending}</div>
-          <div className="chat-thinking" role="status">正在核实本次请求…</div>
+          <div className="chat-thinking" role="status">{props.planning ? '正在整理条件，还没有生成号码…' : '正在核实本次请求…'}</div>
         </article>}
       </div>
       <form className="chat-compose" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
@@ -361,7 +364,7 @@ export function AssistantChat(props: Props) {
         {(props.notice || props.blocked || props.paused) && <div className="chat-notice" role="status">
           {props.notice || props.blocked || '请先完成操作或核实当前期次。'}
         </div>}
-        <div className="chat-commands" role="group" aria-label="快捷指令">
+        <div className="chat-commands" data-planner={props.onPlan ? true : undefined} role="group" aria-label="快捷指令">
           {shortcuts.map(([action, Icon]) => <button type="button" key={action}
             aria-label={prompts[action]} disabled={action === 'compare' ? props.paused || !!pending : disabled || (action === 'complete' && filled)}
             onClick={() => props.onSubmit(action)}>
@@ -370,6 +373,8 @@ export function AssistantChat(props: Props) {
           </button>)}
           {live && <button type="button" className="batch-open" disabled={disabled}
             onClick={() => setBatchOpen(true)}><Layers size={14} />多注选号</button>}
+          {props.onPlan && <button type="button" className="plan-open" data-testid="plan-open"
+            disabled={disabled} onClick={props.onPlan}><Sparkles size={14} />AI 理解条件</button>}
         </div>
         {props.quote && <div className="chat-quote">
           <ReplyIcon size={15} /><strong>引用</strong>
@@ -377,7 +382,7 @@ export function AssistantChat(props: Props) {
           <button type="button" aria-label="取消引用" onClick={() => replyProps.select(null)}><X size={16} /></button>
         </div>}
         <div className="chat-input">
-          <textarea ref={field} rows={2} maxLength={props.agent ? agentTextLimit : 256} aria-label="输入选号指令" value={props.text}
+          <textarea ref={field} rows={2} maxLength={props.agent ? agentTextLimit : 256} aria-label="输入选号指令" value={props.text} readOnly={props.planning}
             placeholder={props.mode === 'DeepSeek 试用' ? '询问走势或描述选号需求，请勿输入隐私信息' : '输入指令，例如「分析最近这一段」'} autoComplete="off"
             onChange={e => props.input(e.currentTarget.value)} onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

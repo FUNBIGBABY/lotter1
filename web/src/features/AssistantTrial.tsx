@@ -26,6 +26,9 @@ import type { TrendQuery } from '../domain/trendQuery'
 import { quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
 import { live, personal } from '../trialModes'
 import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
+import { planProblem, planRows, reviewPlan } from '../domain/conditionPlan'
+import { PlanConsent } from './PlanConsent'
+import { requestPlan } from './planApi'
 import { SolveConsent } from './SolveConsent'
 import { DeepSeekConsent } from './DeepSeekConsent'
 import { AgentBudgetDetails } from './AgentBudgetDetails'
@@ -74,6 +77,8 @@ export type Session = {
   suggest: Suggest
 }
 
+type PlanApproval = { message: string; version: number; mode: AgentMode; quota: Quota }
+
 type Confirmation = {
   instruction: Instruction
   typed: boolean
@@ -102,6 +107,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [contextId] = useState(() => crypto.randomUUID())
   const [selected, setSelected] = useState<Reference | null>()
   const [recalled, setRecalled] = useState<Turn>()
+  const [approval, setApproval] = useState<PlanApproval | null>(null)
+  const planning = useRef<AbortController | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [mode, setMode] = useState<AgentMode>('smart')
   const [direct, setDirect] = useState<Instruction['action'] | null>(null)
@@ -145,6 +152,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       reader.current = null
       setQuota(status)
       setReading(false)
+      return status
     } finally {
       window.clearTimeout(timer)
     }
@@ -166,7 +174,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       channel.current?.close()
       reader.current?.abort()
       sender.current?.abort()
-      reader.current = sender.current = null
+      planning.current?.abort()
+      reader.current = sender.current = planning.current = null
     }
   }, [refresh])
 
@@ -219,6 +228,11 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   // Approval is scoped to this operation and this quota read. A refresh, a
   // revoked preference grant or changed draft invalidates the pending dialog.
   useLayoutEffect(() => {
+    if (approval && (disabled || !open || approval.quota !== quota || approval.version !== revision.current ||
+        approval.mode !== agentMode || approval.message !== text.trim())) {
+      setApproval(null)
+      setNotice('条件或助手状态已变化，未发送给 AI。')
+    }
     if (confirmation && (busy || (blocked && !confirmation.instruction.solve) ||
         confirmation.quota !== quota || confirmation.version !== revision.current)) {
       setConfirmation(null)
@@ -309,6 +323,59 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     (!strategies.disabled && route.kind === 'strategy') ||
     (!paused && localQuery) || (!!session?.preferences && !!intent && !['once', 'apply'].includes(intent.kind)))
   const quote = deepseek && route.kind !== 'strategy' && (preview?.follow?.reference || selected)
+
+  const canPlan = canSolve && !!props.csrf && deepseek && !!agentMode
+  function openPlanner() {
+    if (!canPlan || disabled || sender.current || review.busy || changes.busy || !agentMode || !quota) return
+    const message = text.trim()
+    setDirect(null)
+    const problem = planProblem(message)
+    if (problem) return setNotice(problem)
+    if (selected) return setNotice('理解条件只处理新选号，请先取消引用。')
+    review.dismiss()
+    changes.dismiss()
+    view.clear()
+    setNotice('')
+    setApproval({ message, mode: agentMode, version: revision.current, quota })
+  }
+
+  async function interpretPlan() {
+    if (!approval || !props.csrf || !canPlan || disabled || reader.current || sender.current ||
+        approval.quota !== quota || approval.version !== revision.current || approval.mode !== agentMode) return
+    const { message, version, mode } = approval
+    setApproval(null)
+    const controller = new AbortController()
+    sender.current = planning.current = controller
+    setPending(message)
+    let proposal: ReturnType<typeof reviewPlan> | undefined
+    try {
+      const reply = await requestPlan(props.csrf, message, mode, controller.signal)
+      proposal = reviewPlan(message, reply, { history, all: props.allHistory, draft, previousCode: props.previousCode })
+    } catch (error) {
+      proposal = controller.signal.aborted ? '已停止理解条件。已发出的请求可能计费，未生成号码。' :
+        error instanceof AccountError ? error.message : '未取得条件，请核对本次费用。'
+    } finally {
+      if (sender.current === controller) {
+        sender.current = null
+        channel.current?.postMessage('refresh')
+        const status = await refresh()
+        setPending('')
+        if (planning.current === controller) {
+          planning.current = null
+          if (controller.signal.aborted) setNotice('已停止理解条件。已发出的请求可能计费，未生成号码。')
+          else if (typeof proposal === 'string') setNotice(proposal)
+          else if (!proposal || !status?.enabled || version !== revision.current) {
+            setNotice('助手、开奖或试选状态已变化，未生成号码。请核对费用和条件。')
+          } else {
+            const { rows, instruction } = proposal
+            setConfirmation({ quota: status, instruction, version, rows, typed: true, guestHint: '',
+              range: rows[0].code + ' – ' + rows.at(-1)!.code,
+              verified: rows.filter(row => row.resultState === 'verified').length })
+          }
+        }
+      }
+    }
+  }
 
   function localResult(label: string, query: TrendQuery | string, typed = false) {
     if (sending || paused || sender.current || strategies.busy || changes.busy) return
@@ -402,7 +469,10 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     const instruction: Instruction | string = command
       ? { action: command, draft, label: prompts[command] }
       : route.kind === 'instruction' ? route.value : interpret(line, draft, deepseek)
-    if (typeof instruction === 'string') return setNotice(instruction)
+    if (typeof instruction === 'string') {
+      const help = canPlan && !selected && !planProblem(line) && typeof route.value === 'string'
+      return setNotice(instruction + (help ? ' 新选号也可点「AI 理解条件」核对。' : ''))
+    }
     if ('count' in instruction && instruction.count) {
       if (selected) return setNotice('多注选号不引用单注答复，请先取消引用。')
       if (instruction.fromPreference && session?.memoryVersion == null) {
@@ -438,7 +508,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     if (follow && (!deepseek || !available.has(follow.reference))) {
       return setNotice('引用已失效，请重新选择要追问的回答。')
     }
-    const rows = approvedRows ?? historyRequest?.rows ?? (!asking && !instruction.count ? history : live
+    const plannedRows = solve?.interpretation && planRows(solve.interpretation.periods, { history, all: props.allHistory })
+    const rows = approvedRows ?? plannedRows ?? historyRequest?.rows ?? (!asking && !instruction.count ? history : live
       ? liveQuestionRows(solve ? solveSampleText(label) : label, history, props.allHistory, solve?.sample ?? follow?.reference,
         tool?.task === 'avoid_previous' || !!solve?.previous)
       : questionHistory(label, history, follow?.reference))
@@ -529,7 +600,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     : personal ? '补齐时保留已选号码，避开排除球。' : '保留已选号码，避开排除球。成功补齐计 1 次。'
 
   const remaining = quota ? quotaLabel(quota) : reading ? '核实中…' : live ? '额度待核实' : '次数待核实'
-  const stop = () => sender.current?.abort('user-stop')
+  const stop = () => (sender.current ?? planning.current)?.abort('user-stop')
   const status = <>{notice && <strong>{notice} </strong>}
     {spending ? budgetWarning(spending) : !!quota?.pending && '有 ' + quota.pending + ' 次待核实。'}
     {hint}</>
@@ -579,6 +650,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       planReview={changes.card || review.card} planPreview={recalling} solvePreview={preview?.solve?.spec.count} canSolve={canSolve}
       changePreview={!!changes.query} onChangePlan={live && personal && session ? changes.action : undefined}
       changeBusy={busy || review.busy || changes.busy}
+      onPlan={canPlan ? openPlanner : undefined} planning={!!planning.current && sending}
       agent={spending && <AgentBudgetDetails spending={spending} mode={mode} busy={sending} stop={stop}
         change={value => { setMode(value); setNotice('') }} />}
       direct={direct && <div className="chat-direct">
@@ -619,11 +691,17 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       onSubmit={submit} onPlace={place} withPreferences={session?.memoryVersion != null}
       onBatch={(count, keep) => void send({ action: keep ? 'complete' : 'suggest', draft, count,
         label: (keep ? '保留本行已选号码，补齐 ' : '另选 ') + count + ' 注' })}
-      onClose={() => { changes.dismiss(); review.dismiss(); strategies.dismiss(); setOpen(false); setManagement(null) }}
+      onClose={() => {
+        planning.current?.abort('user-stop')
+        planning.current = null
+        changes.dismiss(); review.dismiss(); strategies.dismiss(); setOpen(false); setManagement(null)
+      }}
       again={turn => {
         if (revision.current !== turn.version) return setNotice('试选或范围已变化，请按当前条件发起新请求。')
         void send(turn.instruction.action === 'ask' || turn.instruction.count ? turn.instruction : { ...turn.instruction, label: '按这组规则再生成' })
       }} />}
+    {approval && <PlanConsent message={approval.message} mode={approval.mode} localAvailable={!!preview?.solve}
+      onCancel={() => setApproval(null)} onConfirm={() => { void interpretPlan() }} />}
     {confirmation && (confirmation.instruction.solve ? <SolveConsent instruction={confirmation.instruction}
       range={confirmation.range} verified={confirmation.verified} ordinary={!!session && !session.temporary}
       mode={blocked ? undefined : agentMode} onCancel={() => setConfirmation(null)}

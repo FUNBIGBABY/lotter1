@@ -53,6 +53,23 @@ export async function accountQuota(csrf: string, signal: AbortSignal) {
   return checkedQuota(await accountRequest<Api['AssistantQuota']>(root + '/quota', 'GET', csrf, undefined, signal, failure))
 }
 
+export async function assistantPost<T>(action: 'suggest' | 'plan', csrf: string, body: object, signal: AbortSignal,
+  onError: (code?: string, retry?: number, detail?: string) => AccountError, timeoutMs?: number, stoppable = true) {
+  const idempotencyKey = crypto.randomUUID()
+  const stop = () => {
+    if (signal.reason !== 'user-stop') return
+    // Aborting fetch alone may leave a request running behind the browser.
+    // Send just its key. No question, preferences, or second model request.
+    void accountRequest<Api['StopReceipt']>(root + '/stop', 'POST', csrf, undefined, undefined, failure,
+      { idempotencyKey, timeoutMs: 4000 }).catch(() => {
+        // Stopping is best effort. The chat asks the user to check history and cost.
+      })
+  }
+  if (stoppable) signal.addEventListener('abort', stop, { once: true })
+  return accountRequest<T>(root + '/' + action, 'POST', csrf, body, signal,
+    onError, { idempotencyKey, timeoutMs }).finally(() => signal.removeEventListener('abort', stop))
+}
+
 export async function sendTurn(csrf: string, target: Destination, input: Api['SuggestionInput'], signal: AbortSignal,
   memory?: Memory | TemporaryMemory, confirmLocked = false) {
   const { temporary, current } = target
@@ -87,20 +104,8 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
     const hint = (deepseek || localSolve) && providerError(code, mode)
     return hint ? new AccountError(hint) : failure(code)
   }
-  const idempotencyKey = crypto.randomUUID()
-  const stop = () => {
-    if (signal.reason !== 'user-stop') return
-    // Aborting fetch alone may leave a request running behind the browser.
-    // Send just its key. No question, preferences, or second model request.
-    void accountRequest<Api['StopReceipt']>(root + '/stop', 'POST', csrf, undefined, undefined, failure,
-      { idempotencyKey, timeoutMs: 4000 }).catch(() => {
-        // Stopping is best effort. The chat asks the user to check history and cost.
-      })
-  }
-  if (mode || localSolve) signal.addEventListener('abort', stop, { once: true })
-  const reply = await accountRequest<Api['ConversationReply']>(root + '/suggest', 'POST', csrf, body, signal,
-    turnError, { idempotencyKey, timeoutMs: mode ? modes[mode].timeout : deepseek ? 25000 : undefined })
-    .finally(() => signal.removeEventListener('abort', stop))
+  const reply = await assistantPost<Api['ConversationReply']>('suggest', csrf, body, signal, turnError,
+    mode ? modes[mode].timeout : deepseek ? 25000 : undefined, !!mode || localSolve)
   check(reply.result?.simulated === (!deepseek && !localSolve))
   const { conversation } = reply
   if (temporary) check(conversation === null)

@@ -14,6 +14,7 @@ from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .conversation_models import (BatchRevision, BatchRevisionReply, ConversationDeleted, ConversationDetail, ConversationInput,
                                   ConversationList, ConversationReply, StopReceipt)
 from .conversation_store import ConversationStore
+from .intent_plan import PlanInput, PlanResult
 from .plan_identity import TemporaryVersions, expired
 from .preference_models import apply_preferences
 from .preferences import PreferenceStore, add_preference_routes
@@ -23,6 +24,10 @@ from .sheets import account
 from .temporary_memory import TemporaryGrants, add_temporary_memory_routes, owner_digest
 
 PREFIX = "/api/v1/me/conversations"
+
+
+class PlanReply(PlanResult):
+    request_id: UUID
 
 
 class StopSignals:
@@ -82,6 +87,25 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
             raise AuthError("INVALID_QUERY")
         stops.stop(owner_digest(history.user, x_csrf_token), idempotency_key)
         return StopReceipt(request_id=request.state.request_id, accepted=True)
+
+    @router.post("/plan", operation_id="planConditions", summary="仅解析本次选号条件，待确认后在本机求解，不写会话",
+                 responses={s: {"model": AuthFailure} for s in (400, 429, 502, 504)})
+    async def plan(request: Request, body: PlanInput, x_csrf_token: CsrfHeader,
+                   idempotency_key: Key) -> PlanReply:
+        history = await run_in_threadpool(identity, request, x_csrf_token)
+        owner = owner_digest(history.user, x_csrf_token)
+
+        def permitted():
+            # No conversation, preference, ticket or draw reads. Recheck
+            # this login after ledger waits and before releasing the preview.
+            try:
+                current = identity(request, x_csrf_token)
+            except AuthError:
+                return False
+            return current.user == history.user and not stops.stopped(owner, idempotency_key)
+
+        preview = await service.plan(request, body, history.subject(), idempotency_key, permitted)
+        return PlanReply(request_id=request.state.request_id, **preview.model_dump())
 
     @router.post("/revise", operation_id="reviseBatch", summary="从当前普通会话的多注方案追加本机修改或恢复版本")
     def revise(request: Request, body: BatchRevision, x_csrf_token: CsrfHeader) -> BatchRevisionReply:

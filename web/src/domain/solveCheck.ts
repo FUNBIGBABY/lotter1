@@ -53,6 +53,11 @@ function validRule(rule: Rule, count: number) {
   }
 }
 
+export function validSolveSpec(spec: Spec) {
+  return !!spec && within(spec.count, 1, 5) && Array.isArray(spec.rules) &&
+    within(spec.rules.length, 1, 40) && spec.rules.every(rule => validRule(rule, spec.count))
+}
+
 function sameSpec(spec: Spec, expected: Spec) {
   return spec.count === expected.count && spec.rules.length === expected.rules.length && spec.rules.every((rule, i) => {
     const approved = expected.rules[i]
@@ -102,9 +107,8 @@ export function checkSolution(result: Result, tickets: readonly Ticket[], stats:
   const { previous, previous_issue: issue, spec, met, requests, fallback } = result
   const { count, rules } = spec
   if (!within(requests, 0, 2) || typeof fallback !== 'boolean' || (!requests && fallback) ||
-      !within(count, 1, 5) || !Array.isArray(tickets) || tickets.length !== count || !tickets.every(validTicket) ||
+      !validSolveSpec(spec) || !Array.isArray(tickets) || tickets.length !== count || !tickets.every(validTicket) ||
       new Set(tickets.map(ticketKey)).size !== count ||
-      !Array.isArray(rules) || !within(rules.length, 1, 40) || !rules.every(r => validRule(r, count)) ||
       !Array.isArray(met) || met.length !== rules.length || (request && !sameSpec(spec, request.spec))) return false
   if (rules.some(rule => rule.kind === 'avoid_previous')) {
     if (!previous || !validTicket(previous) || typeof issue !== 'string' || !/^\d+$/.test(issue)) return false

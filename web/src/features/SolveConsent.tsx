@@ -21,7 +21,8 @@ export function SolveConsent({ instruction, range, verified, ordinary, mode, onC
   const [explain, setExplain] = useState(false)
   const { solve, label } = instruction
   const locks = constraints(instruction)
-  const local = instruction.localOnly ?? localSolveOnly(label)
+  const interpretation = solve?.interpretation
+  const local = !!interpretation || (instruction.localOnly ?? localSolveOnly(label))
   const canExplain = !local && !!mode && mode !== 'quick'
   const paid = explain && canExplain
   useLayoutEffect(() => {
@@ -36,7 +37,11 @@ export function SolveConsent({ instruction, range, verified, ordinary, mode, onC
       <ListChecks size={19} aria-hidden />
     </div>
     <div id="provider-details">
+      {interpretation && <strong>第 2 步 · 对照原话检查注数、范围和每条条件</strong>}
       <p className="provider-question">{label}</p>
+      {interpretation && <p className="provider-rules">已请求 DeepSeek 1 次，请检查有无漏项或误解。
+        {interpretation.periods == null ? '使用当前走势图范围。' : '使用最近 ' + interpretation.periods + ' 期已核实开奖。'}
+        如需修改，请取消并编辑原话。</p>}
       {solve && <SolvePreview {...solve} />}
       {locks && <p className="provider-rules">每注还会遵守图上的锁定和排除条件。{locks}。</p>}
       <p>统计范围 {range}，已核实 {verified} 期。不使用长期偏好或未锁定的试选。

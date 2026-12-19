@@ -7,6 +7,7 @@ from typing import Protocol
 from .agent_modes import MODES, AgentMode
 from .assistant_models import ExpectedOutput, MockAdapter, RejectedReply, SuggestionContext
 from .assistant_runtime import Declined
+from .intent_plan import PlanContext, checked_plan
 
 SCENARIOS = MockAdapter.scenarios
 DEFAULT_INPUT_BYTES = 1024
@@ -76,7 +77,12 @@ class ProviderAdapter:
         self._send = transport
         self._output_limit = max_output_tokens
 
-    async def generate(self, context: SuggestionContext) -> object:
+    async def generate(self, context: SuggestionContext | PlanContext) -> object:
+        if isinstance(context, PlanContext):
+            interpret = getattr(self._send, "interpret_plan", None)
+            if not callable(interpret):
+                raise Declined(report_reason="INPUT_LIMIT")
+            return checked_plan(await interpret(context), context.message, context.check)
         mode = context.agent_mode
         if (mode is None) != (context.task_id is None):
             raise Declined(report_reason="INPUT_LIMIT")

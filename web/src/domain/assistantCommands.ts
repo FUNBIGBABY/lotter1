@@ -1,5 +1,6 @@
 import { validDraft } from './book'
 import type { Follow, Reference } from './assistantFollow'
+import type { Interpretation } from './conditionPlan'
 import type { Output } from './assistantRequest'
 import type { ToolRequest } from './assistantTools'
 import type { HistoryRequest } from './historyQuery'
@@ -21,7 +22,7 @@ export type Instruction = {
   follow?: Follow
   tool?: ToolRequest
   historyRequest?: HistoryRequest
-  solve?: { spec: SolveSpec; previous?: Draw; sample?: Reference }
+  solve?: { spec: SolveSpec; previous?: Draw; sample?: Reference; interpretation?: Interpretation }
   fromPreference?: boolean
   count?: number
 }

@@ -85,7 +85,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
             logging.getLogger("app.assistant_http").info(
                 "request_id=%s status=%d elapsed_ms=%d", request.state.request_id,
                 response.status_code, elapsed)
-            if request.method == "POST" and request.url.path == metered_paths[1]:
+            if request.method == "POST" and request.url.path in metered_paths[1:]:
                 api.state.assistant_report.record(response.status_code, elapsed,
                                                   getattr(request.state, "report_reason", None))
         response.headers["X-Request-ID"] = str(request.state.request_id)
@@ -126,7 +126,7 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
         api.state.assistant_report = TrialReport(service.meter, assistant, conversations=conversations)
         if conversations:
             from .conversations import PREFIX, add_conversation_routes
-            metered_paths = (PREFIX + "/quota", PREFIX + "/suggest")
+            metered_paths = (PREFIX + "/quota", PREFIX + "/suggest", PREFIX + "/plan")
             add_conversation_routes(api, auth, sheets, service)
         else:
             metered_paths = (QUOTA_PATH, SUGGEST_PATH)

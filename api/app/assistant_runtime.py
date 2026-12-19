@@ -11,10 +11,11 @@ from .service import ApiError
 if TYPE_CHECKING:
     from .assistant_models import SuggestionContext
     from .deepseek_budget import DeepSeekBudget
+    from .intent_plan import PlanContext
 
 
 class ModelAdapter(Protocol):
-    async def generate(self, context: SuggestionContext) -> object:
+    async def generate(self, context: SuggestionContext | PlanContext) -> object:
         """Return an untrusted result for independent validation."""
         ...
 
@@ -91,7 +92,7 @@ class AssistantRuntime:
                     if not task.cancelling():
                         task.cancel()
 
-    async def _invoke(self, context: SuggestionContext) -> object:
+    async def _invoke(self, context: SuggestionContext | PlanContext) -> object:
         try:
             return await self._adapter.generate(context)
         except Declined as exc:
@@ -131,7 +132,7 @@ class AssistantRuntime:
         if not task.cancelled():
             task.exception()  # Consume failures even after the request went away.
 
-    async def generate(self, context: SuggestionContext) -> object:
+    async def generate(self, context: SuggestionContext | PlanContext) -> object:
         if not self._enabled:
             raise _disabled()
         # A completed task can still be waiting for its done callback.

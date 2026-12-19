@@ -1,0 +1,26 @@
+import { AccountError } from '../data/accountRequest'
+import type { components } from '../data/api.generated'
+import { invalidPlan, planProblem } from '../domain/conditionPlan'
+import { live, personal } from '../trialModes'
+import { modes, type AgentMode } from './agentBudget'
+import { providerError } from './assistantTrialApi'
+import { assistantPost } from './conversationApi'
+
+type Api = components['schemas']
+
+// A planning request has no destination conversation, ticket, preferences,
+// statistics or editing authority. Its only allowed output is a proposal.
+export async function requestPlan(csrf: string, message: string, mode: AgentMode, signal: AbortSignal) {
+  const problem = planProblem(message)
+  if (problem) throw new AccountError(problem)
+  if (!live || !personal || !csrf || !Object.hasOwn(modes, mode) || message !== message.trim()) {
+    throw new AccountError('助手状态已变化，请重新核实。')
+  }
+  const body: Api['PlanInput'] = {
+    message, agent_mode: mode, provider_consent: 'deepseek', plan_consent: true,
+  }
+  return assistantPost<Api['PlanReply']>('plan', csrf, body, signal, code => new AccountError(
+    code === 'INVALID_SUGGESTION' ? invalidPlan : providerError(code, mode) ||
+    '未能确认理解结果。未生成号码，已发出的请求可能计费，请核对预算。'
+  ), modes[mode].timeout)
+}
