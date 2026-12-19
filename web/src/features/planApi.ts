@@ -19,7 +19,7 @@ export async function requestPlan(csrf: string, message: string, mode: AgentMode
     throw new AccountError('助手状态已变化，请重新核实。')
   }
   const body: Api['PlanInput'] = {
-    message, agent_mode: mode, provider_consent: 'deepseek', plan_consent: true,
+    message, agent_mode: mode, provider_consent: 'deepseek', plan_consent: true, include_workflow: true,
     ...(repair && { repair_consent: true }),
   }
   return assistantPost<Api['PlanReply']>('plan', csrf, body, signal, code => new AccountError(

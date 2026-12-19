@@ -21,6 +21,7 @@ from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetErr
 from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, compile_plan, validate_plan_question
 from .plan_repair import CORRECTION_PROMPT, clarification, feedback
 from .plan_sources import clauses
+from .plan_workflow import PLANNING_PROMPT, Planning, prepare
 from .personal_budget import PersonalBudget
 from .service import ApiError
 from .sync_models import Exclusions, Selection, check_selection
@@ -260,7 +261,7 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes | RejectedReply:
     return _encode(reply)
 
 
-def _plan_reply(response: dict, context: PlanContext) -> PlanResult | None:
+def _plan_reply(response: dict, context: PlanContext, planning: Planning | None = None) -> PlanResult | None:
     """Account for a malformed completion, but never expose it as a suggestion."""
     try:
         choice, = response["choices"]
@@ -273,7 +274,7 @@ def _plan_reply(response: dict, context: PlanContext) -> PlanResult | None:
         if type(text) is not str or len(text.encode("utf-8")) > AGENT_REPLY_BYTES:
             return None
         return compile_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check,
-                            retain_sources=context.repair_consent)
+                            retain_sources=context.repair_consent, planning=planning)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
@@ -367,22 +368,32 @@ class DeepSeekTransport:
         try:
             if (not isinstance(self._budget, PersonalBudget) or type(mode) is not str or mode not in MODES
                     or type(task_id) is not str or str(UUID(task_id, version=4)) != task_id
-                    or type(context.repair_consent) is not bool or check.requests
+                    or type(context.repair_consent) is not bool or type(context.include_workflow) is not bool or check.requests
                     or (context.repair_consent and MODES[mode].max_calls < 2)):
                 raise ValueError
             question = validate_plan_question(context.message)
             config = MODES[mode]
             source = {"clauses": clauses(question)}
+            planning = None
+            if context.include_workflow:
+                planning, check.need = prepare(question)
         except (KeyError, TypeError, ValueError, RecursionError):
             raise Declined(report_reason="INPUT_LIMIT") from None
 
         def payload(hints: dict | None = None) -> bytes:
-            content = source if hints is None else {**source, "feedback": hints}
+            content = dict(source)
+            prompt = PLAN_PROMPT
+            if planning:
+                content["planning"] = planning.payload()
+                prompt += PLANNING_PROMPT
+            if hints:
+                content["feedback"] = hints
+                prompt += CORRECTION_PROMPT
             return _encode({
                 "model": MODEL, "thinking": {"type": "enabled" if config.thinking else "disabled"},
                 "max_tokens": config.output_tokens, "stream": False, "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": PLAN_PROMPT + (CORRECTION_PROMPT if hints else "")},
+                    {"role": "system", "content": prompt},
                     {"role": "user", "content": _encode(content).decode("utf-8")},
                 ],
             })
@@ -390,9 +401,13 @@ class DeepSeekTransport:
         def validate(response: dict):
             check.stage = "PLAN_ENVELOPE"
             check.correctable = False
-            return _plan_reply(response, context)
+            return _plan_reply(response, context, planning)
 
         first = payload()
+        if len(first) + 128 > config.prompt_tokens and planning:
+            # Optional references never displace the original question.
+            planning = None
+            first = payload()
         if len(first) + 128 > config.prompt_tokens:
             raise Declined(report_reason="INPUT_LIMIT")
         check.requests = 1

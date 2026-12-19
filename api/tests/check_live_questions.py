@@ -7,6 +7,7 @@ import os
 import secrets
 import socket
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -89,12 +90,21 @@ def respond(request: httpx.Request) -> httpx.Response:
     })
 
 
+def interpretation_draws():
+    # In the final twenty draws, some numbers hit five times and others ten.
+    # Even after excluding the previous draw, 01, 05 and 16 qualify at eight.
+    pools = ((1, 4, 5, 10, 12, 33), (1, 6, 9, 14, 16, 28),
+             (3, 5, 16, 23, 30, 32), (4, 10, 15, 19, 21, 33))
+    return tuple([replace(draw, reds=pools[i % len(pools)]) for i, draw in enumerate(source)]
+                 for source in synthetic_pages())
+
+
 def interpretation_response(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     assert [m["role"] for m in payload["messages"]] == ["system", "user"] and "tools" not in payload
     user = json.loads(payload["messages"][1]["content"])
     correction = "feedback" in user
-    assert set(user) == ({"clauses", "feedback"} if correction else {"clauses"})
+    assert set(user) - {"planning"} == ({"clauses", "feedback"} if correction else {"clauses"})
     clauses = user["clauses"]
     assert list(clauses) == [str(i) for i in range(1, len(clauses) + 1)]
     question = "".join(clauses.values())
@@ -113,6 +123,25 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     if question == "来两注，按近18期看，红球每注三个奇数，蓝球别撞车。":
         rules = [rule("odd", 0, [3], 3), rule("distinct_blue", 0, [], 4)]
         proposal = dict(status="ready", count=2, rules=rules, periods=18)
+    elif question == "来两注，第三注保留红球12。":
+        # No safe index exists. An old-format clarification still receives
+        # the locally diagnosed need without a second call.
+        assert "planning" not in user
+        proposal = dict(status="clarify", count=None, periods=None, rules=[])
+    elif question == "帮我配两注，避开08。":
+        assert user["planning"]["known"] == []
+        proposal = dict(status="clarify", count=None, periods=None, rules=[], need="ball")
+    elif question == "帮我选两注，参考最近20期，避开上期，每注至少两个红球出现至少8次，两注蓝球不同。":
+        # The model can refer to an independently verified requirement by
+        # its 1-based index. No frequency table or previous draw is sent.
+        planning = user["planning"]
+        assert set(planning) == {"count", "periods", "known", "remaining"}
+        assert planning["count"] == 2 and planning["periods"] == 20
+        rules = [rule("avoid_previous", 0, [], 3), rule("frequency", 0, [2, 8], 4)]
+        assert planning["remaining"] == [1, 2]
+        assert planning["known"] == [*rules, rule("distinct_blue", 0, [], 5)]
+        shared = len(planning["known"])
+        proposal = dict(status="ready", count=2, periods=20, rules=rules, use=[shared])
     elif question == "帮我选一注，保留红球08和17，蓝球随意":
         # Grounded quote, but the interpreter lost an explicit requirement.
         proposal = dict(status="ready", count=1, rules=[rule("keep_red", 0, [8], 2)], periods=None)
@@ -324,7 +353,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–16 interpretation, correction and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–17 interpretation, correction and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -343,7 +372,7 @@ def main():
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
-            draws = DrawMonitor(storage.cluster, download=synthetic_pages)
+            draws = DrawMonitor(storage.cluster, download=interpretation_draws if args.interpret else synthetic_pages)
             assert draws.check() and draws.status().verified_count == 100
             agent = (args.agent or args.tools or args.plans or args.history or args.solve or args.revisions
                      or args.replies or args.journey or args.interpret)
@@ -389,10 +418,11 @@ def main():
                 assert budget["attempts"] == budget["success"] == 0
             elif args.interpret:
                 # Per viewport: 7 legacy calls (including the rejected partial
-                # list), 1 immediate success, 2 repaired and 2 failed pairs.
-                assert budget["attempts"] == 32 and budget["success"] == 14
+                # list), 1 immediate success, 2 repaired and 2 failed pairs,
+                # 2 successful clarifications and 1 five-step plan.
+                assert budget["attempts"] == 38 and budget["success"] == 20
                 assert budget["failed"] == 18 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 32 * (880 * 2 + 120 * 8)
+                assert budget["spending"]["day_estimated"] == 38 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

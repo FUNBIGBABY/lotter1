@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ListChecks } from 'lucide-react'
 import { constraints, type Instruction } from '../domain/assistantCommands'
-import { repairFocus } from '../domain/conditionPlan'
+import { repairFocus, type Interpretation } from '../domain/conditionPlan'
 import { localSolveOnly } from '../domain/solveIntent'
 import { SolvePreview } from './SolveEvidence'
 import { preview, type AgentMode } from './agentBudget'
@@ -14,6 +14,21 @@ type Props = {
   mode?: AgentMode
   onConfirm: (paid: boolean) => void
   onCancel: () => void
+}
+
+type Steps = NonNullable<Interpretation['steps']>
+function Workflow({ steps, verified, count }: { steps: Steps; verified: number; count: number }) {
+  const labels: Record<Steps[number], string> = {
+    sample: '取样 ' + verified + ' 期',
+    previous: '避开上期',
+    frequency: '查红球频次',
+    solve: '生成 ' + count + ' 注',
+    verify: '逐项核验',
+  }
+  return <section className="plan-workflow" data-testid="plan-workflow">
+    <strong>本机执行计划</strong>
+    <ol>{steps.map(step => <li key={step} data-step={step}>{labels[step]}</li>)}</ol>
+  </section>
 }
 
 // A local solve never inherits a paid shortcut, even after a paid explanation.
@@ -45,6 +60,7 @@ export function SolveConsent({ instruction, range, verified, ordinary, mode, onC
           : '已请求 DeepSeek 1 次，请检查有无漏项或误解。'}
         {interpretation.periods == null ? '使用当前走势图范围。' : '使用最近 ' + interpretation.periods + ' 期已核实开奖。'}
         {!interpretation.corrected && '如需修改，请取消并编辑原话。'}</p>}
+      {solve && interpretation?.steps && <Workflow steps={interpretation.steps} verified={verified} count={solve.spec.count} />}
       {solve && <SolvePreview {...solve} />}
       {locks && <p className="provider-rules">每注还会遵守图上的锁定和排除条件。{locks}。</p>}
       <p>统计范围 {range}，已核实 {verified} 期。不使用长期偏好或未锁定的试选。

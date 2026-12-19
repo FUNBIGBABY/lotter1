@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI16 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI17 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI17 复杂选号任务规划](#ai17)**　新版个人端会请求本机执行计划，理解条件和确认生成分别授权。旧客户端仍可沿用原请求。
 
 **[AI16 语义核对与纠错](#ai16)**　独立核对明确的要求。纠错时向模型提供能从用户原话直接确认的条件，不增加授权范围或外发次数。
 
@@ -355,6 +357,23 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai17"></a>
+
+## AI17 复杂选号任务规划
+
+`POST /api/v1/me/conversations/plan` 的新选项 `include_workflow` 是严格布尔值，默认关闭。省略或关闭时响应不带 `workflow`。它与 `repair_consent` 互相独立，不允许客户端指定步骤或把计划当成执行授权。调用者仍需按题确认外发，按 [AI15](#ai15) 检查模式、费用、超时、停止和幂等键。
+
+| 响应 | steps | need |
+| --- | --- | --- |
+| ready | 有序步骤。例 `["sample","previous","frequency","solve","verify"]` | `null` |
+| clarify 或 unsupported | `[]` | 一个固定类别 |
+
+- 服务端依照 [已验证的条件](./app/plan_workflow.py) 推导依赖。指定期数或有频次条件时加 `sample`，需排除上期同色号码时加 `previous`，按红球出现次数筛选时加 `frequency`。末尾总是 `solve` 和 `verify`。浏览器从相同规则独立计算步骤并核对次序，出现缺漏、额外步骤或未知字段均停止。
+- 需要补充的信息分为 `subject` 适用注序、`count` 注数、`periods` 取样期数、`ball` 球色或号码、`conflict` 矛盾、`relation` 跨注关系、`task` 其他任务、`conditions` 其他条件、`unsupported` 超出能力范围。优先使用本机判定，其次是已验证的非就绪响应中的类别，再按检查失败原因回退。提示由页面生成，不显示模型自由文本。
+- 模型输入仍限本题原话。允许在原始 `clauses` 旁附带本机从中提取的 `planning`。其中 `count`、`periods` 可为空，`known` 为已核对的条件，`remaining` 是仍需阅读的分句编号。分句过多、范围不明确或提示会超限时可以省略此项，优先保留原话。首次及纠错均不能访问历史、保存或生成号码。
+- 仅附加了 `planning` 时允许模型返回 `use` 和 `need`。前者引用本题 `known` 的序号，从 1 开始。序号不能越界或重复。展开后与补充的 `rules` 一起按原文依据、注序、球色、数值、软硬程度和冲突全面复查，逐注展开最多 40 条。模型无法提交工具名、候选号码或执行指令。非就绪时不接受部分条件。
+- 用户核对后，页面沿用独立的本机求解请求，仅传递执行所需条件和范围。工作步骤、模型引用和澄清原因不参与实际计算，不进入历史。确认前不读取服务端开奖数据，不追加模型请求。
 
 <a id="ai16"></a>
 

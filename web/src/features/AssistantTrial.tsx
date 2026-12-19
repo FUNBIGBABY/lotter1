@@ -350,7 +350,9 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     let proposal: ReturnType<typeof reviewPlan> | undefined
     try {
       const reply = await requestPlan(props.csrf, message, mode, controller.signal, repair, approval.quota.spending)
-      proposal = reviewPlan(message, reply, { history, all: props.allHistory, draft, previousCode: props.previousCode }, repair)
+      proposal = reviewPlan(message, reply, {
+        history, all: props.allHistory, draft, previousCode: props.previousCode, includeWorkflow: true,
+      }, repair)
     } catch (error) {
       proposal = controller.signal.aborted ? '已停止理解条件。已发出的请求可能计费，未生成号码。' :
         error instanceof AccountError ? error.message : '未取得条件，请核对本次费用。'

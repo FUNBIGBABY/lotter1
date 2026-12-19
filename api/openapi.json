@@ -2266,6 +2266,10 @@
             "title": "Agent Mode",
             "type": "string"
           },
+          "include_workflow": {
+            "title": "Include Workflow",
+            "type": "boolean"
+          },
           "message": {
             "maxLength": 2000,
             "minLength": 1,
@@ -2373,6 +2377,16 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanWorkflow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2383,6 +2397,53 @@
           "request_id"
         ],
         "title": "PlanReply",
+        "type": "object"
+      },
+      "PlanWorkflow": {
+        "additionalProperties": false,
+        "properties": {
+          "need": {
+            "anyOf": [
+              {
+                "enum": [
+                  "subject",
+                  "count",
+                  "periods",
+                  "ball",
+                  "conflict",
+                  "relation",
+                  "task",
+                  "conditions",
+                  "unsupported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Need"
+          },
+          "steps": {
+            "items": {
+              "enum": [
+                "sample",
+                "previous",
+                "frequency",
+                "solve",
+                "verify"
+              ],
+              "type": "string"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "need"
+        ],
+        "title": "PlanWorkflow",
         "type": "object"
       },
       "Preference": {

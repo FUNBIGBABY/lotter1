@@ -188,7 +188,7 @@ class AssistantService:
         async with self._metered(subject, key) as attempt:
             await check()
             context = PlanContext(message=data.message, agent_mode=data.agent_mode, task_id=idempotency_key,
-                                  repair_consent=data.repair_consent)
+                                  repair_consent=data.repair_consent, include_workflow=data.include_workflow)
             token = disconnected.set(stopped)
             try:
                 attempt.dispatch()

@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 
 from .plan_sources import (_EDGE, _MEASURES, _NUM, _REMAINING, _TICKET, _UNIT, _number,
-                           _text, clauses, ordered_blues, scope)
+                           _text, clauses, ordered_blues, scope, staged_targets)
 from .solve_models import SolveRule, SolveSpec
 from .ticket_facts import red_partitions
 
@@ -49,9 +49,9 @@ _ALL_SLOTS = re.compile(rf"(?:每[一1]?|所有|各){_TICKET}|共同|全部都")
 _SCOPE = re.compile(rf"(?:{_NUM}){_TICKET}(?:都|均|各)")
 _SOFT = re.compile(r"尽量|尽可能|最好|优先|偏好|倾向于?|能的话")
 _MUST = re.compile(r"必须|务必|一定|绝对|强制")
-_KEEP = r"保留|留下?|锁(?:定|住)?|固定|保住|必选|必带|要有|有|含有?|带上?|选用?|只用|用|定为|是|要"
+_KEEP = r"保留|留下?|锁(?:定|住)?|固定|统一|保住|必选|必带|要有|有|含有?|带上?|选用?|只用|用|定为|是|要"
 _AVOID = (r"排除|剔除|去掉|避开|不要|不用|不选|不留|不带|不含|不许(?:选|用|带)?|不能(?:有|选|带|用|出现)?"
-          r"|(?:可)?别(?:选|带|留|用|挑|出现)?|禁止(?:选|用)?")
+          r"|(?:可)?别(?:要|选|带|留|用|挑|出现)?|不能要|禁止(?:选|用)?")
 _ACTION = rf"(?:{_AVOID}|{_KEEP})"
 _BALL = re.compile(
     rf"(?P<before>{_ACTION})?(?P<colour>红|蓝)(?:球|色|号|的)?(?:号码)?(?:里)?"
@@ -61,7 +61,7 @@ _BALL = re.compile(
 )
 _BLUE = r"蓝(?:球|色|号|的)?"
 _ALTERNATIVES = re.compile(
-    rf"(?:{_BLUE}不是|不是{_BLUE})(\d{{1,2}})号?,?就是(?:{_BLUE})?(\d{{1,2}})号?"
+    rf"(?:{_BLUE}(?P<choice>不是|要么)|不是{_BLUE})(\d{{1,2}})号?,?(?P<join>就是|要么)(?:{_BLUE})?(\d{{1,2}})号?"
 )
 _FINAL_ACTION = re.compile(r"(?<=\d)号?(?:就|也)?(不|别|得|要)(?:放|选|用|带)(?:进去|进来|上)?$")
 _SPLIT = re.compile(rf"(?:并且|而且|同时|并|再|还|以及|和|且|、)(?=(?:{_ACTION}|红|蓝|尽量|必须|一定))")
@@ -75,6 +75,21 @@ _AMOUNT = r"[0-6零一二两三四五六]"
 _COUNT = re.compile(rf"(?:红球)?(?:各|要有|有|只留|要|刚好|恰好)?({_AMOUNT})[个颗枚]([奇偶单双大小])[数号]?(?:红球)?")
 _ZONES = re.compile(rf"(?:红球)?(?:三|3)区(?:比|比例)?(?:为|是|:)?({_AMOUNT})[:比/]({_AMOUNT})[:比/]({_AMOUNT})")
 _LIMIT = re.compile(rf"(?:红球)?(?:不要|不许|不能|别|禁止|不准|无)(?:出现|有)?({_AMOUNT})?连号?")
+_PREVIOUS = re.compile(r"(?:避开|排除|不选|不要)(?:上|前)期(?:的)?(?:全部|所有|任何)?(?:同色)?(?:球|号码|球号)?")
+_OVERLAP = re.compile(rf"(?:每|任意|任何|两两|各注之间|随便挑)?(?P<red>红[球号色]?)?(?:最多|至多|不得超过)"
+                      rf"(?:重复|重叠|重合|撞|共用|相同)({_AMOUNT})[个枚颗]?(?(red)(?:红[球号]?)?|红[球号]?)")
+_DISJOINT = re.compile(r"(?:这的?|各注的?|各组的?|两两|任意)?红[球号色]?(?:相互|彼此|两两)?"
+                       r"(?:完全|绝对)?(?:不|不能|不得|不要|别)(?:重[叠合复号]?|撞号?)")
+_MINIMUM = r"至少|最少|不低于|不少于"
+_FREQUENCY = re.compile(
+    rf"(?:各有|要有|有)?(?:{_MINIMUM})(?:有)?({_AMOUNT})[个颗枚]?红(?:球|号)"
+    rf"(?:在)?(?:样本|当前范围|开奖|近|最近|过去)?(?:中|里|内)?(?:各|每个)?"
+    rf"(?P<before>{_MINIMUM})?(?:出现|开出?|抽出)(?:过|了)?(?P<after>{_MINIMUM})?"
+    rf"(?P<hits>{_NUM})次(?P<suffix>或更多|及以上|以上)?"
+)
+_ELLIPSIS = re.compile(rf"(?:(?:{_SOFT.pattern}|{_MUST.pattern})?{_ACTION})(?:为|是)?(?:{_NUM})")
+_SAME_VALUES = re.compile(rf"([红蓝])(?:的|球|号|色)?(?:这|那)?({_AMOUNT})[颗个枚](?:号|球)?(?:我)?(?:都|也)?({_ACTION})")
+_SINGLE_VALUE = re.compile(rf"(?:这|那)(?:[一1])?[颗个枚]([红蓝])(?:球|号)(?:都|也)?({_ACTION})")
 _PAIR = re.compile(r"(?:红球)?(?:全(?:部)?(?:要|是|选|为|取)?[奇偶单双大小][数号]?|"
                    r"[一1][个颗枚][奇偶单双大小][数号]?(?:也|都)不(?:要|留|选|取|用|带)|"
                    r"[0-6零一二两三四五六][个颗枚]?[奇偶单双大小][数号]?(?:和|配|、)?[0-6零一二两三四五六][个颗枚]?[奇偶单双大小][数号]?)")
@@ -87,8 +102,8 @@ def _read(line: str) -> Fact | None:
         return None
     line = _MUST.sub("", _SOFT.sub("", line)).strip("的")
     line = re.sub(r"(?<![个颗枚])都|均", "", line)
-    if m := _ALTERNATIVES.fullmatch(line):
-        return Fact("keep_blue", tuple(map(int, m.groups())), soft)
+    if (m := _ALTERNATIVES.fullmatch(line)) and (m["choice"] == "要么") == (m["join"] == "要么"):
+        return Fact("keep_blue", (int(m[2]), int(m[4])), soft)
     line = _FINAL_ACTION.sub(lambda m: "排除" if m[1] in ("不", "别") else "保留", line)
     if m := _BALL.fullmatch(line):
         actions = [v for v in (m["before"], m["middle"], m["after"]) if v]
@@ -105,6 +120,14 @@ def _read(line: str) -> Fact | None:
         return Fact(kind, values, soft)
     if _DISTINCT.fullmatch(line):
         return Fact("distinct_blue", (), soft)
+    if _PREVIOUS.fullmatch(line):
+        return Fact("avoid_previous", (), soft)
+    if m := _OVERLAP.fullmatch(line):
+        return Fact("overlap", (_number(m[2]),), soft)
+    if _DISJOINT.fullmatch(line):
+        return Fact("overlap", (0,), soft)
+    if (m := _FREQUENCY.fullmatch(line)) and (m["before"] or m["after"] or m["suffix"]):
+        return Fact("frequency", (_number(m[1]), _number(m["hits"])), soft)
     if m := _BLUE_AXIS.fullmatch(line):
         return Fact("blue_odd", (int(m[1] in "奇单"),), soft)
     if m := _COUNT.fullmatch(line):
@@ -140,20 +163,23 @@ class SourceFacts:
 
 def source_facts(question: str, count: int) -> SourceFacts:
     parts = clauses(question)
+    stages = staged_targets(parts)
     result = SourceFacts([], True)
     all_slots = set(range(1, count + 1))
     seen: set[int] = set()
     owner = None
+    antecedent = None
     normalized = _text(question)
     vector = ordered_blues(question, count)
     axes = {kind for kind, pattern in _MEASURES.items() if pattern.search(normalized)}
     axis = axes.pop() if len(axes) == 1 else None
     axis_source = None
     for key, part in parts.items():
+        prior, antecedent = antecedent, None
         number = int(key)
         text = _text(part).strip(_EDGE)
         fragment = scope(text, count)
-        positions = fragment.targets
+        positions = fragment.targets or frozenset(stages.get(number, ()))
         if axis and _MEASURES[axis].search(text):
             axis_source = number
         shared = _SCOPE.search(text) or _ALL_SLOTS.search(text)
@@ -174,7 +200,16 @@ def source_facts(question: str, count: int) -> SourceFacts:
             result.complete = False
             continue
         line = _ALL_SLOTS.sub("", body.replace(" ", ""))
+        if positions:
+            line = line.removeprefix("仅")
+        line = re.sub(r"(上|前)[一1]期", r"\1期", line)
         line = _LEAD.sub("", _UNIT.sub("", line)).strip("的:")
+        if positions:
+            # A bare 不是 can introduce a correction or a choice. Only
+            # certify it as an exclusion under an explicit obligation.
+            if line.startswith(("同时", "并且")) or _MUST.search(line):
+                line = line.replace("不是", "排除")
+            line = re.sub(r"^(?:同时|再|并且|另外)", "", line)
         if line:
             known = True
             if vector and not owner and ordered_blues(text, count) == vector:
@@ -184,9 +219,22 @@ def source_facts(question: str, count: int) -> SourceFacts:
                 # A vector may be embedded in a longer instruction.
                 result.complete = False
                 continue
-            for piece in _SPLIT.split(line):
+            pieces = _SPLIT.split(line)
+            for piece in pieces:
                 fact = _read(piece)
                 source = number
+                # A single adjacent, explicit ball instruction may provide
+                # the missing colour OR values, never the action or strength.
+                if not fact and prior and len(pieces) == 1:
+                    if positions and _ELLIPSIS.fullmatch(piece):
+                        fact = _read(("蓝" if prior.kind.endswith("_blue") else "红") + piece)
+                    elif (m := _SAME_VALUES.fullmatch(piece)) and _number(m[2]) == len(prior.values):
+                        fact = _read(m[1] + "、".join(map(str, prior.values)) + m[3])
+                    elif ((m := _SINGLE_VALUE.fullmatch(piece)) and len(prior.values) == 1
+                          and (m[1] == "蓝") == prior.kind.endswith("_blue")):
+                        fact = _read(m[1] + str(prior.values[0]) + m[2])
+                    if fact:
+                        source = number - 1
                 if not fact and positions and axis_source and re.fullmatch(r"(?:在)?\d{1,3}(?:到|至|[-~—–])\d{1,3}", piece):
                     fact = _read(("跨度" if axis == "span" else "和值") + piece)
                     source = axis_source
@@ -194,13 +242,21 @@ def source_facts(question: str, count: int) -> SourceFacts:
                     known = False
                     result.complete = False
                     continue
-                targets, subject = owner if owner and fact.kind != "distinct_blue" else ((0,), number)
+                if ((fact.kind == "avoid_previous" and owner)
+                        or (fact.kind == "overlap" and positions and len(positions) != count)):
+                    result.complete = known = False
+                    continue
+                targets, subject = owner if owner and fact.kind not in ("distinct_blue", "overlap") else ((0,), number)
                 sources = tuple(sorted({subject, source, number}))
                 result.rules.append(Requirement(fact, targets, sources))
+                if (source == number and len(pieces) == 1
+                        and fact.kind in ("keep_red", "avoid_red", "keep_blue", "avoid_blue")):
+                    antecedent = fact
             if known:
                 result.certified.add(part.strip().strip(_EDGE).strip())
         if part.rstrip().endswith(("。", "!", "！", "?", "？", ";", "；", "\n")):
             owner = None
+            antecedent = None
     return result
 
 

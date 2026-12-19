@@ -1,0 +1,162 @@
+"""Read-only task planning. A recipe grants no permission to read data or run tools."""
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from .models import Model
+from .plan_facts import source_facts
+from .plan_sources import (_EDGE, _UNIT, _number, _text, clauses, explicit_count, scope, undecided,
+                           unsupported_relation)
+from .solve_models import SolveSpec
+from .ticket_solver import SolveError, check_static_constraints
+
+Step = Literal["sample", "previous", "frequency", "solve", "verify"]
+Need = Literal["subject", "count", "periods", "ball", "conflict", "relation", "task", "conditions", "unsupported"]
+
+
+PLANNING_PROMPT = (
+    "本题先拆解再交付。planning是本机仅从原话得到的线索。核对总注数、期数，分清共同要求、"
+    "分别适用的条件和整组限制。每段原话都要检查，包括remaining。省略的主语和指代可向前找唯一依据。"
+    "逐项保留软硬程度和范围。先后分批选号时区分每批数量和总注数。"
+    "指定期数由本机取样，开出次数下限用frequency，排上期用avoid_previous，"
+    "这两项可以和分注条件并用。由本机求解及逐注核验，不需要你访问开奖或给号码。"
+    "JSON可多两项：use是复用planning.known中完整条件的编号数组，从1开始，不是分句号。"
+    "逐条确认适用后引用，引用过的不要重复写。只把剩下的条件写在rules，全部引用则rules为空数组。"
+    '如不使用引用也可给完整rules。不要复制planning的字段。输出示例仅示意结构：'
+    '{"status":"ready","count":2,"periods":null,"use":[1],"rules":[]}。'
+    "仅确需澄清或不支持时再填need，按缺什么来选，取值只限"
+    "subject注序、count注数、periods期数、ball球色或号码、conflict冲突、relation跨注关系、"
+    "task其他任务、conditions缺少明确条件、unsupported无法表达。此时use和rules均空且期数注数为null。"
+)
+
+
+class PlanWorkflow(Model):
+    steps: list[Step]
+    need: Need | None
+
+
+def execution_steps(spec: SolveSpec, periods: int | None) -> list[Step]:
+    """Only dependencies implied by the reviewed rules, in execution order."""
+    steps: list[Step] = []
+    frequency = any(r.kind == "frequency" for r in spec.rules)
+    if periods is not None or frequency:
+        steps.append("sample")
+    if spec.needs_previous():
+        steps.append("previous")
+    if frequency:
+        steps.append("frequency")
+    steps.extend(("solve", "verify"))
+    return steps
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Planning:
+    """One bounded set of references, local to the current message."""
+
+    count: int | None
+    periods: int | None
+    known: tuple[dict, ...]
+    remaining: tuple[int, ...]
+
+    def payload(self) -> dict:
+        return {"count": self.count, "periods": self.periods, "known": self.known, "remaining": self.remaining}
+
+
+def _periods(rest: str) -> set[int]:
+    periods = set()
+    for match in _UNIT.finditer(rest):
+        if match[2] != "期":
+            continue
+        n = _number(match[1])
+        if n != 1 or not rest[:match.start()].rstrip().endswith(("上", "前")):
+            periods.add(n)
+    return periods
+
+
+_DEFER = r"(?:没[有想]?定|还没说|没想好|待定|稍后|晚点|回头|等我补|接下来发)"
+_MISSING = re.compile(
+    rf"(?P<item>号码|球号|哪个[红蓝]球|次数|期数|注数).{{0,5}}{_DEFER}"
+    rf"|{_DEFER}.{{0,5}}(?P<after>号码|球号|哪个[红蓝]球|次数|期数|注数)"
+)
+
+
+def _missing(question: str) -> Need | None:
+    # Identify the unresolved quantity in its own clause. A pending
+    # statistic is not necessarily an unresolved ticket position.
+    for part in clauses(question).values():
+        if match := _MISSING.search(_text(part)):
+            field = match["item"] or match["after"]
+            if field == "期数":
+                return "periods"
+            if field == "注数":
+                return "count"
+            return "conditions" if field == "次数" else "ball"
+    return "subject" if undecided(question) else None
+
+
+def prepare(question: str) -> tuple[Planning | None, Need | None]:
+    """Keep requirements scoped to the user's text, independent of the model."""
+    if need := _missing(question):
+        return None, need
+    if unsupported_relation(question):
+        return None, "relation"
+    try:
+        count = explicit_count(question)
+    except ValueError:
+        return None, "count"
+    if count is not None and not 1 <= count <= 5:
+        return None, "count"
+    try:
+        # A missing total cannot be used to assign relative positions.
+        rest = scope(question, count or 5).rest
+        windows = _periods(rest)
+        if len(windows) > 1 or any(not 1 <= n <= 100 for n in windows):
+            return None, "periods"
+    except ValueError:
+        return None, "count" if count else "subject"
+    periods = next(iter(windows), None)
+    parts = clauses(question)
+    if len(parts) > 40:
+        return None, None
+    known: tuple[dict, ...] = ()
+    covered: set[int] = set()
+    try:
+        if count:
+            facts = source_facts(question, count)
+            if spec := facts.spec(count):
+                check_static_constraints(spec)
+                if periods and any(r.kind == "frequency" and not r.soft and r.values[1] > periods
+                                   for r in spec.rules):
+                    return None, "periods"
+                known = tuple(r.directive() for r in facts.rules)
+                # A subject or antecedent may be cited by another rule, yet
+                # still contain an unresolved requirement of its own.
+                covered = {int(k) for k, v in parts.items() if v.strip().strip(_EDGE).strip() in facts.certified}
+    except SolveError:
+        return None, "conflict"
+    except ValueError:
+        # Leave uncertain fragments to the ordinary validator.
+        pass
+    remaining = tuple(int(k) for k in parts if int(k) not in covered)
+    need = None
+    if not re.search("[红蓝]", rest) and re.search(
+            r"(?:避开|排除|保留|锁定|不选|不要|不带)(?:0?[1-9]|1[0-6])(?:号)?(?:[,、;。!?\n]|$)", rest):
+        need = "ball"
+    return Planning(count, periods, known, remaining), need
+
+
+def workflow(spec: SolveSpec | None, periods: int | None, status: str,
+             need: Need | None, reason: str | None) -> PlanWorkflow:
+    if spec is not None:
+        return PlanWorkflow(steps=execution_steps(spec, periods), need=None)
+    if not need:
+        if reason == "conflict":
+            need = "conflict"
+        elif reason == "target":
+            need = "subject"
+        elif reason == "ball":
+            need = "ball"
+        else:
+            need = "unsupported" if status == "unsupported" else "conditions"
+    return PlanWorkflow(steps=[], need=need)

@@ -426,3 +426,74 @@ it.each([
   expect(check(rule(kind, [n], 1))).toContain('必须满足和尽量满足')
   expect(check(rule(kind, [(n + 1) % 7], 1, true))).toContain('形态')
 })
+
+it.each([
+  ['想挑两注', '蓝球一注用04一注用12', '随便哪张放哪个'],
+  ['给我两份', '蓝号1份选12、1份选04', '任意哪份用哪个'],
+  ['做二组', '蓝色一组放04，一组放12', '随意哪组配哪颗'],
+])('完整的无序分配不能缩成固定顺序或省略互异 · %s', (lead, pool, order) => {
+  const size = '每注红球的小号得有三个', overlap = '两注红色撞号别超两颗'
+  const prompt = lead + '。' + size + '。' + pool + '，' + order + '。' + overlap + '。'
+  const check = (blue: Rule[]) => reviewPlan(prompt, ready([rule('small', [3]), ...blue, rule('overlap', [2])],
+    [size, ...blue.map(() => pool + '，' + order), overlap], 2), ctx)
+  expect(planProblem(prompt)).toBe('')
+  const both = rule('keep_blue', [4, 12]), different = rule('distinct_blue', [])
+  expect(check([both, different])).toMatchObject({ rows: ctx.history })
+  expect(check([rule('keep_blue', [12, 4], 1), { ...both, target: 2 }, different])).toMatchObject({ rows: ctx.history })
+  for (const wrong of [[both], [both, { ...different, soft: true }], [rule('keep_blue', [4]), different],
+    [rule('keep_blue', [4], 1), rule('keep_blue', [12], 2), different], [both, different, rule('keep_blue', [4], 1)],
+    [both, different, rule('avoid_blue', [4], 1)]]) {
+    expect(check(wrong)).toContain(invalidPlan)
+  }
+  for (const uncertain of [prompt + '哪张加红球08以后再说', prompt.replace(lead, '想挑三注'),
+    prompt.replace('12', '04'), prompt.replace(order, '哪张用哪个我还没想好'),
+    prompt.replace(order, '随便哪张放红球13'), prompt.replace(order, order + '之后再定')]) {
+    expect(planProblem(uncertain), uncertain).toContain('明确条件适用于哪几注')
+  }
+})
+
+it.each([
+  ['红球只放两个单数', '剩下全双', 'odd', 2],
+  ['只选三颗偶数', '其余都是奇数', 'odd', 3],
+  ['红球只用四个大号', '剩余全部选小号', 'small', 2],
+  ['红球两个小号', '剩下的都用大号', 'small', 2],
+] as const)('球数的余量与剩余票的范围独立 · %s', (shape, tail, kind, count) => {
+  const prompt = '想试三张，每张' + shape + '，' + tail + '。蓝号都别选01，最好这三张的蓝号都不重，撞上也行。'
+  const check = (n: number) => reviewPlan(prompt, ready([rule('avoid_blue', [1]), rule(kind, [n]), rule('distinct_blue', [], 0, true)],
+    ['蓝号都别选01', '每张' + shape + '，' + tail, '最好这三张的蓝号都不重，撞上也行'], 3), ctx)
+  expect(check(count)).toMatchObject({ rows: ctx.history })
+  expect(check(0)).toContain(invalidPlan)
+  expect(check(6)).toContain(invalidPlan)
+  const text = '给我三张，第一张' + shape + '，剩下两张全偶'
+  const original = rule(kind, [count], 1)
+  const inspect = (rules: Rule[]) => reviewPlan(text, ready(rules, rules.map(() => text), 3), ctx)
+  expect(inspect([original, rule('odd', [0], 2), rule('odd', [0], 3)])).toMatchObject({ rows: ctx.history })
+  expect(inspect([original, rule('odd', [0])])).toContain(invalidPlan)
+})
+
+it.each(['再来', '然后做', '接着选'])('分段选号仅按明确总计逐段分配 · %s', next => {
+  const a = '先来两注，保留红球08', b = next + '一注，排除红球08'
+  const text = a + '。' + b + '，共三注。'
+  const good = [rule('keep_red', [8], 1), rule('keep_red', [8], 2), rule('avoid_red', [8], 3)]
+  const check = (rules: Rule[], line = text, count = 3) =>
+    reviewPlan(line, ready(rules, rules.map(r => r.kind === 'avoid_red' ? b : a), count), ctx)
+  expect(check(good)).toMatchObject({ rows: ctx.history })
+  expect(check([{ ...good[0], target: 0 }, good[2]])).toContain(invalidPlan)
+  expect(check([good[0], { ...good[1], target: 3 }, { ...good[2], target: 2 }])).toContain(invalidPlan)
+  expect(check(good.slice(0, 2), text, 2)).toContain(invalidPlan)
+  expect(check(good, text.replace('，共三注', ''))).toBeTypeOf('string')
+  expect(planProblem(text.replace('共三注', '总计四注'))).toContain('未发送')
+})
+
+it('后段指代需要原话覆盖先前号码，不能拿阶段的注数作为球号', () => {
+  const a = '先配一注，红球保留18和24，蓝球别要04'
+  const b = '再来一注，红球不要前面提到的这两个，蓝球就用刚说的04'
+  const text = a + '。' + b + '。共两注。'
+  const rules = [rule('keep_red', [18, 24], 1), rule('avoid_blue', [4], 1), rule('avoid_red', [18, 24], 2), rule('keep_blue', [4], 2)]
+  const check = (quote: string, replacement = rules[2]) =>
+    reviewPlan(text, ready([rules[0], rules[1], replacement, rules[3]], [a, a, quote, b], 2), ctx)
+  expect(check(a + '。' + b)).toMatchObject({ rows: ctx.history })
+  expect(check(b)).toContain(invalidPlan)
+  expect(check(a + '。' + b, rule('avoid_red', [1], 2))).toContain(invalidPlan)
+  for (const target of [0, 1]) expect(check(a + '。' + b, { ...rules[2], target })).toContain(invalidPlan)
+})

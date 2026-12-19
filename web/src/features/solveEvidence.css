@@ -6,6 +6,14 @@
 .solve-preview strong, .solve-status { color: #8f3b18; font-weight: 650; }
 .solve-preview ul, .solve-evidence ul { margin: 3px 0 0; padding: 0; list-style: none; }
 .solve-preview li { margin-top: 4px; }
+.plan-workflow {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin: 8px 0;
+  color: #79452a; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums;
+}
+.plan-workflow ol {
+  display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; padding: 0; list-style: decimal inside;
+}
+.plan-workflow li::marker { color: #ae4217; font-weight: 650; }
 .plan-by-ticket { margin: 6px 0 9px; border-radius: 8px; background: #fff; padding: 6px 9px; }
 .plan-by-ticket summary {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;

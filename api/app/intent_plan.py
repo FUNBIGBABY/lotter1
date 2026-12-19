@@ -11,8 +11,9 @@ from .agent_modes import AgentMode
 from .assistant_text import validate_question
 from .models import Model
 from .plan_facts import mismatch, source_facts
+from .plan_workflow import Need, Planning
 from .plan_sources import (ball_values, bound_excerpt, clauses, matching_units, measures_match,
-                           ordered_blues, scope, targets_match, undecided, unsupported_relation)
+                           ordered_blues, scope, stages_match, targets_match, undecided, unsupported_relation)
 from .solve_models import RuleKind, SolveRule, SolveSpec
 from .ticket_solver import SolveError, check_static_constraints
 
@@ -80,6 +81,7 @@ class PlanInput(Model):
     provider_consent: Literal["deepseek"]
     plan_consent: Literal[True]
     repair_consent: bool = Field(default_factory=bool)
+    include_workflow: bool = Field(default_factory=bool)
 
     @model_validator(mode="after")
     def repair_mode(self) -> Self:
@@ -115,6 +117,7 @@ class PlanCheck:
     # malformed provider envelope eligible for a second paid request.
     correctable: bool = False
     difference: str | None = None
+    need: Need | None = None
     cited: frozenset[int] = field(default_factory=frozenset, repr=False)
 
 
@@ -125,6 +128,7 @@ class PlanContext:
     task_id: str
     check: PlanCheck = field(default_factory=PlanCheck, compare=False)
     repair_consent: bool = False
+    include_workflow: bool = False
     action: ClassVar[str] = "ask"
 
 
@@ -169,11 +173,20 @@ class _Proposal(Model):
     rules: list[_Directive] = Field(max_length=40)
 
 
-def _plain_proposal(raw: object) -> bool:
+class _PlannedProposal(_Proposal):
+    use: list[Annotated[int, Field(ge=1, le=40)]] = Field(default_factory=list, max_length=40)
+    need: Need | None = None
+
+
+def _plain_proposal(raw: object, planning: Planning | None) -> bool:
     """No follow-up for injected actions, undeclared fields or arbitrary prose."""
+    fields = _PlannedProposal.model_fields if planning else _Proposal.model_fields
     return (isinstance(raw, dict) and raw.get("status") == "ready"
-            and raw.keys() <= _Proposal.model_fields.keys()
-            and isinstance(raw.get("rules"), list) and 0 < len(raw["rules"]) <= 40
+            and raw.keys() <= fields.keys() and raw.get("need") is None
+            and isinstance(raw.get("use", []), list) and len(raw.get("use", [])) <= 40
+            and all(type(n) is int for n in raw.get("use", []))
+            and isinstance(raw.get("rules"), list) and len(raw["rules"]) <= 40
+            and bool(raw["rules"] or raw.get("use"))
             and all(isinstance(r, dict) and r.keys() <= _Directive.model_fields.keys()
                     for r in raw["rules"]))
 
@@ -181,28 +194,55 @@ def _plain_proposal(raw: object) -> bool:
 def _supported(question: str, check: PlanCheck) -> bool:
     # A malformed proposal must not obscure an issue only the user can resolve.
     line = unicodedata.normalize("NFKC", question)
-    if _OTHER_TASK.search("".join(line.split())) or undecided(question):
+    if _OTHER_TASK.search("".join(line.split())):
         check.stage = "PLAN_SCOPE"
+        check.need = "task"
+    elif undecided(question):
+        check.stage = "PLAN_SCOPE"
+        check.need = check.need or "subject"
     elif unsupported_relation(question):
         check.stage = "PLAN_MEASURE"
+        check.need = "relation"
     else:
         return True
     check.correctable = False
     return False
 
 
-def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources: bool = False) -> PlanResult | None:
+def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources: bool = False,
+                 planning: Planning | None = None) -> PlanResult | None:
     """Expand a whole proposal or reject it. No dropped targets or partial results."""
     check.stage = "PLAN_SCHEMA"
-    check.correctable = _plain_proposal(raw)
+    check.correctable = _plain_proposal(raw, planning)
     try:
         if check.correctable and not _supported(question, check):
             return None
-        proposal = _Proposal.model_validate(raw)
+        if planning:
+            proposal = _PlannedProposal.model_validate(raw)
+            if proposal.status == "ready":
+                if proposal.need is not None:
+                    return None
+                if len(set(proposal.use)) != len(proposal.use) or any(i > len(planning.known) for i in proposal.use):
+                    check.stage = "PLAN_EVIDENCE"
+                    check.difference = "reference"
+                    return None
+                # References are request-local, never executable tool names.
+                # Rebuild every directive before the ordinary whole-plan checks.
+                proposal.rules = [_Directive.model_validate(planning.known[i - 1]) for i in proposal.use] + proposal.rules
+            elif proposal.use:
+                return None
+        else:
+            proposal = _Proposal.model_validate(raw)
         if proposal.status != "ready":
             if proposal.count is not None or proposal.periods is not None or proposal.rules:
                 return None
+            if isinstance(proposal, _PlannedProposal) and not check.need:
+                check.need = proposal.need
             return PlanResult(status=proposal.status, spec=None, periods=None, evidence=[])
+        if check.need:
+            # An interpretation cannot resolve information only the user has.
+            check.correctable = False
+            return PlanResult(status="clarify", spec=None, periods=None, evidence=[])
         if proposal.count is None or not proposal.rules or sum(len(r.targets) for r in proposal.rules) > 40:
             check.difference = "shape"
             return None
@@ -291,6 +331,11 @@ def _grounded(plan: PlanResult, question: str, check: PlanCheck) -> bool:
         if quote is None:
             return False
         plan.evidence[i] = quote
+        check.stage = "PLAN_MEASURE"
+        if rule.kind == "avoid_previous" and not re.search(r"(?:上|前)[一1]?期|最近[一1]期|上次", quote):
+            return False
+        if rule.kind == "frequency" and not re.search(r"次|回|频[次率]|热号", quote):
+            return False
         check.stage = "PLAN_BALL"
         if rule.kind in ("keep_red", "avoid_red", "keep_blue", "avoid_blue"):
             if not ball_values(scope(quote, plan.spec.count)).issuperset(rule.values):
@@ -300,7 +345,8 @@ def _grounded(plan: PlanResult, question: str, check: PlanCheck) -> bool:
     if not measures_match(plan.spec, question, blues):
         return False
     check.stage = "PLAN_TARGET"
-    if not targets_match(plan.spec, plan.evidence, source.targets, blues):
+    if (not targets_match(plan.spec, plan.evidence, source.targets, blues)
+            or not stages_match(question, plan.spec, plan.evidence)):
         return False
     check.stage = "PLAN_EVIDENCE"
     facts = source_facts(question, plan.spec.count)

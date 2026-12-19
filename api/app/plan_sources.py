@@ -20,7 +20,7 @@ _POS = r"(?:\d{1,3}|[零〇一二两三四五六七八九十]{1,3})"
 # new quantity, so only consume a list before its first unit.
 _INDEX = re.compile(rf"第({_POS}(?:(?:、|,|和|与|及|到|至|-|~)第?{_POS}){{0,5}}){_TICKET}")
 _EDGE_INDEX = re.compile(
-    rf"((?:最开头|最后|前|后|中间|头尾|首尾)(?:面)?的?{_POS}|(?:头尾|首尾|首|头|末|最后|中间)(?:那?[一1]|那)?){_TICKET}"
+    rf"((?:最开头|最后|前|后|头|中间|头尾|首尾)(?:面)?的?{_POS}|(?:头尾|首尾|首|头|末|最后|中间)(?:那?[一1]|那)?){_TICKET}"
 )
 _REMAINING = re.compile(rf"(?:其余|其[他它]|剩下|剩余|还剩)(?:未点名|没有点名)?[的那]?({_POS})?{_TICKET}")
 _EXCEPTION = re.compile(
@@ -144,7 +144,70 @@ def undecided(question: str) -> bool:
     return bool(_PENDING.search(_text(question)))
 
 
+_STAGE = re.compile(rf"^(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?({_POS}){_TICKET}")
+_TOTAL = re.compile(rf"^(?:一共|共计|总共|合计|总计|共)({_POS}){_TICKET}$")
+
+
+def staged_targets(parts: dict[str, str]) -> dict[int, tuple[int, ...]]:
+    """Explicitly summed groups are additive, not alternative total counts."""
+    if len(parts) < 3:
+        return {}
+    total = _TOTAL.fullmatch(_text(parts[str(len(parts))]).strip(_EDGE))
+    if not total:
+        return {}
+    groups = {}
+    used = 0
+    for key, part in parts.items():
+        if not (marker := _STAGE.match(_text(part).strip(_EDGE))):
+            continue
+        if (marker[1] == "先") != (not groups):
+            return {}
+        size = _number(marker[2])
+        if not size or used + size > 5:
+            raise ValueError("invalid group size")
+        groups[int(key)] = tuple(range(used + 1, used + size + 1))
+        used += size
+    if len(groups) < 2:
+        return {}
+    if used != _number(total[1]):
+        raise ValueError("inconsistent total")
+    return groups
+
+
+def stages_match(question: str, spec: SolveSpec, evidence: list[str]) -> bool:
+    """A staged ballot cannot become shared just because there is no ordinal."""
+    parts = clauses(question)
+    groups = staged_targets(parts)
+    if not groups:
+        return True
+    spans = []
+    end = 0
+    current = ()
+    for key, part in parts.items():
+        if int(key) in groups:
+            current = groups[int(key)]
+        end += len(part)
+        if current:
+            spans.append((end - len(part), end, current))
+        if part.rstrip().endswith(("。", "!", "！", "?", "？", ";", "；", "\n")):
+            current = ()
+    for rule, quote in zip(spec.rules, evidence):
+        if rule.kind in _PAIR:
+            continue
+        # Evidence may start in a prior group when it includes a pronoun's
+        # antecedent. Bind to the last clause, never to both groups.
+        start = question.find(quote)
+        if start < 0 or question.find(quote, start + 1) != -1:
+            return False
+        for lo, hi, targets in spans:
+            if lo < start + len(quote) <= hi and rule.target not in targets:
+                return False
+    return True
+
+
 def stated_count(rest: str) -> int | None:
+    if "先" in rest and (groups := staged_targets(clauses(rest))):
+        return sum(map(len, groups.values()))
     for match in _UNIT.finditer(rest):
         if match[2] != "期" and not rest[:match.start()].rstrip().endswith(
                 ("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
@@ -228,8 +291,14 @@ _BOUNDS = re.compile(r"(?<!\d)(\d{1,3})(?:到|至|[-~—–])(\d{1,3})(?!\d|期)
 _RELATION = re.compile(
     r"(?:和值|总和|之和|跨度|极差)(?:均|要|需|都|各|互相|两两|彼此|依次|必须|还|按|严格|从|由|逐注){0,6}"
     r"(?:不同|互?不相同|互异|不能重复|不重复|递[增减]|[升降]序|低到高|高到低|小到大|大到小)"
+    rf"|(?:和值|总和|之和|跨度|极差)(?:必须|要|需|应当|一定要)?(?:[<>]|[大小高低等]于|超过|比)"
+    rf"(?:第{_POS}|前一|后一|上[一1]?|下[一1]?|最后一|首|末|其他){_TICKET}"
+    rf"|(?:[2-5两二三四五]{_TICKET}|各{_TICKET})(?:红球|红号)?的?(?:和值|总和|跨度|极差)(?:加起来|相加|合计|之和|总计)"
+    rf"|第{_POS}{_TICKET}[^,;。!?]{{0,12}}(?:加上|减去|乘以|除以|[+×÷])第{_POS}{_TICKET}"
 )
-_FREE_ORDER = re.compile(r"(?:先后|次序|顺序|注序)(?:都)?(?:随意|随便|不拘|不限|无所谓|不讲究|不重要)|不分(?:先后|顺序)")
+_FREE_ORDER = re.compile(rf"(?:先后|次序|顺序|注序)(?:都)?(?:随意|随便|不拘|不限|无所谓|不讲究|不重要)"
+                         rf"|不分(?:先后|顺序)|(?:随便|随意|任意)哪{_TICKET}(?:用|放|配|选)哪")
+_ONE_EACH = re.compile(rf"[一1]{_TICKET}(?:用|放|配|选)({_NUM})")
 
 
 def unsupported_relation(question: str) -> bool:
@@ -293,6 +362,11 @@ def _free_order_matches(spec: SolveSpec, text: str) -> bool:
             domains.add(frozenset(allowed))
         if len(domains) > 1:
             return False
+        choices = [_number(m[1]) for m in _ONE_EACH.finditer(sentence)]
+        if (len(choices) == len(set(choices)) == spec.count and "红" not in sentence
+                and not re.search("尽量|最好|优先", sentence)):
+            if domains != {frozenset(choices)} or not any(r.kind == "distinct_blue" and not r.soft for r in spec.rules):
+                return False
     return True
 
 

@@ -1308,6 +1308,8 @@ export interface components {
              * @enum {string}
              */
             agent_mode: "quick" | "smart" | "deep";
+            /** Include Workflow */
+            include_workflow?: boolean;
             /** Message */
             message: string;
             /**
@@ -1347,6 +1349,14 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "clarify" | "unsupported";
+            workflow?: components["schemas"]["PlanWorkflow"] | null;
+        };
+        /** PlanWorkflow */
+        PlanWorkflow: {
+            /** Need */
+            need: ("subject" | "count" | "periods" | "ball" | "conflict" | "relation" | "task" | "conditions" | "unsupported") | null;
+            /** Steps */
+            steps: ("sample" | "previous" | "frequency" | "solve" | "verify")[];
         };
         /** Preference */
         Preference: {

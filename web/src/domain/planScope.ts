@@ -20,7 +20,12 @@ const marker = new RegExp([
 function markers(line: string) {
   const ratios = line.replace(/([0-6一二三四五六两零][个颗枚]?[单双](?:数|号|球)?[,、和配]?){2}/g,
     pair => pair.replaceAll('单', '奇').replaceAll('双', '偶'))
-  return ratios.matchAll(marker)
+  // In “两个单数，剩下全双” the remainder completes the six reds,
+  // not the unassigned tickets. Preserve offsets for all later subjects.
+  const shapes = ratios.replace(/([0-6零一二两三四五六][个颗枚]?([奇偶单双大小])(?:数|号|球)?[,、]?)(其余|剩下|剩余)(?:的)?(?:全|全部|都)(?:是|选|用)?([奇偶单双大小])/g,
+    (match, _count, first, rest, last) => /^(?:奇偶|偶奇|单双|双单|大小|小大)$/.test(first + last)
+      ? match.replace(rest, '·'.repeat(rest.length)) : match)
+  return shapes.matchAll(marker)
 }
 
 const join = /^(?:[,、]|和|与|及|以及|跟)$/
@@ -30,12 +35,65 @@ const unspecified = new RegExp('(?:第几|哪|某|任选|任意|其中|随便|�
 const pickOne = new RegExp('(?:挑|选|取|定|抽)(?:出|其中)?[一1]' + unit)
 const pending = /(?:待定|未定|没(?:有|想)?定|没想好|(?:先|暂时?)不(?:选定|定|决定|指定)|(?:之后|以后|回头|晚点|稍后|待会儿?|等我|到时|后面)再?(?:说|定|选定|决定|安排|指定|确认))/
 
-// A free choice of ball on one ticket is a solver rule. A free choice of
-// which ticket gets a condition is not expressible as an all-ticket rule.
+// An exhaustive, freely permutable blue assignment has a precise solver
+// meaning: every ticket draws from the same pool without replacement.
+const oneBlue = '[一1]' + unit + '(?:用|放|配|选)(\\d{1,2})(?!\\d)'
+const freeOrder = '(?:随便|随意|任意)哪[一1]?' + unit + '(?:用|放|配|选)哪[一1]?(?:个|颗|号)'
+const allocation = new RegExp('(蓝(?:球|号|色)?(?:(?:' + oneBlue + ')[,、]?){2,5})(' + freeOrder + ')(?=[,;。!?\\n]|$)')
+function freeBlues(line: string) {
+  const match = allocation.exec(line)
+  if (!match) return
+  const total = [...markers(line.slice(0, match.index))].find(m => m[5])
+  const values = [...match[1].matchAll(new RegExp(oneBlue, 'g'))].map(m => Number(m[1]))
+  if (!total || periodCount(total[5]) !== values.length || new Set(values).size !== values.length ||
+      values.some(n => n < 1 || n > 16)) return
+  return { values, order: match[3], source: match[1].replace(/[,、]$/, '') }
+}
+
+// Only a complete, explicitly summed series can establish implicit
+// ordinals. The original text remains the source for all quotations.
+const stage = new RegExp('(^|[,;。!?\\n])(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?(' + number + ')' + unit, 'g')
+const finalCount = new RegExp('[,;。!?\\n](?:一共|共计|总共|合计|总计|共)(' + number + ')' + unit + '[,;。!?\\n]*$')
+function stagedLine(line: string) {
+  const total = line.match(finalCount)
+  if (!total) return line
+  const groups = [...line.matchAll(stage)]
+  if (groups.length < 2 || groups[0][2] !== '先') return line
+  const counts = groups.map(group => periodCount(group[3]))
+  if (groups.slice(1).some(group => group[2] === '先') || counts.some(n => !(n >= 1 && n <= 5)) ||
+      counts.reduce((sum, n) => sum + n) !== periodCount(total[1]) || periodCount(total[1]) > 5) return ''
+  let used = 0
+  return line.replace(stage, (_, boundary, _order, count) => {
+    const slots = Array.from({ length: periodCount(count) }, () => ++used)
+    return boundary + '第' + slots.join('、') + '注'
+  })
+}
+
+// A reference may span its antecedent and the instruction that uses it.
+// Resolve the last quoted group against the whole batch, never a guessed
+// offset in an excerpt that might begin in the middle of the batch.
+function quotedStage(line: string, quote: string) {
+  const at = line.indexOf(quote)
+  if (at < 0 || at !== line.lastIndexOf(quote)) return
+  let used = 0
+  let slots: number[] | undefined
+  for (const group of line.matchAll(stage)) {
+    if (group.index! + group[0].length > at + quote.length) break
+    const n = periodCount(group[3])
+    if (group.index! + group[1].length >= at) slots = Array.from({ length: n }, (_, i) => used + i + 1)
+    used += n
+  }
+  return slots
+}
+
 export function unresolvedSubject(line: string) {
-  const total = [...markers(line)].find(m => m[5])
+  const staged = stagedLine(line)
+  if (!staged) return true
+  const pool = freeBlues(staged)
+  const rest = pool ? staged.replace(pool.order, '') : staged
+  const total = [...markers(rest)].find(m => m[5])
   const many = total && periodCount(total[5]) > 1
-  return unspecified.test(line) || !!many && (pickOne.test(line.slice(total.index! + total[0].length)) ||
+  return unspecified.test(rest) || !!many && (pickOne.test(rest.slice(total.index! + total[0].length)) ||
     pending.test(line) && /注序|序号|位置|哪|分配|其中|给谁|先挑|先选/.test(line))
 }
 
@@ -167,8 +225,12 @@ function readConditions(text: string) {
     const clean = normalizeBallChoices(clause).replace(preference, '').replace(mandatory, '')
       .replace(/^(?:[2-5两二三四五]个|所有号码)(?=全都|统统|全部|都)/, '')
       .replace(/([红蓝])(?:色的?|号)球?/g, '$1球')
-      .replace(/^([红蓝]球?)(?:全都|统统|全部|都)(?=不要|保留|带|排除|不选|避开|别带)/, '$1')
+      .replace(/^([红蓝]球?)(?:全都|统统|全部|都)(?=不要|保留|带|排除|不选|避开|别带|别选)/, '$1')
       .replace(intro, '').replace(/(?:吧|谢谢|就好|就行)$/, '')
+      .replace(/^(?:红球)?只(?:放|选|取|留|用|要)(?=[0-6零一二三四五六两][个颗枚][奇偶单双大小])/, '')
+      .replace(/^红球的?([奇偶单双大小])(?:号|数)(?:得有|要有|有)([0-6零一二三四五六两])[个颗枚]$/, '$2个$1')
+      .replace(/([红蓝]球?)别要(?=\d)/, '$1不要')
+      .replace(/([红蓝]球?)就?(用|选|保留|取)(?:刚刚?|前面)(?:说|提到)的(?=\d)/, '$1$2')
       .replace(/^(红球)(?=[0-6零一二三四五六两][个颗枚]?[奇偶单双大小]|奇偶|大小|和值|跨度|全)/, '')
       .replace(/([红蓝]球)(?:应该是|换成|改为|改成)/g, '$1是')
       .replace(/([红蓝]球?)(?:都|全|两两|彼此|相互)*(?:别|避免|不能|不要|不可|不许|不得)(?:有|再)?(?:撞车?|重样|雷同|重复|相同|一样|重合)$/, '$1不同')
@@ -244,9 +306,21 @@ const strength = '请核对必须满足和尽量满足的区别。'
 const sourceHint = '请核对每条要求引用的原话。'
 
 export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[], known?: SolveSpec) {
-  const scope = subjects(line, spec.count)
+  const staged = stagedLine(line)
+  if (!staged) return assignment
+  const scope = subjects(staged, spec.count)
   if (!scope || (scope.total != null && scope.total !== spec.count) || (known && known.count !== spec.count)) return assignment
   const facts: Fact[] = []
+  const pool = freeBlues(line)
+  if (pool) {
+    const { values, source } = pool
+    if (spec.count !== values.length || spec.rules.some(r =>
+      r.kind === 'keep_blue' && (r.values.length !== values.length || r.values.some(n => !values.includes(n))) ||
+      r.kind === 'avoid_blue' && r.values.some(n => values.includes(n)) ||
+      r.kind === 'blue_odd' && values.some(n => n % 2 !== r.values[0]))) return colors
+    facts.push({ kind: 'keep_blue', target: 0, soft: false, values, source },
+      { kind: 'distinct_blue', target: 0, soft: false, values: [], source })
+  }
   let complete = true
   for (const { text, targets } of scope.segments) {
     // A newly stated collective requirement ends the preceding ticket's scope.
@@ -298,6 +372,10 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
     if (!source) return assignment
     const positions = source.segments.flatMap(p => p.targets === all ? [] : p.targets)
     if (positions.length && rule.target && !positions.includes(rule.target)) return assignment
+    if (staged !== line && !positions.length) {
+      const recipients = quotedStage(line, quotes[i])
+      if (recipients && !recipients.includes(rule.target)) return assignment
+    }
     if (!ball.test(rule.kind)) continue
     const body = source.segments.map(p => p.text).join(' ')
     // A scope index, sample size or statistical quantity cannot by itself

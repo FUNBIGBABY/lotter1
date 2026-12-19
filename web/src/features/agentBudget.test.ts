@@ -70,6 +70,8 @@ it.each(['quick', 'smart', 'deep'] as const)('理解条件 · %s 首次只授权
   }))
   const html = prompt(spending)
   expect(html).toContain(preview(mode))
+  expect(html).toContain('随原话一起交给 DeepSeek')
+  expect(html).toContain('不附带聊天记录、试选、偏好、号码单或开奖数据')
   expect(html.includes('data-testid="plan-repair"')).toBe(mode !== 'quick')
   expect(html).not.toContain('checked')
   if (mode !== 'quick') {
@@ -89,9 +91,24 @@ it.each([true, false])('纠错开关 %s 只改变当次理解授权，网页只�
   const [path, options] = fetchMock.mock.calls[0]
   expect(path).toBe('/api/v1/me/conversations/plan')
   expect(JSON.parse(String(options?.body))).toEqual({
-    message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true,
+    message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true, include_workflow: true,
     ...(repair && { repair_consent: true }),
   })
+})
+
+it('本机计划按已确认的步骤和有效样本展示，不添加新的付费入口', () => {
+  const html = renderToStaticMarkup(createElement(SolveConsent, {
+    instruction: { action: 'ask', label: '按近20期挑两注，避开上期，每注至少两个红球出现至少8次', draft: ctx.draft, localOnly: true,
+      solve: { previous: draw, spec: { count: 2, rules: [
+        { target: 0, kind: 'avoid_previous', values: [], soft: false },
+        { target: 0, kind: 'frequency', values: [2, 8], soft: false },
+      ] }, interpretation: { evidence: ['避开上期', '每注至少两个红球出现至少8次'], periods: 20,
+        steps: ['sample', 'previous', 'frequency', 'solve', 'verify'] } } },
+    range: draw.code, verified: 20, ordinary: true, mode: 'smart', onConfirm: vi.fn(), onCancel: vi.fn(),
+  }))
+  expect(html).toMatch(/本机执行计划.*取样 20 期.*避开上期.*查红球频次.*生成 2 注.*逐项核验/)
+  expect(html).toContain('本机生成')
+  expect(html).not.toContain('checkbox')
 })
 
 it('缺少两次预算、快速模式、非布尔授权和已停止均不启动纠错任务', async () => {

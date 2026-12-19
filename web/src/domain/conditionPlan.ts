@@ -13,9 +13,40 @@ import { solveIntent } from './solveIntent'
 
 type Plan = components['schemas']['PlanReply']
 type RepairReason = NonNullable<Plan['repair_reason']>
-export type Interpretation = Pick<Plan, 'evidence' | 'periods'> & { corrected?: RepairReason }
-type Context = { history: readonly Draw[]; all: readonly Draw[]; draft: Draft; previousCode: string | null }
+type Workflow = NonNullable<Plan['workflow']>
+export type Interpretation = Pick<Plan, 'evidence' | 'periods'> & { corrected?: RepairReason; steps?: Workflow['steps'] }
+type Context = {
+  history: readonly Draw[]
+  all: readonly Draw[]
+  draft: Draft
+  previousCode: string | null
+  includeWorkflow?: boolean
+}
 export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。'
+
+const clarification: Record<NonNullable<Workflow['need']>, string> = {
+  subject: '请写明每条要求适用于哪几注，例如第一注或每注。',
+  count: '请写明要生成几注，一次可选 1 至 5 注。请核对分批数量和提到的注序是否与总数一致。',
+  periods: '请写明参考最近几期，可选 1 至 100 期已核实开奖。单个红球的出现次数不能超过期数。',
+  ball: '请写明红球或蓝球、要保留还是排除，以及具体号码。',
+  conflict: '条件有冲突，请核对每注和整组必须满足的要求。',
+  relation: '请调整各注之间的关系。目前支持蓝球各不相同，或限制任意两注最多重复几个红球。',
+  task: '请单独描述新选号要求。查数、追问或改号请用发送键。',
+  conditions: '请补齐每条要求的具体条件和数值，并说明哪些必须满足、哪些尽量满足。',
+  unsupported: '这次要求无法完整转成新选号条件，请调整后再试。',
+}
+
+// Reconstruct the local work from the validated rules. Returned steps can
+// confirm the plan but cannot select new actions or change their order.
+function localSteps(spec: NonNullable<Plan['spec']>, periods: Plan['periods']) {
+  const steps: Workflow['steps'] = []
+  const frequency = spec.rules.some(rule => rule.kind === 'frequency')
+  if (periods !== null || frequency) steps.push('sample')
+  if (spec.rules.some(rule => rule.kind === 'avoid_previous')) steps.push('previous')
+  if (frequency) steps.push('frequency')
+  steps.push('solve', 'verify')
+  return steps
+}
 
 // Never render provider text or attach it to the next request. This vocabulary
 // describes the first check only, even when the second check failed elsewhere.
@@ -67,8 +98,12 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
   if (problem) return problem
   const fields = ['request_id', 'status', 'spec', 'periods', 'evidence']
   if (repair) fields.push('requests', 'repair_reason')
+  if (ctx.includeWorkflow) fields.push('workflow')
   if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
-  if (!repair) return checkProposal(message, reply, ctx)
+  if (!repair) {
+    const result = checkProposal(message, reply, ctx)
+    return ctx.includeWorkflow && typeof result === 'string' ? '已请求 DeepSeek 1 次。' + result : result
+  }
 
   const { requests, repair_reason: reason } = reply
   if ((requests !== 1 && requests !== 2) ||
@@ -80,19 +115,27 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
   if (typeof result !== 'string') return result
   const receipt = '已请求 DeepSeek ' + requests + ' 次。'
   if (reason && reply.status !== 'ready' && result !== invalidPlan) {
-    return receipt + (requests === 2 ? '纠错后仍需你确认。' : '') + repairHints[reason] + '未生成号码。'
+    const intro = receipt + (requests === 2 ? '纠错后仍需你确认。' : '')
+    if (ctx.includeWorkflow) return intro + '首次未能核实' + repairFocus[reason] + '。' + result
+    return intro + repairHints[reason] + '未生成号码。'
   }
   return receipt + (reason ? repairHints[reason] : '') + result
 }
 
 function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: RepairReason):
   { instruction: Instruction; rows: readonly Draw[] } | string {
-  const { spec, evidence, periods, status } = reply
+  const { spec, evidence, periods, status, workflow } = reply
+  if (ctx.includeWorkflow && (!workflow || !exactKeys(workflow, ['steps', 'need']) ||
+      !Array.isArray(workflow.steps))) return invalidPlan
   if (status !== 'ready') {
-    if (spec !== null || periods !== null || evidence.length) return invalidPlan
+    if (spec !== null || periods !== null || evidence.length || (status !== 'clarify' && status !== 'unsupported')) return invalidPlan
+    if (workflow) {
+      const { need, steps } = workflow
+      if (steps.length || typeof need !== 'string' || !Object.hasOwn(clarification, need)) return invalidPlan
+      return clarification[need] + '未生成号码。'
+    }
     if (status === 'clarify') return 'AI 还没弄清全部条件。请补充注数、球色或限制，核对冲突后再试。未生成号码。'
-    if (status === 'unsupported') return '这次要求无法完整转成新选号条件。请调整要求，查数、追问和改号可用发送键。'
-    return invalidPlan
+    return '这次要求无法完整转成新选号条件。请调整要求，查数、追问和改号可用发送键。'
   }
   if (!spec || !validSolveSpec(spec) || !exactKeys(spec, ['count', 'rules']) ||
       spec.rules.some(r => !exactKeys(r, ['kind', 'target', 'values', 'soft'])) ||
@@ -100,9 +143,12 @@ function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: R
         typeof q !== 'string' || !q.trim() || [...q].length > 160 || !message.includes(q)) ||
       (periods !== null && (!Number.isInteger(periods) || periods < 1 || periods > 100))) return invalidPlan
 
+  const steps = localSteps(spec, periods)
+  if (workflow && (workflow.need !== null || workflow.steps.length !== steps.length ||
+      steps.some((step, i) => workflow.steps[i] !== step))) return invalidPlan + '本机执行计划与选号条件不一致。'
   const request = readRequest(message)
   const known = solveIntent(message, request)
-  const needsPrevious = spec.rules.some(r => r.kind === 'avoid_previous')
+  const needsPrevious = steps.includes('previous')
   const sampleText = needsPrevious ? request.line.replace(/(?:上[一1]?期|前[一1]期)/g, '') : request.line
   const mismatch = scopeMismatch(request.line, spec, evidence, typeof known === 'object' ? known : undefined)
   if (mismatch) return invalidPlan + mismatch
@@ -119,6 +165,6 @@ function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: R
   return { rows, instruction: {
     action: 'ask', label: message, draft: { ...ctx.draft, pick: ctx.draft.locked }, localOnly: true,
     ...(spec.count > 1 && { count: spec.count }),
-    solve: { spec, previous, interpretation: { evidence, periods, ...(corrected && { corrected }) } },
+    solve: { spec, previous, interpretation: { evidence, periods, ...(corrected && { corrected }), ...(workflow && { steps }) } },
   } }
 }
