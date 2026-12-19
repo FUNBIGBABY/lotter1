@@ -1,0 +1,249 @@
+"""Compare a plan with independently readable requirements in the original question.
+
+Only complete fragments can certify a rule. Unknown language is left for
+manual review; it must not erase a known obligation in another clause.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+from .plan_sources import (_EDGE, _MEASURES, _NUM, _REMAINING, _TICKET, _UNIT, _number,
+                           _text, clauses, ordered_blues, scope)
+from .solve_models import SolveRule, SolveSpec
+from .ticket_facts import red_partitions
+
+
+@dataclass(frozen=True, slots=True)
+class Fact:
+    kind: str
+    values: tuple[int, ...]
+    soft: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Requirement:
+    fact: Fact
+    targets: tuple[int, ...]
+    sources: tuple[int, ...]
+
+    def directive(self) -> dict:
+        return dict(kind=self.fact.kind, values=list(self.fact.values), soft=self.fact.soft,
+                    targets=list(self.targets), sources=list(self.sources))
+
+
+# A conjunction may be grouped or split. A blue choice is a single pool.
+def _atoms(fact: Fact) -> tuple[Fact, ...]:
+    kind, values, soft = fact.kind, fact.values, fact.soft
+    if kind in ("keep_red", "avoid_red", "avoid_blue"):
+        return tuple(Fact(kind, (v,), soft) for v in values)
+    if kind == "keep_blue":
+        return (Fact(kind, tuple(sorted(values)), soft),)
+    if kind in ("span", "sum"):
+        lo, hi = (5, 32) if kind == "span" else (21, 183)
+        return (Fact(kind, (max(lo, values[0]), min(hi, values[1])), soft),)
+    return (fact,)
+
+
+_LEAD = re.compile(r"^(?:请|麻烦|帮忙|帮我|给我|想要|生成|挑|选|给|配|来|做|出|要|一共|总共|按|看|参考|最近|近|过去|开奖|:)+")
+_ALL_SLOTS = re.compile(rf"(?:每[一1]?|所有|各){_TICKET}|共同|全部都")
+_SCOPE = re.compile(rf"(?:{_NUM}){_TICKET}(?:都|均|各)")
+_SOFT = re.compile(r"尽量|尽可能|最好|优先|偏好|倾向于?|能的话")
+_MUST = re.compile(r"必须|务必|一定|绝对|强制")
+_KEEP = r"保留|留下?|锁(?:定|住)?|固定|保住|必选|必带|要有|有|含有?|带上?|选用?|只用|用|定为|是|要"
+_AVOID = (r"排除|剔除|去掉|避开|不要|不用|不选|不留|不带|不含|不许(?:选|用|带)?|不能(?:有|选|带|用|出现)?"
+          r"|(?:可)?别(?:选|带|留|用|挑|出现)?|禁止(?:选|用)?")
+_ACTION = rf"(?:{_AVOID}|{_KEEP})"
+_BALL = re.compile(
+    rf"(?P<before>{_ACTION})?(?P<colour>红|蓝)(?:球|色|号|的)?(?:号码)?(?:里)?"
+    rf"(?P<middle>{_ACTION})?(?:为|是|在|:)?"
+    rf"(?P<list>(?:{_NUM})(?:(?:、|,|和|及|与|或|或者)(?:{_NUM})){{0,32}})"
+    rf"(?:号|号球)?(?:都)?(?P<after>{_ACTION})?(?P<choice>任选(?:其一|一个)?|二选一|里挑)?"
+)
+_BLUE = r"蓝(?:球|色|号|的)?"
+_ALTERNATIVES = re.compile(
+    rf"(?:{_BLUE}不是|不是{_BLUE})(\d{{1,2}})号?,?就是(?:{_BLUE})?(\d{{1,2}})号?"
+)
+_FINAL_ACTION = re.compile(r"(?<=\d)号?(?:就|也)?(不|别|得|要)(?:放|选|用|带)(?:进去|进来|上)?$")
+_SPLIT = re.compile(rf"(?:并且|而且|同时|并|再|还|以及|和|且|、)(?=(?:{_ACTION}|红|蓝|尽量|必须|一定))")
+_JOIN = re.compile(r"(?<= )(?:与|和|及|、|,)(?= )")
+_DISTINCT = re.compile(r"蓝(?:号|球|色)?(?:要|需)?(?:各|互|互相|两两|彼此|相互)?"
+                       r"(?:不(?:同|一样|相同|重复|重样?)|互异|(?:不能|别|不要|不得)(?:撞车?|重样?|重复|一样|相同))")
+_INTERVAL = re.compile(r"(?:红(?:号|球|色)?的?)?(和值|总和|跨度|极差)(?:要|需)?(?:控制|保持)?(?:在|为|从|是|:)?"
+                       r"(\d{1,3})(?:到|至|-|~|—|–)(\d{1,3})(?:之间)?")
+_BLUE_AXIS = re.compile(r"蓝(?:号|球|色)?(?:要|是|选|用|只用|为)?([奇偶单双])[数号]?")
+_AMOUNT = r"[0-6零一二两三四五六]"
+_COUNT = re.compile(rf"(?:红球)?(?:各|要有|有|只留|要|刚好|恰好)?({_AMOUNT})[个颗枚]([奇偶单双大小])[数号]?(?:红球)?")
+_ZONES = re.compile(rf"(?:红球)?(?:三|3)区(?:比|比例)?(?:为|是|:)?({_AMOUNT})[:比/]({_AMOUNT})[:比/]({_AMOUNT})")
+_LIMIT = re.compile(rf"(?:红球)?(?:不要|不许|不能|别|禁止|不准|无)(?:出现|有)?({_AMOUNT})?连号?")
+_PAIR = re.compile(r"(?:红球)?(?:全(?:部)?(?:要|是|选|为|取)?[奇偶单双大小][数号]?|"
+                   r"[一1][个颗枚][奇偶单双大小][数号]?(?:也|都)不(?:要|留|选|取|用|带)|"
+                   r"[0-6零一二两三四五六][个颗枚]?[奇偶单双大小][数号]?(?:和|配|、)?[0-6零一二两三四五六][个颗枚]?[奇偶单双大小][数号]?)")
+
+
+def _read(line: str) -> Fact | None:
+    """Parse a complete, explicit instruction; never guess an omitted colour."""
+    soft = bool(_SOFT.search(line))
+    if soft and _MUST.search(line):
+        return None
+    line = _MUST.sub("", _SOFT.sub("", line)).strip("的")
+    line = re.sub(r"(?<![个颗枚])都|均", "", line)
+    if m := _ALTERNATIVES.fullmatch(line):
+        return Fact("keep_blue", tuple(map(int, m.groups())), soft)
+    line = _FINAL_ACTION.sub(lambda m: "排除" if m[1] in ("不", "别") else "保留", line)
+    if m := _BALL.fullmatch(line):
+        actions = [v for v in (m["before"], m["middle"], m["after"]) if v]
+        if len(actions) > 1:
+            return None
+        avoid = bool(actions and re.fullmatch(_AVOID, actions[0]))
+        blue = m["colour"] == "蓝"
+        if ("或" in m["list"] or m["choice"]) and not blue and not avoid:
+            return None
+        if avoid and m["choice"]:
+            return None
+        kind = ("avoid_" if avoid else "keep_") + ("blue" if blue else "red")
+        values = tuple(_number(n) for n in re.findall(_NUM, m["list"]))
+        return Fact(kind, values, soft)
+    if _DISTINCT.fullmatch(line):
+        return Fact("distinct_blue", (), soft)
+    if m := _BLUE_AXIS.fullmatch(line):
+        return Fact("blue_odd", (int(m[1] in "奇单"),), soft)
+    if m := _COUNT.fullmatch(line):
+        n = _number(m[1])
+        kind = "small" if m[2] in "大小" else "odd"
+        return Fact(kind, (n if m[2] in "奇单小" else 6 - n,), soft)
+    if m := _ZONES.fullmatch(line):
+        return Fact("zones", tuple(_number(n) for n in m.groups()), soft)
+    if m := _LIMIT.fullmatch(line):
+        return Fact("run", (_number(m[1] or "二") - 1,), soft)
+    if m := _INTERVAL.fullmatch(line):
+        kind = "sum" if m[1] in ("和值", "总和") else "span"
+        return Fact(kind, (int(m[2]), int(m[3])), soft)
+    if _PAIR.fullmatch(line):
+        counts = set(red_partitions(line))
+        if len(counts) == 1:
+            kind, n = counts.pop()
+            return Fact(kind, (n,), soft)
+    return None
+
+
+@dataclass(slots=True)
+class SourceFacts:
+    rules: list[Requirement]
+    complete: bool
+    certified: set[str] = field(default_factory=set)
+
+    def spec(self, count: int) -> SolveSpec | None:
+        rules = [SolveRule(target=t, kind=r.fact.kind, values=list(r.fact.values), soft=r.fact.soft)
+                 for r in self.rules for t in r.targets]
+        return SolveSpec(count=count, rules=rules) if rules else None
+
+
+def source_facts(question: str, count: int) -> SourceFacts:
+    parts = clauses(question)
+    result = SourceFacts([], True)
+    all_slots = set(range(1, count + 1))
+    seen: set[int] = set()
+    owner = None
+    normalized = _text(question)
+    vector = ordered_blues(question, count)
+    axes = {kind for kind, pattern in _MEASURES.items() if pattern.search(normalized)}
+    axis = axes.pop() if len(axes) == 1 else None
+    axis_source = None
+    for key, part in parts.items():
+        number = int(key)
+        text = _text(part).strip(_EDGE)
+        fragment = scope(text, count)
+        positions = fragment.targets
+        if axis and _MEASURES[axis].search(text):
+            axis_source = number
+        shared = _SCOPE.search(text) or _ALL_SLOTS.search(text)
+        remainder = _REMAINING.search(text)
+        if remainder and not positions:
+            positions = all_slots - seen
+            if not positions or (remainder[1] and _number(remainder[1]) != len(positions)):
+                raise ValueError("ambiguous remaining positions")
+        if positions:
+            seen.update(positions)
+            owner = (tuple(sorted(positions)), number)
+        elif shared:
+            owner = None
+        body = _JOIN.sub("", fragment.rest)
+        if len(positions) > 1 and re.search(r" \S+ ", body):
+            # Separate subjects linked to separate verbs cannot be merged.
+            owner = None
+            result.complete = False
+            continue
+        line = _ALL_SLOTS.sub("", body.replace(" ", ""))
+        line = _LEAD.sub("", _UNIT.sub("", line)).strip("的:")
+        if line:
+            known = True
+            if vector and not owner and ordered_blues(text, count) == vector:
+                for i, value in enumerate(vector, 1):
+                    fact = Fact("keep_blue", (value,), bool(_SOFT.search(text)))
+                    result.rules.append(Requirement(fact, (i,), (number,)))
+                # A vector may be embedded in a longer instruction.
+                result.complete = False
+                continue
+            for piece in _SPLIT.split(line):
+                fact = _read(piece)
+                source = number
+                if not fact and positions and axis_source and re.fullmatch(r"(?:在)?\d{1,3}(?:到|至|[-~—–])\d{1,3}", piece):
+                    fact = _read(("跨度" if axis == "span" else "和值") + piece)
+                    source = axis_source
+                if not fact:
+                    known = False
+                    result.complete = False
+                    continue
+                targets, subject = owner if owner and fact.kind != "distinct_blue" else ((0,), number)
+                sources = tuple(sorted({subject, source, number}))
+                result.rules.append(Requirement(fact, targets, sources))
+            if known:
+                result.certified.add(part.strip().strip(_EDGE).strip())
+        if part.rstrip().endswith(("。", "!", "！", "?", "？", ";", "；", "\n")):
+            owner = None
+    return result
+
+
+def _coverage(fact: Fact, targets: tuple[int, ...], count: int):
+    for atom in _atoms(fact):
+        for target in (range(1, count + 1) if targets == (0,) else targets):
+            yield atom, target
+
+
+def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question: str) -> tuple[str, str] | None:
+    """Return only a local stage and a fixed diagnostic, never a proposed value."""
+    parts = clauses(question)
+    expected: dict[tuple[Fact, int], set[int]] = {}
+    for rule in source.rules:
+        for key in _coverage(rule.fact, rule.targets, spec.count):
+            expected.setdefault(key, set()).add(rule.sources[-1])
+    if not expected:
+        return None
+    actual = {}
+    for rule, quote in zip(spec.rules, evidence):
+        fact = Fact(rule.kind, tuple(rule.values), rule.soft)
+        for key in _coverage(fact, (rule.target,), spec.count):
+            actual.setdefault(key, []).append(quote)
+
+    def stage(fact: Fact) -> str:
+        return "PLAN_BALL" if fact.kind.startswith(("keep_", "avoid_")) else "PLAN_MEASURE"
+
+    for (fact, target), indices in expected.items():
+        quotes = actual.get((fact, target))
+        if not quotes:
+            if (Fact(fact.kind, fact.values, not fact.soft), target) in actual:
+                return stage(fact), "strength"
+            if any(other == fact for other, _ in actual):
+                return "PLAN_TARGET", "assignment"
+            return stage(fact), "missing"
+        references = [parts[str(i)].strip().strip(_EDGE).strip() for i in indices]
+        if any(not any(ref in quote or quote in ref for ref in references) for quote in quotes):
+            return "PLAN_EVIDENCE", "source"
+    for key, quotes in actual.items():
+        if key in expected:
+            continue
+        # An unknown phrase leaves room for a new condition, but it cannot
+        # justify a condition citing only a different, fully parsed clause.
+        if source.complete or not source.certified.isdisjoint(quotes):
+            return stage(key[0]), "extra"
+    return None

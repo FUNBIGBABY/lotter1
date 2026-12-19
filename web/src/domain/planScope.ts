@@ -1,5 +1,5 @@
 import { livePeriodPattern, periodCount } from './assistantQuestion'
-import { ballClauses } from './ballClauses'
+import { ballClauses, normalizeBallChoices } from './ballClauses'
 import { parseSolveCondition, type SolveSpec } from './solveIntent'
 
 type Rule = SolveSpec['rules'][number]
@@ -145,49 +145,77 @@ export function scopedNewBatch(line: string) {
 }
 
 const relation = (rule: Rule) => ['distinct_blue', 'overlap', 'avoid_previous'].includes(rule.kind)
-const preference = /尽量|尽可能|最好|优先|偏好|倾向|希望/
-const split = /[,、](?!\d)|[;。!?\n]|并且|同时|而且/
+const preference = /尽量|尽可能|最好|优先|偏好|倾向于?|希望(?!你|帮)|能的话/
+const mandatory = /必须|务必|一定要?|绝对|强制/
+const split = /,(?!\d|就是)|[;。!?\n]|并且|同时|而且|(?:和|与|及|并|再|还|且|、)(?=保留|排除|避开|不要|锁定|尽量|最好|必须|务必)/
 const ball = /^(?:keep|avoid)_(?:red|blue)$/
+const intro = /^(?:请你?|麻烦|帮忙|帮我|帮着|给我|替我|我想要?|想要|生成|推荐|挑|选出?|配|来|做|凑|出|一共|总共|按|参考|参照|根据|最近|近|过去|开奖|号码|都要?|全都|均|也|还要|要|的|:)+/
+type Fact = Rule & { source?: string }
 
-// Use the solver's own units, signs and ratio arithmetic. A partial phrase
-// is independent evidence only if the entire constraint is unambiguous.
-function readConditions(text: string): Rule[] {
-  const rules: Rule[] = []
-  const body = text.replace(/上[一1]期|前[一1]期/g, '上期').replace(livePeriodPattern, '')
-  for (const clause of body.split(split)) {
+// Consume only complete constraints, retaining their original text for
+// per-rule evidence checks. Unfamiliar clauses leave the question open.
+function readConditions(text: string) {
+  const rules: Fact[] = []
+  let complete = true
+  for (const source of text.split(split)) {
+    const clause = source.replace(/上[一1]期|前[一1]期/g, '上期').replace(livePeriodPattern, '')
     const soft = preference.test(clause)
-    const clean = clause.replace(/([红蓝])色球?/g, '$1球')
+    if (soft && mandatory.test(clause)) {
+      complete = false
+      continue
+    }
+    const clean = normalizeBallChoices(clause).replace(preference, '').replace(mandatory, '')
+      .replace(/^(?:[2-5两二三四五]个|所有号码)(?=全都|统统|全部|都)/, '')
+      .replace(/([红蓝])(?:色的?|号)球?/g, '$1球')
       .replace(/^([红蓝]球?)(?:全都|统统|全部|都)(?=不要|保留|带|排除|不选|避开|别带)/, '$1')
-      .replace(/^(?:都要?|各|均|也|还要|要|必须|请|只能|的|[:：])+/g, '')
-      .replace(preference, '').replace(/^(红球)(?=[0-6零一二三四五六两][个颗枚]?[奇偶单双大小]|奇偶|大小|和值|跨度)/, '')
+      .replace(intro, '').replace(/(?:吧|谢谢|就好|就行)$/, '')
+      .replace(/^(红球)(?=[0-6零一二三四五六两][个颗枚]?[奇偶单双大小]|奇偶|大小|和值|跨度|全)/, '')
       .replace(/([红蓝]球)(?:应该是|换成|改为|改成)/g, '$1是')
       .replace(/([红蓝]球?)(?:都|全|两两|彼此|相互)*(?:别|避免|不能|不要|不可|不许|不得)(?:有|再)?(?:撞车?|重样|雷同|重复|相同|一样|重合)$/, '$1不同')
+      .replace(/(\d)号?(?:就|也)?(?:别|不要|不许|不能|不准)(?:放|选|用|带)(?:进去|进来|上)?$/, '$1不要')
+      .replace(/(\d)号?(?:就|也)?(?:得|要)?(?:放|选|用|带)(?:进去|进来|上)?$/, '$1必选')
+      .replace(/(?:不|别)(?:用|留|带)|不许(?:选|用|带)?|不能用|禁止(?:选|用)?/g, '不要')
+      .replace(/锁住|保住|必选|必带|含有|多放(?:[一1]个)?|带上/g, '保留')
+      .replace(/([红蓝]球?)([零〇一二两三四五六七八九十]+)(?=号?$)/, (_, color, digits) =>
+        color + periodCount(digits.replace(/^[〇零]+/, '')))
+      .replace(/(\d)号球?$/, '$1')
+      .replace(/^(?:[一1][个颗枚])([奇偶单双大小])(?:数|号)?(?:也|都)不(?:要|留|选|取|用|带)$/, '0个$1数')
     if (!clean) continue
+    const count = clean.match(/^([0-6零一二三四五六两])[个颗枚]([奇偶单双大小])(?:数|号|球)?$/)
+    if (count) {
+      const label = count[2], n = periodCount(count[1])
+      rules.push({ kind: /[大小]/.test(label) ? 'small' : 'odd', values: [/[奇单小]/.test(label) ? n : 6 - n],
+        soft, target: 0, source })
+      continue
+    }
     const token = parseSolveCondition(clean)
     if (typeof token === 'object' && token.length === clean.length) {
       const { kind, values } = token
-      rules.push({ kind, values, soft, target: 0 })
+      rules.push({ kind, values, soft, target: 0, source })
       continue
     }
     // The list parser also handles verb-final and linked clauses. Never
     // assign its implicit red default to a clause with no known colour.
     const parsed = ballClauses(clean)
-    if (typeof parsed === 'string' || !/[红蓝]/.test(clean)) continue
+    if (typeof parsed === 'string' || !/[红蓝]/.test(clean) || parsed.rest.trim()) {
+      complete = false
+      continue
+    }
     for (const rule of parsed.rules) {
       const blue = rule.blue || !clean.includes('红')
       const kind = blue ? rule.exclude ? 'avoid_blue' : 'keep_blue' : rule.exclude ? 'avoid_red' : 'keep_red'
-      rules.push({ kind, values: rule.values, soft, target: 0 })
+      rules.push({ kind, values: rule.values, soft, target: 0, source })
     }
   }
-  return rules
+  return { rules, complete }
 }
 
 // Compare effective coverage, not array order, number of clauses or quotes.
 // A list of required reds or exclusions is a conjunction. Allowed blue
 // alternatives are a single choice and cannot be split into separate facts.
-function coverage(rules: Rule[], size: number) {
-  const result = new Map<string, Set<number>>()
-  for (const { kind, values, soft, target } of rules) {
+function coverage(rules: Fact[], size: number) {
+  const result = new Map<string, Map<number, Set<string>>>()
+  for (const { kind, values, soft, target, source } of rules) {
     let groups = [values]
     if (kind === 'keep_red' || kind === 'avoid_blue' || kind === 'avoid_red') groups = values.map(n => [n])
     if (kind === 'keep_blue') groups = [[...values].sort((a, b) => a - b)]
@@ -197,48 +225,85 @@ function coverage(rules: Rule[], size: number) {
     }
     for (const group of groups) {
       const key = [kind, soft, ...group].join('/')
-      const destinations = result.get(key) ?? new Set<number>()
-      for (let i = 1; i <= size; i++) if (!target || i === target) destinations.add(i)
+      const destinations = result.get(key) ?? new Map<number, Set<string>>()
+      for (let i = 1; i <= size; i++) {
+        if (target && target !== i) continue
+        const sources = destinations.get(i) ?? new Set<string>()
+        if (source) sources.add(source)
+        destinations.set(i, sources)
+      }
       result.set(key, destinations)
     }
   }
   return result
 }
 
-export function preservesScope(line: string, spec: SolveSpec, evidence: string[], known?: SolveSpec) {
+const assignment = '请核对注数、注序和每条要求适用的范围。'
+const colors = '请核对红蓝球号码，以及哪些要保留、哪些要排除。'
+const strength = '请核对必须满足和尽量满足的区别。'
+const sourceHint = '请核对每条要求引用的原话。'
+
+export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[], known?: SolveSpec) {
   const scope = subjects(line, spec.count)
-  if (!scope || (scope.total != null && scope.total !== spec.count) || (known && known.count !== spec.count)) return false
-  const facts: Rule[] = []
-  if (known) facts.push(...known.rules)
-  else {
-    for (const { text, targets } of scope.segments) {
-      // A newly stated collective requirement ends the preceding ticket's scope.
-      const shared = text.search(/[,;。!！?\n](?:[红蓝](?:色球?|球|号)?|[2-5两二三四五]个|所有号码)(?:全都|统统|全部|都)/)
-      const individual = shared < 0 ? text : text.slice(0, shared)
-      for (const rule of readConditions(individual)) {
-        for (const target of relation(rule) ? all : targets) facts.push({ ...rule, target })
+  if (!scope || (scope.total != null && scope.total !== spec.count) || (known && known.count !== spec.count)) return assignment
+  const facts: Fact[] = []
+  let complete = true
+  for (const { text, targets } of scope.segments) {
+    // A newly stated collective requirement ends the preceding ticket's scope.
+    const shared = text.search(/[,;。!！?\n](?:[红蓝](?:色球?|球|号)?|[2-5两二三四五]个|所有号码)(?:全都|统统|全部|都)/)
+    const individual = readConditions(shared < 0 ? text : text.slice(0, shared))
+    for (const rule of individual.rules) {
+      for (const target of relation(rule) ? all : targets) facts.push({ ...rule, target })
+    }
+    const common = readConditions(shared < 0 ? '' : text.slice(shared + 1))
+    facts.push(...common.rules)
+    complete &&= individual.complete && common.complete
+  }
+
+  const quotes = evidence.map(q => q.normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, ''))
+  const actual = coverage(spec.rules.map((rule, i) => ({ ...rule, source: quotes[i] })), spec.count)
+  const sources = coverage(facts, spec.count)
+  const expected = known ? coverage(known.rules, spec.count) : sources
+  for (const [key, destinations] of expected) {
+    const got = actual.get(key)
+    const [kind, soft, ...values] = key.split('/')
+    const opposite = actual.get([kind, soft !== 'true', ...values].join('/'))
+    for (const target of destinations.keys()) {
+      const citations = got?.get(target)
+      if (!citations) {
+        if (opposite?.has(target)) return strength
+        if (got) return assignment
+        return ball.test(kind) ? colors : '请检查是否遗漏或改变了形态、数值或跨注要求。'
       }
-      if (shared >= 0) facts.push(...readConditions(text.slice(shared + 1)))
+      // Check the quotation paired with each rule, even if the global set
+      // is correct. A shorter literal excerpt or a multi-clause quote is OK.
+      const refs = [...sources.get(key)?.get(target) ?? []].filter(ref => line.includes(ref))
+      if (refs.length && [...citations].some(q => !refs.some(ref => q.includes(ref) || ref.includes(q)))) return sourceHint
+    }
+    if (got?.size !== destinations.size) return assignment
+  }
+  // Unknown language elsewhere cannot justify adding a rule by citing
+  // just a fully understood clause. Leave broader excerpts for review.
+  const explicit = new Set(facts.map(rule => rule.source))
+  for (const [key, destinations] of actual) {
+    if (expected.has(key)) continue
+    if (known || complete || [...destinations.values()].some(refs => [...refs].some(q => explicit.has(q)))) {
+      return '请检查是否多出了原话中没有的条件。'
     }
   }
-  const actual = coverage(spec.rules, spec.count)
-  for (const [key, expected] of coverage(facts, spec.count)) {
-    const got = actual.get(key)
-    if (!got || got.size !== expected.size || [...expected].some(n => !got.has(n))) return false
-  }
-  return spec.rules.every((rule, i) => {
-    if (relation(rule)) return true
-    const quote = evidence[i].normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '')
-    const source = subjects(quote, spec.count, true)
-    if (!source) return false
+
+  for (const [i, rule] of spec.rules.entries()) {
+    if (relation(rule)) continue
+    const source = subjects(quotes[i], spec.count, true)
+    if (!source) return assignment
     const positions = source.segments.flatMap(p => p.targets === all ? [] : p.targets)
-    if (positions.length && rule.target && !positions.includes(rule.target)) return false
-    if (!ball.test(rule.kind)) return true
+    if (positions.length && rule.target && !positions.includes(rule.target)) return assignment
+    if (!ball.test(rule.kind)) continue
     const body = source.segments.map(p => p.text).join(' ')
     // A scope index, sample size or statistical quantity cannot by itself
     // justify a ball. Unfamiliar words still go to the review screen.
     const numbers = body.replace(/[\d零〇一二两三四五六七八九十]+(?:期|次|回|个|颗|枚|区|连号)/g, ' ')
       .match(/\d+|[零〇一二两三四五六七八九十]+/g) ?? []
-    return rule.values.every(value => numbers.some(n => periodCount(n.replace(/^[〇零]+/, '')) === value))
-  })
+    if (rule.values.some(value => !numbers.some(n => periodCount(n.replace(/^[〇零]+/, '')) === value))) return colors
+  }
 }

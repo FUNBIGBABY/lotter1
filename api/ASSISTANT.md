@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI15 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI16 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI16 语义核对与纠错](#ai16)**　独立核对明确的要求。纠错时向模型提供能从用户原话直接确认的条件，不增加授权范围或外发次数。
 
 **[AI15 条件纠错与澄清](#ai15)**　按题选择是否允许第二次理解，模型只接收原话和服务端生成的核对提示。纠错通过后仍须确认才能在本机执行。
 
@@ -354,6 +356,17 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
 
+<a id="ai16"></a>
+
+## AI16 语义核对与纠错
+
+`POST /api/v1/me/conversations/plan` 的公开请求与响应仍按 [AI15](#ai15) 执行。以下变化仅涉及内部校验和获准纠错时发送的提示。
+
+- [原话核对](./app/plan_facts.py)按目标注序比较每一项可确定的要求及其引用。多个必留红球或排除号按单个号码核对，允许的蓝球列表整体表示一个选择范围，和值和跨度按可达到的边界比较。软硬要求也参与比较。完整理解的语句还检查多余条件。遇到未解析的描述，仍核对已知部分，不能单靠明确的另一条要求来证明新增条件。
+- 纠错时，`feedback.verified_rules` 采用内部 `targets`、`kind`、`values`、`soft`、`sources` 结构。这些规则只能由原话重建，可能只覆盖部分要求。没有明确注数、不能可靠确定作用范围、规则超限或提示过长时可为空。提示仍超过输入上限就停止。核对方向从本机固定说明中选择，不转发首次输出及其推理。
+- 原话中能独立证实的硬性冲突应交给用户澄清。若额外冲突来自模型擅自添加或改变的条件，可以提示模型改正。第二次仍要重审完整方案。沿用既有错误类别，不把具体条件写入诊断报告。
+- 可用 `python -m pytest tests/test_plan_facts.py tests/test_plan_repair.py` 在 `api` 目录验证。隔离浏览器测试沿用 `--interpret`，包含同号异色、偏好改为硬条件和二次失败后停止。
+
 <a id="ai15"></a>
 
 ## AI15 条件理解的单次纠错
@@ -368,7 +381,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 | `repair_reason` | 首次方案被拦截的原因。无拦截为 `null`，否则为 `schema` 结构、`scope` 任务范围、`target` 注序、`evidence` 原文依据、`ball` 球号、`measure` 指标或 `conflict` 冲突 |
 
 - 第一次只发送 [编号分句](#ai14)。只有结构可识别、意图为 `ready`、未夹带额外字段且可纠正的方案才考虑第二次。已知冲突、待定归属、不能表达的跨注数值比较直接停止。拒答、工具指令、无法解析的消息、超时和不确定账单不触发纠错。
-- 第二次携带原来的 `clauses` 和 `feedback`。后者仅有 `reason`、固定的 `instruction`、从原话可直接确定的 `explicit_targets`。不转发首次回答、推理或异常。重新校验整份提案，先前可核实的单一分句引用不能直接消失。即使原文引用齐全也要独立检查语义。
+- 第二次携带原来的 `clauses` 和 `feedback`。后者包含 `reason`、固定的 `instruction`、从原话可直接确定的 `explicit_targets`，以及 [AI16](#ai16) 增加的 `verified_rules`。不转发首次回答、推理或异常。重新校验整份提案，先前可核实的单一分句引用不能直接消失。即使原文引用齐全也要独立检查语义。
 - 若已知首次方案错误且无法继续，或第二份条件仍未通过核验，返回空的 `clarify`，不提供残缺的规则。模型明确返回的 `clarify` 或 `unsupported` 也必须为空。响应封装不合法仍可能返回 502。若纠错时服务商拒绝凭据或余额不足，返回 503，首笔用量保留。
 - 两次共用请求编号及 30 秒或 90 秒总时限。每次均重新检查停止信号、当日、当月及任务预算。第二步只绑定本任务首笔已结算的失败票据，不能跨模式复用，不能接在未决记录之后。确认后执行的本机求解独立于上述两次请求。详见[实测记录](../docs/AI_UPGRADE.md#ai15)。
 

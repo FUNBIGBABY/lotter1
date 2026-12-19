@@ -3,7 +3,7 @@ import type { Instruction } from './assistantCommands'
 import { isBallEdit } from './assistantFollow'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { readRequest } from './assistantRequest'
-import { preservesScope, scopedNewBatch, unresolvedSubject } from './planScope'
+import { scopeMismatch, scopedNewBatch, unresolvedSubject } from './planScope'
 import { previousUnavailable } from './assistantTools'
 import { hasResult, type Draw } from './draw'
 import { recentVerifiedRows } from './liveAnalysis'
@@ -15,7 +15,7 @@ type Plan = components['schemas']['PlanReply']
 type RepairReason = NonNullable<Plan['repair_reason']>
 export type Interpretation = Pick<Plan, 'evidence' | 'periods'> & { corrected?: RepairReason }
 type Context = { history: readonly Draw[]; all: readonly Draw[]; draft: Draft; previousCode: string | null }
-export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。请检查注数、期数和各项要求。'
+export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。'
 
 // Never render provider text or attach it to the next request. This vocabulary
 // describes the first check only, even when the second check failed elsewhere.
@@ -24,8 +24,8 @@ const repairHints: Record<RepairReason, string> = {
   scope: '首次未能核实选号范围。请分别写明注数和期数。',
   target: '首次未能确定条件对应的注序。请写明每条要求适用于哪几注。',
   evidence: '首次有条件无法对应原话。请在同一句里写明对象和要求。',
-  ball: '首次未能核实球色和球号。请写明红球或蓝球、保留或排除及具体号码。',
-  measure: '首次未能核实数值要求。请检查奇偶、大小、蓝球顺序、和值和跨度。',
+  ball: '首次未能核实球色和球号。请检查保留或排除，以及哪些是必须或尽量满足。',
+  measure: '首次未能核实形态和数值要求。请检查奇偶、大小、蓝球顺序、和值和跨度，以及哪些是必须或尽量满足。',
   conflict: '条件有冲突。请核对每注与整组的必选要求，尤其是必须保留和排除的号码。',
 }
 
@@ -104,7 +104,8 @@ function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: R
   const known = solveIntent(message, request)
   const needsPrevious = spec.rules.some(r => r.kind === 'avoid_previous')
   const sampleText = needsPrevious ? request.line.replace(/(?:上[一1]?期|前[一1]期)/g, '') : request.line
-  if (!preservesScope(request.line, spec, evidence, typeof known === 'object' ? known : undefined)) return invalidPlan
+  const mismatch = scopeMismatch(request.line, spec, evidence, typeof known === 'object' ? known : undefined)
+  if (mismatch) return invalidPlan + mismatch
   for (const match of sampleText.matchAll(livePeriodPattern)) {
     if (periodCount(match[1]) !== periods) return invalidPlan
   }

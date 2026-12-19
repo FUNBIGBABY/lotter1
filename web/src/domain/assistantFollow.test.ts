@@ -142,6 +142,17 @@ it.each(['近20期红球08是不是开了3次？', '红球是不是08？', '蓝�
     expect(followQuestion(text, draft, [trial])).toBeUndefined()
   })
 
+it('同色备选不隐式引用上注，明确纠错和旧注指代仍保留', () => {
+  for (const line of ['蓝球不是04就是09', '不是蓝号04，就是蓝号09', '红号不是08就是18']) {
+    expect(isBallEdit(line)).toBe(false)
+    expect(followQuestion(line, draft, [trial])).toBeUndefined()
+    expect(isBallEdit('上一注' + line)).toBe(true)
+    expect(isBallEdit('我说错了，' + line)).toBe(true)
+  }
+  expect(isBallEdit('蓝球不是04就是红球09')).toBe(true)
+  expect(isBallEdit('蓝号不是04就是')).toBe(true)
+})
+
 it.each([
   ['把01换成08', '注明红球或蓝球'], ['把红球08换成12', '没有这颗球'],
   ['红球03换成02', '重复'], ['蓝球换成17', '蓝球范围'], ['红球03换成00', '红球范围'],

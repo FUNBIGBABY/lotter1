@@ -5,11 +5,12 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Annotated, ClassVar, Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 from .agent_modes import AgentMode
 from .assistant_text import validate_question
 from .models import Model
+from .plan_facts import mismatch, source_facts
 from .plan_sources import (ball_values, bound_excerpt, clauses, matching_units, measures_match,
                            ordered_blues, scope, targets_match, undecided, unsupported_relation)
 from .solve_models import RuleKind, SolveRule, SolveSpec
@@ -113,6 +114,7 @@ class PlanCheck:
     # A failed parse must not make a refusal, a conflicting request or a
     # malformed provider envelope eligible for a second paid request.
     correctable: bool = False
+    difference: str | None = None
     cited: frozenset[int] = field(default_factory=frozenset, repr=False)
 
 
@@ -202,6 +204,7 @@ def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources
                 return None
             return PlanResult(status=proposal.status, spec=None, periods=None, evidence=[])
         if proposal.count is None or not proposal.rules or sum(len(r.targets) for r in proposal.rules) > 40:
+            check.difference = "shape"
             return None
         parts = clauses(question)
         # Protect already grounded clauses without pinning an erroneous
@@ -232,6 +235,13 @@ def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources
         spec = SolveSpec(count=proposal.count, rules=rules)
         result = PlanResult(status="ready", spec=spec, periods=proposal.periods, evidence=quotes)
         return result if _grounded(result, question, check) else None
+    except ValidationError as error:
+        # Keep only a known field name. Neither the offending input nor
+        # provider-controlled strings from the validation error are echoed.
+        if check.stage == "PLAN_SCHEMA":
+            loc = error.errors(include_url=False, include_input=False, include_context=False)[0]["loc"]
+            check.difference = next((name for name in loc if name in _Directive.model_fields), "shape")
+        return None
     except (TypeError, ValueError, RecursionError):
         return None
 
@@ -291,6 +301,20 @@ def _grounded(plan: PlanResult, question: str, check: PlanCheck) -> bool:
         return False
     check.stage = "PLAN_TARGET"
     if not targets_match(plan.spec, plan.evidence, source.targets, blues):
+        return False
+    check.stage = "PLAN_EVIDENCE"
+    facts = source_facts(question, plan.spec.count)
+    if issue := mismatch(facts, plan.spec, plan.evidence, question):
+        # A contradiction invented by the model can be corrected. A
+        # contradiction already present in the user's requirements cannot.
+        try:
+            if explicit := facts.spec(plan.spec.count):
+                check_static_constraints(explicit)
+        except (SolveError, ValueError):
+            check.stage = "PLAN_CONFLICT"
+            check.correctable = False
+            return False
+        check.stage, check.difference = issue
         return False
     check.stage = "PLAN_CONFLICT"
     try:

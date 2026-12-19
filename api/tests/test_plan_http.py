@@ -227,7 +227,7 @@ async def test_quota_and_timeout_preserve_unconfirmed_spend(site, offline):
     (PROPOSAL | dict(rules=[dict(kind="avoid_blue", targets=[0], values=[8], soft=False, sources=[2])]),
      "PLAN_BALL"),
     (PROPOSAL | dict(rules=[dict(kind="odd", targets=[0], values=[n], soft=False, sources=[2])
-                            for n in (2, 3)]), "PLAN_CONFLICT"),
+                            for n in (2, 3)]), "PLAN_MEASURE"),  # model invented the conflict
 ])
 async def test_private_diagnostics_are_aggregate_only(site, offline, bad, reason):
     result = reply(bad)

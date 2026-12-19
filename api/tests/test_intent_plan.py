@@ -172,8 +172,11 @@ def test_recover_only_a_unique_contiguous_source_span():
     question = "来两注，红球 ０８，17 都保留，蓝球不同"
     plan = dict(status="ready", periods=None, evidence=["红球08,17都保留"],
                 spec=dict(count=2, rules=[rule("keep_red", 8, 17)]))
-    assert checked_plan(plan, question).evidence == ["红球 ０８，17 都保留"]
-    assert plan["evidence"] == ["红球08,17都保留"]
+    assert checked_plan(plan, question) is None  # the distinct-blue requirement is missing
+    plan["evidence"].append("蓝球不同")
+    plan["spec"]["rules"].append(rule("distinct_blue"))
+    assert checked_plan(plan, question).evidence == ["红球 ０８，17 都保留", "蓝球不同"]
+    assert plan["evidence"] == ["红球08,17都保留", "蓝球不同"]
     assert checked_plan(plan, question + "，红球 08，17 都保留") is None
     assert checked_plan(plan, question.replace("，17", "，另外17")) is None
     assert checked_plan(plan, question.replace("０８", "0 8")) is None

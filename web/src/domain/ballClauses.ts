@@ -5,6 +5,17 @@ import type { Draft } from './picker'
 // Recognize an operation, a colour and a list independently. Neither the
 // position of the verb nor punctuation determines the polarity of a rule.
 type BallClause = { exclude: boolean; blue: boolean; values: number[] }
+
+// “不是 A 就是 B” offers a choice. Require two complete numbers of
+// the same stated colour; “不是 A，是 B” remains a correction.
+const alternatives = /(?:([红蓝])(?:球|号|色)?)?不是(?:([红蓝])(?:球|号|色)?)?(\d{1,2})号?,?就是(?:([红蓝])(?:球|号|色)?)?(\d{1,2})(?!\d)号?/g
+export function normalizeBallChoices(line: string) {
+  return line.replace(alternatives, (match, before, left, a, right, b) => {
+    const colors = new Set([before, left, right].filter(Boolean))
+    return colors.size === 1 ? (before || left || right) + '球' + a + '或' + b : match
+  })
+}
+
 export const ruleHint = '请写明球色和号码，例如「保留红球 08、16，排除蓝球 05」。'
 const keep = /保留|留下|留着|锁定|固定(?:为)?|带上|必须有|必须是|必须保留|一定要有|一定是|必选|包含|要有|留/
 const omit = /排除|避开|剔除|去掉|不要带|不要有|别选|别来|别带|不能有|不能选|不能带|不要|不选|不含|不要选|禁止|排掉/

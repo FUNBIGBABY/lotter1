@@ -23,7 +23,7 @@ export async function requestPlan(csrf: string, message: string, mode: AgentMode
     ...(repair && { repair_consent: true }),
   }
   return assistantPost<Api['PlanReply']>('plan', csrf, body, signal, code => new AccountError(
-    code === 'INVALID_SUGGESTION' ? invalidPlan : providerError(code, mode) ||
+    code === 'INVALID_SUGGESTION' ? invalidPlan + '请检查注数、期数和各项要求。' : providerError(code, mode) ||
     '未能确认理解结果。未生成号码，已发出的请求可能计费，请核对预算。'
   ), modes[mode].timeout)
 }

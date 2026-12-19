@@ -144,10 +144,26 @@ def undecided(question: str) -> bool:
     return bool(_PENDING.search(_text(question)))
 
 
+def stated_count(rest: str) -> int | None:
+    for match in _UNIT.finditer(rest):
+        if match[2] != "期" and not rest[:match.start()].rstrip().endswith(
+                ("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
+            return _number(match[1])
+    return None
+
+
+def explicit_count(question: str) -> int | None:
+    # Do not evaluate relative positions against a guessed group size.
+    rest = _INDEX.sub(" ", _text(question))
+    rest = _REMAINING.sub(" ", _EDGE_INDEX.sub(" ", rest))
+    return stated_count(rest)
+
+
 def matching_units(rest: str, spec: SolveSpec, periods: int | None) -> bool:
     if undecided(rest):
         return False
-    period = count = None
+    period = None
+    count = stated_count(rest)
     for match in _UNIT.finditer(rest):
         prefix = rest[:match.start()].rstrip()
         n = _number(match[1])
@@ -157,8 +173,6 @@ def matching_units(rest: str, spec: SolveSpec, periods: int | None) -> bool:
             if period is not None and period != n:
                 return False
             period = n
-        elif count is None and not prefix.endswith(("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
-            count = n
     return (count is None or spec.count == count) and period == periods
 
 
@@ -204,7 +218,7 @@ def bound_excerpt(parts: dict[str, str], sources: list[int], recipients: set[int
     return quote
 
 
-_ORDERED = re.compile(r"依次|分别|按序|顺序|顺次|按次序")
+_ORDERED = re.compile(r"依次|分别|按序|顺序|顺次|按次序|按.{1,48}(?:排|放)")
 _LIST = re.compile(rf"(?:{_NUM})(?:(?:、|,|和|及|跟|与)(?:{_NUM})){{1,5}}(?!\d|[个注份组张次期])")
 _MEASURES = {
     "span": re.compile(r"跨度|极差|最大.{0,12}最小.{0,8}差|最小.{0,12}最大.{0,8}差|最远.{0,8}差|首尾差"),
@@ -244,17 +258,42 @@ def ordered_blues(question: str, count: int) -> list[int] | None:
     if count < 2:
         return None
     for sentence in re.split(r"[;。!?\n]", _text(question)):
-        if "蓝" not in sentence or not _ORDERED.search(sentence):
+        if "蓝" not in sentence or not _ORDERED.search(sentence) or _FREE_ORDER.search(sentence):
             continue
-        body = scope(sentence, count)
-        if body.targets or "红" in body.rest or _FREE_ORDER.search(body.rest) or re.search(r"随意|不限|任意|打乱|无所谓|不分|任选", body.rest):
-            continue
-        values = list(_LIST.finditer(body.rest))
-        if len(values) == 1:
-            numbers = [_number(n) for n in re.findall(_NUM, values[0][0])]
-            if len(numbers) == count:
-                return numbers
+        # A separate red requirement in the same sentence must not mask
+        # a self-contained blue sequence. Free-order qualifiers still win.
+        for part in [sentence, *clauses(sentence).values()]:
+            if "蓝" not in part or "红" in part or not _ORDERED.search(part):
+                continue
+            body = scope(part, count)
+            if body.targets or re.search(r"随意|不限|任意|打乱|无所谓|不分|任选", body.rest):
+                continue
+            values = list(_LIST.finditer(body.rest))
+            if len(values) == 1:
+                numbers = [_number(n) for n in re.findall(_NUM, values[0][0])]
+                if len(numbers) == count:
+                    return numbers
     return None
+
+
+def _free_order_matches(spec: SolveSpec, text: str) -> bool:
+    """Swapping any two members of a free-order group must preserve their choices."""
+    for sentence in re.split(r"[;。!?\n]", text):
+        if "蓝" not in sentence or not _FREE_ORDER.search(sentence):
+            continue
+        positions = scope(sentence, spec.count).targets or range(1, spec.count + 1)
+        # A fixed blue on another ticket must neither restrict this pool
+        # nor disable the check. Compare the effective choices per member.
+        domains = set()
+        for i in positions:
+            allowed = set(range(1, 17))
+            for rule in spec.rules:
+                if rule.target in (0, i) and rule.kind == "keep_blue":
+                    allowed.intersection_update(rule.values)
+            domains.add(frozenset(allowed))
+        if len(domains) > 1:
+            return False
+    return True
 
 
 def measures_match(spec: SolveSpec, question: str, blues: list[int] | None) -> bool:
@@ -265,11 +304,8 @@ def measures_match(spec: SolveSpec, question: str, blues: list[int] | None) -> b
                              for r in spec.rules) for i, n in enumerate(blues, 1)):
         return False
     text = _text(question)
-    # A free choice from a pool must not turn into a fixed assignment.
-    if spec.count > 1 and "蓝" in text and _FREE_ORDER.search(text) and not scope(text, spec.count).targets:
-        pools = {frozenset(r.values) for r in spec.rules if r.kind == "keep_blue"}
-        if len(pools) > 1:
-            return False
+    if spec.count > 1 and not _free_order_matches(spec, text):
+        return False
     measures = [name for name, pattern in _MEASURES.items() if pattern.search(text)]
     if len(measures) != 1 or not _BOUNDS.search(text):
         return True

@@ -1,5 +1,6 @@
 import type { components } from '../data/api.generated'
 import { livePeriodPattern, textProblem } from './assistantQuestion'
+import { normalizeBallChoices } from './ballClauses'
 import { digits } from './chart'
 import type { Draft } from './picker'
 import { toTicket, type Ticket } from './tickets'
@@ -97,7 +98,8 @@ function editLine(text: string) {
 // “红球是不是 08？”. Keep incomplete corrections local for clarification.
 function correction(line: string) {
   if (/是不是|和值|跨度|频次|遗漏|奇偶|比例|\d(?:期|次|个|比|连号|注|组)/.test(line)) return false
-  return /不是(?:[红蓝]球?|\d)|(?:[红蓝]球?|\d号?)[,。;]?应该?[是为]/.test(line) ||
+  const statement = /刚才|刚刚|之前|(?:上|这|那)[一1]?[注组]|其余不变/.test(line) ? line : normalizeBallChoices(line)
+  return /不是(?:[红蓝]球?|\d)|(?:[红蓝]球?|\d号?)[,。;]?应该?[是为]/.test(statement) ||
     /(?:说|写|打|输|选)错了?|更正|纠正/.test(line) && /[红蓝]球?|号码|\d/.test(line)
 }
 

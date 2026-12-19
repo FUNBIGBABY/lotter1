@@ -408,6 +408,8 @@ class DeepSeekTransport:
         if not hints:
             return clarification()
         second = payload(hints)
+        if len(second) + 128 > config.prompt_tokens and hints["verified_rules"]:
+            second = payload({**hints, "verified_rules": []})
         if len(second) + 128 > config.prompt_tokens:
             return clarification()
         stopped = disconnected.get()

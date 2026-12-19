@@ -100,12 +100,15 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     question = "".join(clauses.values())
     recoverable = "配两注，第一注保留红球27，第二注排除红球27，蓝球各不相同。"
     unresolved = "配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。"
+    reversed_action = "来两注，第一注必须保留红球08，第二注尽量排除蓝球06。"
+    wrong_color = "来两注，第一注必须保留红球09，第二注尽量排除蓝球07。"
     if correction:
-        assert question in (recoverable, unresolved)
-        assert user["feedback"]["reason"] == "target"
+        assert question in (recoverable, unresolved, reversed_action, wrong_color)
+        expected = "target" if question in (recoverable, unresolved) else "ball"
+        assert user["feedback"]["reason"] == expected
 
-    def rule(kind, target, values, source):
-        return dict(kind=kind, targets=[target], values=values, soft=False, sources=[source])
+    def rule(kind, target, values, source, soft=False):
+        return dict(kind=kind, targets=[target], values=values, soft=soft, sources=[source])
 
     if question == "来两注，按近18期看，红球每注三个奇数，蓝球别撞车。":
         rules = [rule("odd", 0, [3], 3), rule("distinct_blue", 0, [], 4)]
@@ -113,6 +116,20 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     elif question == "帮我选一注，保留红球08和17，蓝球随意":
         # Grounded quote, but the interpreter lost an explicit requirement.
         proposal = dict(status="ready", count=1, rules=[rule("keep_red", 0, [8], 2)], periods=None)
+    elif question in (reversed_action, wrong_color):
+        # Every response cites the right sentence, ticket and number. One
+        # correction fixes the action. The other fixes colour but turns a
+        # preference into a requirement, so it must still be rejected.
+        red, blue = (8, 6) if question == reversed_action else (9, 7)
+        first = rule("keep_red", 1, [red], 2)
+        second = rule("avoid_blue", 2, [blue], 3, soft=True)
+        if correction:
+            assert user["feedback"]["verified_rules"] == [first, second]
+            if question == wrong_color:
+                second = second | dict(soft=False)
+        else:
+            second = second | dict(kind="keep_blue" if question == reversed_action else "avoid_red")
+        proposal = dict(status="ready", count=2, rules=[first, second], periods=None)
     elif question in ("请给我两注，第一注保留红球18，第二注排除红球18，两注蓝球不同。",
                       "请给我两注，第一注保留红球23，第二注排除红球23，两注蓝球不同。",
                       recoverable, unresolved):
@@ -307,7 +324,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13/14 interpretation, scopes and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–16 interpretation, correction and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -363,19 +380,19 @@ def main():
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
                 if args.interpret:
-                    # Both errors look identical to the browser. Distinguish
+                    # These errors look identical to the browser. Distinguish
                     # them in the aggregate diagnostics without logging the text.
                     reasons = api.state.assistant_report.snapshot()["http_process"]["reasons"]
-                    assert reasons == {"PLAN_SCHEMA": 2, "PLAN_TARGET": 2}, reasons
+                    assert reasons == {"PLAN_SCHEMA": 2, "PLAN_TARGET": 2, "PLAN_BALL": 2}, reasons
             budget = assistant.deepseek_budget.snapshot()
             if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
             elif args.interpret:
-                # Per viewport: 7 legacy calls, 1 immediate success with
-                # permission, 1 repaired proposal and 1 failed correction.
-                assert budget["attempts"] == 24 and budget["success"] == 14
-                assert budget["failed"] == 10 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 24 * (880 * 2 + 120 * 8)
+                # Per viewport: 7 legacy calls (including the rejected partial
+                # list), 1 immediate success, 2 repaired and 2 failed pairs.
+                assert budget["attempts"] == 32 and budget["success"] == 14
+                assert budget["failed"] == 18 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 32 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

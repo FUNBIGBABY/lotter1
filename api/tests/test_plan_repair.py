@@ -254,3 +254,34 @@ async def test_group_relation_on_blue_does_not_block_a_shared_measure(site, offl
     offline.side_effect = [reply(VALID | dict(rules=[total, GROUP | dict(sources=[3])]))]
     result = body(await site.http.post(PLAN, json=ASK | dict(message="两注，和值95到125，蓝号互不相同")))
     assert result["requests"] == offline.call_count == 1 and result["status"] == "ready"
+
+
+@pytest.mark.parametrize("bad", [
+    KEEP | dict(kind="avoid_red"), KEEP | dict(kind="keep_blue"), KEEP | dict(soft=True),
+])
+async def test_semantic_feedback_is_derived_from_user_data_and_repairs_the_whole_proposal(site, offline, bad):
+    corrupted = VALID | dict(rules=[bad, EXCLUDE, GROUP])
+    offline.side_effect = [reply(corrupted), reply(VALID)]
+    result = body(await site.http.post(PLAN, json=ASK))
+    assert result["status"] == "ready" and result["repair_reason"] == "ball"
+    assert result["requests"] == offline.call_count == 2
+    wire = json.loads(offline.call_args.args[0].content)
+    hints = json.loads(wire["messages"][1]["content"])["feedback"]
+    assert hints["verified_rules"] == VALID["rules"]
+    assert ("soft" in hints["instruction"]) == bad["soft"]
+
+
+async def test_model_invented_conflict_can_be_repaired_but_human_conflict_cannot(site, offline):
+    msg = ASK | dict(message="两注，第一注保留红球11，第二注排除红球11。")
+    wrong = VALID | dict(rules=[KEEP, KEEP | dict(kind="avoid_red"), EXCLUDE])
+    offline.side_effect = [reply(wrong), reply(VALID | dict(rules=[KEEP, EXCLUDE]))]
+    result = body(await site.http.post(PLAN, json=msg))
+    assert result["status"] == "ready" and result["requests"] == offline.call_count == 2
+
+
+async def test_keeping_every_citation_does_not_allow_a_different_meaning_on_step_two(site, offline):
+    second = VALID | dict(rules=[KEEP, EXCLUDE | dict(soft=True), GROUP])
+    offline.side_effect = [reply(REVERSED), reply(second)]
+    result = body(await site.http.post(PLAN, json=ASK))
+    assert result["status"] == "clarify" and not result["spec"] and not result["evidence"]
+    assert result["requests"] == offline.call_count == site.budget.snapshot()["failed"] == 2
