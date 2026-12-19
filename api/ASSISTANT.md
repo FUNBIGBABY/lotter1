@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI14 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-19 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI15 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI15 条件纠错与澄清](#ai15)**　按题选择是否允许第二次理解，模型只接收原话和服务端生成的核对提示。纠错通过后仍须确认才能在本机执行。
 
 **[AI14 多注条件核对](#ai14)**　模型按原文分句编号提交每条条件的依据和适用注序。服务端核对后展开，页面接口和存档格式保持兼容。
 
@@ -352,6 +354,26 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
 
+<a id="ai15"></a>
+
+## AI15 条件理解的单次纠错
+
+[原接口](#ai13)增加可选严格布尔值 `repair_consent`。省略或传 `false` 时保留单次请求和原响应字段。只有 `smart`、`deep` 接受 `true`，仍要求 `plan_consent: true` 和 DeepSeek 授权。拒绝客户端指定下一步、费用票据、反馈或返回次数。
+
+在授权纠错并正常返回时，服务端额外提供两个字段。模型不能指定这两个值。
+
+| 字段 | 含义 |
+| --- | --- |
+| `requests` | 已发送的请求数，1 或 2。首次通过、明确澄清或不支持时只发送一次 |
+| `repair_reason` | 首次方案被拦截的原因。无拦截为 `null`，否则为 `schema` 结构、`scope` 任务范围、`target` 注序、`evidence` 原文依据、`ball` 球号、`measure` 指标或 `conflict` 冲突 |
+
+- 第一次只发送 [编号分句](#ai14)。只有结构可识别、意图为 `ready`、未夹带额外字段且可纠正的方案才考虑第二次。已知冲突、待定归属、不能表达的跨注数值比较直接停止。拒答、工具指令、无法解析的消息、超时和不确定账单不触发纠错。
+- 第二次携带原来的 `clauses` 和 `feedback`。后者仅有 `reason`、固定的 `instruction`、从原话可直接确定的 `explicit_targets`。不转发首次回答、推理或异常。重新校验整份提案，先前可核实的单一分句引用不能直接消失。即使原文引用齐全也要独立检查语义。
+- 若已知首次方案错误且无法继续，或第二份条件仍未通过核验，返回空的 `clarify`，不提供残缺的规则。模型明确返回的 `clarify` 或 `unsupported` 也必须为空。响应封装不合法仍可能返回 502。若纠错时服务商拒绝凭据或余额不足，返回 503，首笔用量保留。
+- 两次共用请求编号及 30 秒或 90 秒总时限。每次均重新检查停止信号、当日、当月及任务预算。第二步只绑定本任务首笔已结算的失败票据，不能跨模式复用，不能接在未决记录之后。确认后执行的本机求解独立于上述两次请求。详见[实测记录](../docs/AI_UPGRADE.md#ai15)。
+
+在 `api` 下执行 `python -m pytest tests/test_plan_repair.py tests/test_plan_sources.py tests/test_personal_budget.py`。浏览器联调沿用 `--interpret`，请求由本机模拟。
+
 <a id="ai14"></a>
 
 ## AI14 多注条件与原话引用
@@ -367,7 +389,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 共同条件及整组关系用 `[0]`，不能混入其他注序。多个指定对象按注序展开，共用同一原文摘录。展开后合计最多 40 条。不允许重复或越界的序号、缺失引用、部分交付或夹带其他字段。澄清和不支持都要清空注数、期数与规则。
 - 摘录从当前输入取回。跨分句引用保留中间原话，单条最多 160 字。省略主语时仅在同一句内按相邻的明确对象补足依据。注序、注数和样本期数不能充当指定球号。明确相互矛盾的归属应拒收。仍需在预览中检查复杂省略、例外和未识别的语义。
 - 硬条件预检复用求解器的可选号码、范围、共用与单注交集、跨注重号和蓝球分配检查。只检查无需开奖与试选就能确定的冲突，不搜索号码，不承担最终可行性判断。确认后才合并图上锁定、排除和历史数据，执行完整求解和逐注验算。
-- 本机报告新增 `PLAN_TARGET`（目标注序或引用错位）、`PLAN_CONFLICT`（可提前确定的条件冲突）与 `PLAN_MEASURE`（有序蓝球数值、和值或跨度区间与要求不符）。只累计失败阶段，外部错误仍为 `INVALID_SUGGESTION`，报告中不含输入或回复。
+- 本机报告新增 `PLAN_TARGET`（目标注序或引用错位）、`PLAN_CONFLICT`（可提前确定的条件冲突）与 `PLAN_MEASURE`（有序蓝球数值、和值或跨度区间与要求不符）。只累计失败阶段，未开启纠错时外部错误仍为 `INVALID_SUGGESTION`，报告中不含输入或回复。
 
 离线测试可在 `api` 目录运行 `python -m pytest tests/test_plan_sources.py tests/test_intent_plan.py tests/test_plan_http.py tests/test_ticket_solver.py`。浏览器沿用 `--interpret` 模拟接口，覆盖逐注对照、颠倒注序时拒收和历史恢复。
 
@@ -375,7 +397,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 
 ## AI13 条件理解与确认
 
-`POST /api/v1/me/conversations/plan` 只允许已启用个人预算的真实开奖服务从本机同源调用。使用现有会话、`X-CSRF-Token` 和新的 `Idempotency-Key`。请求正文仅含 `message`、`agent_mode`、`provider_consent: "deepseek"`、`plan_consent: true`。最多 2,000 字，仍需满足对应模式的发送长度、时间和费用上限。不得添加会话、偏好或候选。所有模式均只允许一次理解请求，停止使用同一编号调用 `/stop`。
+`POST /api/v1/me/conversations/plan` 只允许已启用个人预算的真实开奖服务从本机同源调用。使用现有会话、`X-CSRF-Token` 和新的 `Idempotency-Key`。基础请求正文包含 `message`、`agent_mode`、`provider_consent: "deepseek"`、`plan_consent: true`。最多 2,000 字，仍需满足对应模式的发送长度、时间和费用上限。不得添加会话、偏好或候选。默认只允许一次理解请求，[AI15](#ai15) 可单独允许一次纠错，停止使用同一编号调用 `/stop`。
 
 - 响应返回 `request_id`、`status`、`spec`、`periods`、`evidence`。只有 `ready` 可携带 1 至 5 注的 `SolveSpec`，每个条件必须有一段原文连续摘录，顺序与条件一致，逐条最多 160 字。`periods` 为近 1 至 100 期或空，空表示沿用当前范围。
 - `clarify` 和 `unsupported` 都必须清空条件、期数和摘录。未知字段、错误注序、伪造原文或混入候选等会被拦截。已发送的失败请求也可能计费。服务端不执行此响应。

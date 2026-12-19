@@ -106,7 +106,7 @@ function subjects(line: string, size: number, excerpt = false) {
       cursor += onward[0].length
     }
     const exception = selected.size && line.slice(cursor).match(
-      /除[了去]?$/.test(before) ? /^(?:以|之)?外/ : /^除外/)
+      /除[了去]?$/.test(before) ? /^(?:以|之)?外/ : /^[以之除]外/)
     if (exception) {
       before = before.replace(/除[了去]?$/, '')
       cursor += exception[0].length

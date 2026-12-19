@@ -2281,6 +2281,10 @@
             "const": "deepseek",
             "title": "Provider Consent",
             "type": "string"
+          },
+          "repair_consent": {
+            "title": "Repair Consent",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2318,10 +2322,38 @@
             ],
             "title": "Periods"
           },
+          "repair_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "schema",
+                  "scope",
+                  "target",
+                  "evidence",
+                  "ball",
+                  "measure",
+                  "conflict"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Reason"
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
             "type": "string"
+          },
+          "requests": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Requests",
+            "type": "integer"
           },
           "spec": {
             "anyOf": [

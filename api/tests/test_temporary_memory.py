@@ -167,6 +167,16 @@ async def test_authorization_has_a_fixed_expiry_and_does_not_renew_on_query(tria
         assert settings.reads == 2
 
 
+async def test_same_tick_at_clock_precision_boundary_does_not_add_a_second(trial, settings):
+    # On a coarse clock, ceil((32000.001 + 1800) - 32000.001) is 1801.
+    with patch("app.temporary_memory.monotonic", return_value=32000.001) as clock:
+        issued = body(await trial.http.post(GRANT, json={}))
+        assert issued["expires_in"] == LIFETIME
+        clock.return_value += LIFETIME
+        token = {"temporary_grant": issued["temporary_grant"]}
+        error(await trial.http.post(GRANT, json=token), 409, INVALID)
+
+
 async def test_capacity_is_bounded_per_app_and_expired_entries_can_be_replaced(trial, settings):
     with patch("app.temporary_memory.monotonic", return_value=0) as clock, patch("app.temporary_memory.CAPACITY", 2):
         owner = owner_digest(USER.user_id, trial.http.headers["X-CSRF-Token"])

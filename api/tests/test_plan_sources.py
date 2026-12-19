@@ -5,7 +5,7 @@ from itertools import permutations
 import pytest
 
 from app.intent_plan import PlanCheck, checked_plan, compile_plan
-from app.plan_sources import clauses, scope
+from app.plan_sources import clauses, explicit_positions, scope
 
 
 def item(kind, values, targets, sources, *, soft=False):
@@ -73,6 +73,26 @@ def test_complement_of_previous_assignments_is_not_a_new_total():
     compile_ok(text, proposal(keep, avoid, count=4))
     for remaining in [[2], [4], [1, 2]]:
         assert refused(text, proposal(keep, avoid | dict(targets=remaining), count=4)) == "PLAN_TARGET"
+
+
+@pytest.mark.parametrize("label", ["第2组以外", "第二组除外", "中间那组之外", "除了中间一组外"])
+def test_complement_cannot_send_the_excluded_ticket_as_an_anchor(label):
+    text = f"三组，{label}保留红球05，中间一组排除红球05"
+    assert not explicit_positions(label)
+    keep, avoid = item("keep_red", [5], [1, 3], [2]), item("avoid_red", [5], [2], [3])
+    compile_ok(text, proposal(keep, avoid))
+    assert refused(text, proposal(keep | dict(targets=[2]), avoid)) == "PLAN_TARGET"
+
+
+def test_adding_a_requirement_to_a_ticket_is_not_an_exception():
+    assert scope("第一注外加蓝球06", 3).targets == {1}
+
+
+@pytest.mark.parametrize("label", ["其余那一份", "剩下的1张", "其它未点名那组"])
+def test_remainder_with_determiner_is_not_the_total(label):
+    text = f"第一份和第三份蓝球04，{label}蓝球15，三份都不选红球04"
+    compile_ok(text, proposal(item("keep_blue", [4], [1, 3], [1]), item("keep_blue", [15], [2], [2]),
+                              item("avoid_red", [4], [0], [3])))
 
 
 @pytest.mark.parametrize("series", ["四、十、四", "4、10、04", "０４，１０，０４"])

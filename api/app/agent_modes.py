@@ -28,7 +28,7 @@ class Mode:
         return self.prompt_tokens * PROMPT_RATE + self.output_tokens * COMPLETION_RATE
 
 
-# A second step requires an explicit tool task, never a retry after failure.
+# A second step requires a tool task or explicit permission to correct a plan.
 MODES: dict[AgentMode, Mode] = {
     "quick": Mode(4096, 1024, 30, False, 1, 100_000),
     "smart": Mode(8192, 2048, 30, False, 2, 100_000),

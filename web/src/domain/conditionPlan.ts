@@ -12,9 +12,32 @@ import { validSolveSpec } from './solveCheck'
 import { solveIntent } from './solveIntent'
 
 type Plan = components['schemas']['PlanReply']
-export type Interpretation = Pick<Plan, 'evidence' | 'periods'>
+type RepairReason = NonNullable<Plan['repair_reason']>
+export type Interpretation = Pick<Plan, 'evidence' | 'periods'> & { corrected?: RepairReason }
 type Context = { history: readonly Draw[]; all: readonly Draw[]; draft: Draft; previousCode: string | null }
 export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。请检查注数、期数和各项要求。'
+
+// Never render provider text or attach it to the next request. This vocabulary
+// describes the first check only, even when the second check failed elsewhere.
+const repairHints: Record<RepairReason, string> = {
+  schema: '首次未能整理成完整条件。请逐条核对必须满足和尽量满足的要求。',
+  scope: '首次未能核实选号范围。请分别写明注数和期数。',
+  target: '首次未能确定条件对应的注序。请写明每条要求适用于哪几注。',
+  evidence: '首次有条件无法对应原话。请在同一句里写明对象和要求。',
+  ball: '首次未能核实球色和球号。请写明红球或蓝球、保留或排除及具体号码。',
+  measure: '首次未能核实数值要求。请检查奇偶、大小、蓝球顺序、和值和跨度。',
+  conflict: '条件有冲突。请核对每注与整组的必选要求，尤其是必须保留和排除的号码。',
+}
+
+export const repairFocus: Record<RepairReason, string> = {
+  schema: '每条要求是必须满足还是尽量满足',
+  scope: '生成注数和参考的开奖期数',
+  target: '注序和每条条件适用的范围',
+  evidence: '每条条件与原话是否一致',
+  ball: '球色和球号，以及哪些要保留、哪些要排除',
+  measure: '奇偶、大小、蓝球顺序、和值和跨度',
+  conflict: '每注和整组的必选要求',
+}
 
 export function planProblem(message: string) {
   if (!message.trim()) return '请先输入新选号的要求，例如「两注，各留三个奇数，蓝球不要重样」。'
@@ -39,12 +62,31 @@ export function planRows(periods: number | null, { all, history }: Pick<Context,
   return history.some(d => d.resultState === 'verified' && hasResult(d)) ? history : '当前范围暂无已核实的开奖，请先调整期数。'
 }
 
-export function reviewPlan(message: string, reply: Plan, ctx: Context):
-  { instruction: Instruction; rows: readonly Draw[] } | string {
+export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = false) {
   const problem = planProblem(message)
   if (problem) return problem
-  if (!reply || !exactKeys(reply, ['request_id', 'status', 'spec', 'periods', 'evidence']) ||
-      !Array.isArray(reply.evidence)) return invalidPlan
+  const fields = ['request_id', 'status', 'spec', 'periods', 'evidence']
+  if (repair) fields.push('requests', 'repair_reason')
+  if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
+  if (!repair) return checkProposal(message, reply, ctx)
+
+  const { requests, repair_reason: reason } = reply
+  if ((requests !== 1 && requests !== 2) ||
+      (reason !== null && (typeof reason !== 'string' || !Object.hasOwn(repairHints, reason))) ||
+      (requests === 2 && (!reason || reason === 'conflict')) ||
+      (requests === 1 && reason && reply.status !== 'clarify')) return invalidPlan
+
+  const result = checkProposal(message, reply, ctx, reason ?? undefined)
+  if (typeof result !== 'string') return result
+  const receipt = '已请求 DeepSeek ' + requests + ' 次。'
+  if (reason && reply.status !== 'ready' && result !== invalidPlan) {
+    return receipt + (requests === 2 ? '纠错后仍需你确认。' : '') + repairHints[reason] + '未生成号码。'
+  }
+  return receipt + (reason ? repairHints[reason] : '') + result
+}
+
+function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: RepairReason):
+  { instruction: Instruction; rows: readonly Draw[] } | string {
   const { spec, evidence, periods, status } = reply
   if (status !== 'ready') {
     if (spec !== null || periods !== null || evidence.length) return invalidPlan
@@ -75,6 +117,7 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context):
   // solver must still be approved and its receipt independently verified.
   return { rows, instruction: {
     action: 'ask', label: message, draft: { ...ctx.draft, pick: ctx.draft.locked }, localOnly: true,
-    ...(spec.count > 1 && { count: spec.count }), solve: { spec, previous, interpretation: { evidence, periods } },
+    ...(spec.count > 1 && { count: spec.count }),
+    solve: { spec, previous, interpretation: { evidence, periods, ...(corrected && { corrected }) } },
   } }
 }

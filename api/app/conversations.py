@@ -2,10 +2,11 @@
 
 from threading import Lock
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, FastAPI, Query, Request
+from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from .account_rollout import AccountRoute
@@ -14,7 +15,7 @@ from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .conversation_models import (BatchRevision, BatchRevisionReply, ConversationDeleted, ConversationDetail, ConversationInput,
                                   ConversationList, ConversationReply, StopReceipt)
 from .conversation_store import ConversationStore
-from .intent_plan import PlanInput, PlanResult
+from .intent_plan import PlanInput, PlanResult, RepairReason
 from .plan_identity import TemporaryVersions, expired
 from .preference_models import apply_preferences
 from .preferences import PreferenceStore, add_preference_routes
@@ -28,6 +29,8 @@ PREFIX = "/api/v1/me/conversations"
 
 class PlanReply(PlanResult):
     request_id: UUID
+    requests: Literal[1, 2] = Field(default_factory=lambda: 1)
+    repair_reason: RepairReason | None = None
 
 
 class StopSignals:
@@ -89,6 +92,7 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         return StopReceipt(request_id=request.state.request_id, accepted=True)
 
     @router.post("/plan", operation_id="planConditions", summary="仅解析本次选号条件，待确认后在本机求解，不写会话",
+                 response_model_exclude_unset=True,
                  responses={s: {"model": AuthFailure} for s in (400, 429, 502, 504)})
     async def plan(request: Request, body: PlanInput, x_csrf_token: CsrfHeader,
                    idempotency_key: Key) -> PlanReply:
@@ -104,8 +108,10 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
                 return False
             return current.user == history.user and not stops.stopped(owner, idempotency_key)
 
-        preview = await service.plan(request, body, history.subject(), idempotency_key, permitted)
-        return PlanReply(request_id=request.state.request_id, **preview.model_dump())
+        preview, check = await service.plan(request, body, history.subject(), idempotency_key, permitted)
+        # The caller cannot supply the receipt and the model never sees it.
+        receipt = dict(requests=check.requests, repair_reason=check.repair_reason) if body.repair_consent else {}
+        return PlanReply(request_id=request.state.request_id, **preview.model_dump(), **receipt)
 
     @router.post("/revise", operation_id="reviseBatch", summary="从当前普通会话的多注方案追加本机修改或恢复版本")
     def revise(request: Request, body: BatchRevision, x_csrf_token: CsrfHeader) -> BatchRevisionReply:

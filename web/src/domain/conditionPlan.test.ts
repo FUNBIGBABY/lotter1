@@ -36,6 +36,56 @@ const message = '参照最近十七期，帮着凑两注，蓝球别撞车，第
 const example = ready([rule('distinct_blue', []), rule('keep_red', [11], 2, true)],
   ['蓝球别撞车', '第二注最好多放一个红球11'], 2, 17)
 
+it('纠错授权只属于当次请求，首次通过也必须核实实际次数', () => {
+  const first: Reply = { ...example, requests: 1, repair_reason: null }
+  const fixed: Reply = { ...example, requests: 2, repair_reason: 'target' }
+  expect(reviewPlan(message, first, ctx, true)).toEqual(reviewPlan(message, example, ctx))
+  expect(reviewPlan(message, fixed, ctx, true)).toMatchObject({ instruction: {
+    localOnly: true, solve: { spec: example.spec, interpretation: { corrected: 'target' } },
+  } })
+  for (const reply of [first, fixed]) expect(reviewPlan(message, reply, ctx)).toBe(invalidPlan)
+  for (const data of [
+    {}, { requests: 2 }, { repair_reason: null }, { requests: 1, repair_reason: 'scope' },
+    { requests: 2, repair_reason: null }, { requests: 2, repair_reason: 'conflict' },
+    { requests: 1, repair_reason: undefined }, { requests: 2, repair_reason: '__proto__' },
+    { requests: 2, repair_reason: ['schema'] }, { requests: '2', repair_reason: 'evidence' },
+    { requests: 3, repair_reason: 'scope' }, { requests: 2, repair_reason: 'ball', extra: true },
+  ]) expect(reviewPlan(message, { ...example, ...data } as Reply, ctx, true)).toBe(invalidPlan)
+})
+
+it.each(['schema', 'target', 'scope', 'ball', 'measure', 'evidence'] as const)(
+  '第二次收到 %s 纠错回执后仍须独立核对条件，澄清和拒绝不会生成号码', reason => {
+    const fixed: Reply = { ...example, requests: 2, repair_reason: reason }
+    const check = (change: Partial<Reply>) => reviewPlan(message, { ...fixed, ...change }, ctx, true)
+    expect(check({})).toMatchObject({ instruction: { solve: { interpretation: { corrected: reason } } } })
+    for (const bad of [
+      { ...fixed, periods: 9 }, { ...fixed, evidence: ['伪造原话', '不应出现的内容'] },
+      { ...fixed, spec: { count: 2, rules: [rule('distinct_blue', []), rule('keep_red', [11], 1, true)] } },
+    ]) {
+      const notice = check(bad)
+      expect(notice).toContain(invalidPlan)
+      expect(notice).toContain('DeepSeek 2 次')
+      expect(notice).not.toContain('不应出现的内容')
+    }
+    for (const status of ['clarify', 'unsupported'] as const) {
+      const notice = check({ status, spec: null, periods: null, evidence: [] })
+      expect(notice).toContain('DeepSeek 2 次')
+      expect(notice).toContain('未生成号码')
+      expect(notice).not.toContain('已纠错')
+      if (reason === 'measure') expect(notice).toContain('奇偶、大小')
+    }
+  })
+
+it('授权纠错后如遇明确冲突，首次即可停止并提示核对', () => {
+  const reply: Reply = { ...example, requests: 1, repair_reason: 'conflict', status: 'clarify',
+    spec: null, periods: null, evidence: [] }
+  const notice = reviewPlan(message, reply, ctx, true)
+  expect(notice).toContain('DeepSeek 1 次')
+  expect(notice).toContain('条件有冲突')
+  expect(notice).toContain('未生成号码')
+  expect(reviewPlan(message, { ...reply, requests: 2 }, ctx, true)).toBe(invalidPlan)
+})
+
 it('口语不需要本机先完整读懂才能预览，求解端只能收到确认的条件', () => {
   const draft = createHistory({ reds: [3], blue: 5 }).present
   const result = reviewPlan(message, example, { ...ctx, draft })
@@ -205,7 +255,8 @@ it.each([
   for (const target of [0, 1, 3]) expect(check([good[0], { ...good[1], target }, good[2]])).toBe(invalidPlan)
 })
 
-it.each(['前面两注', '除了第3注外其余每注', '除了第三注以外，另外每注', '除去末份以外，剩下两份', '第三份除外，其他的'])(
+it.each(['前面两注', '除了第3注外其余每注', '除了第三注以外，另外每注', '除去末份以外，剩下两份', '第三份除外，其他的',
+  '第三份以外', '最后一份之外'])(
   '子集和补集均不能扩成每注 · %s', subject => {
     const text = subject + '蓝球固定07'
     const prompt = '请来三份，' + text

@@ -153,6 +153,36 @@ def test_each_step_has_one_authorization_and_a_stable_mode(monkeypatch):
     assert meter.snapshot()["spending"]["day_estimated"] == 60
 
 
+def test_correction_requires_its_own_settled_failure_and_can_be_reserved_once():
+    meter = PersonalBudget()
+    first = send(meter, mode="smart")
+    other = send(meter, task="other", mode="smart")
+    repair = dict(task_id="first", mode="smart", step=2, correction_after=first)
+    with pytest.raises(BudgetError):  # Pending is not permission.
+        meter.reserve(**repair)
+    for ticket in (first, other):
+        meter.settle(ticket, status="failed", prompt_tokens=200, completion_tokens=40)
+    for invalid in [dict(correction_after=None), dict(correction_after=other), dict(correction_after=True),
+                    dict(task_id="other"), dict(mode="deep"), dict(mode="quick"), dict(step=1)]:
+        with pytest.raises(BudgetError):
+            meter.reserve(**(repair | invalid))
+    correction = meter.reserve(**repair)
+    meter.release(correction)
+    with pytest.raises(BudgetError):
+        meter.reserve(**repair)
+    assert meter.snapshot()["attempts"] == 2
+
+
+@pytest.mark.parametrize("status", ["success", "rejected"])
+def test_correction_never_replaces_an_ordinary_follow_up(status):
+    meter = PersonalBudget()
+    ticket = send(meter, mode="smart")
+    tokens = 0 if status == "rejected" else 2
+    meter.settle(ticket, status=status, prompt_tokens=tokens, completion_tokens=tokens)
+    with pytest.raises(BudgetError):
+        meter.reserve(task_id="first", mode="smart", step=2, correction_after=ticket)
+
+
 def test_overrun_stays_visible_and_blocks_future_spending():
     meter = PersonalBudget()
     meter.settle(send(meter), prompt_tokens=100, completion_tokens=1025, status="failed")

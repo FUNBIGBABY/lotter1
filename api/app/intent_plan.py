@@ -1,4 +1,4 @@
-"""One read-only interpretation of the current utterance, before solver consent."""
+"""Read-only interpretation of the current utterance, before solver consent."""
 
 import re
 import unicodedata
@@ -11,7 +11,7 @@ from .agent_modes import AgentMode
 from .assistant_text import validate_question
 from .models import Model
 from .plan_sources import (ball_values, bound_excerpt, clauses, matching_units, measures_match,
-                           ordered_blues, scope, targets_match)
+                           ordered_blues, scope, targets_match, undecided, unsupported_relation)
 from .solve_models import RuleKind, SolveRule, SolveSpec
 from .ticket_solver import SolveError, check_static_constraints
 
@@ -29,6 +29,8 @@ PLAN_PROMPT = (
     '先确定总份数count为1到5，未指定默认1。periods仅填指定的最近1到100期，未提填null，避上期不算期数。'
     '每条规则的targets是适用的注序数组，每注共用或整组关系写[0]，指定一注写其序号，部分注共用写这些序号如[1,3]。'
     '不同注可以对相同号码有相反要求，不得合并。分别指定不同号码或条件要逐注分条。共用和个别要求同时保留。'
+    '蓝球不分顺序时保留相同候选集合，如须各用一次再加distinct_blue，不能自定注序。'
+    '奇数个数等于6减偶数个数，小号个数等于6减大号个数。跨注比较和值或跨度无法表达。'
     'sources仅填clauses对应键的整数数组，逐条引用原话，注序和条件分散时须引用所有相关分句。代词还须引用先行片段。'
     '核对每条targets绑定的主体，不能填片段编号。不要填空数组。不同条可引用相同片段。'
     '仅明确可放宽的偏好soft为true。展开共1至40条，不增删条件，数值用整数，统计交给本机。'
@@ -76,6 +78,13 @@ class PlanInput(Model):
     agent_mode: AgentMode
     provider_consent: Literal["deepseek"]
     plan_consent: Literal[True]
+    repair_consent: bool = Field(default_factory=bool)
+
+    @model_validator(mode="after")
+    def repair_mode(self) -> Self:
+        if self.repair_consent and self.agent_mode == "quick":
+            raise ValueError("快速模式只允许一次请求")
+        return self
 
     @field_validator("plan_consent", mode="before")
     @classmethod
@@ -90,11 +99,21 @@ class PlanInput(Model):
         return validate_plan_question(value)
 
 
+RepairReason = Literal["schema", "scope", "target", "evidence", "ball", "measure", "conflict"]
+
+
 @dataclass(slots=True)
 class PlanCheck:
     """Last boundary reached, shared only within a single planning request."""
     stage: Literal["PLAN_ENVELOPE", "PLAN_SCHEMA", "PLAN_SCOPE", "PLAN_EVIDENCE", "PLAN_BALL",
                    "PLAN_TARGET", "PLAN_CONFLICT", "PLAN_MEASURE"] = "PLAN_ENVELOPE"
+    requests: int = 0
+    repair_reason: RepairReason | None = None
+    rejection: Literal["PROVIDER_AUTH", "PROVIDER_BALANCE"] | None = None
+    # A failed parse must not make a refusal, a conflicting request or a
+    # malformed provider envelope eligible for a second paid request.
+    correctable: bool = False
+    cited: frozenset[int] = field(default_factory=frozenset, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -103,6 +122,7 @@ class PlanContext:
     agent_mode: AgentMode
     task_id: str
     check: PlanCheck = field(default_factory=PlanCheck, compare=False)
+    repair_consent: bool = False
     action: ClassVar[str] = "ask"
 
 
@@ -147,10 +167,35 @@ class _Proposal(Model):
     rules: list[_Directive] = Field(max_length=40)
 
 
-def compile_plan(raw: object, question: str, check: PlanCheck) -> PlanResult | None:
+def _plain_proposal(raw: object) -> bool:
+    """No follow-up for injected actions, undeclared fields or arbitrary prose."""
+    return (isinstance(raw, dict) and raw.get("status") == "ready"
+            and raw.keys() <= _Proposal.model_fields.keys()
+            and isinstance(raw.get("rules"), list) and 0 < len(raw["rules"]) <= 40
+            and all(isinstance(r, dict) and r.keys() <= _Directive.model_fields.keys()
+                    for r in raw["rules"]))
+
+
+def _supported(question: str, check: PlanCheck) -> bool:
+    # A malformed proposal must not obscure an issue only the user can resolve.
+    line = unicodedata.normalize("NFKC", question)
+    if _OTHER_TASK.search("".join(line.split())) or undecided(question):
+        check.stage = "PLAN_SCOPE"
+    elif unsupported_relation(question):
+        check.stage = "PLAN_MEASURE"
+    else:
+        return True
+    check.correctable = False
+    return False
+
+
+def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources: bool = False) -> PlanResult | None:
     """Expand a whole proposal or reject it. No dropped targets or partial results."""
     check.stage = "PLAN_SCHEMA"
+    check.correctable = _plain_proposal(raw)
     try:
+        if check.correctable and not _supported(question, check):
+            return None
         proposal = _Proposal.model_validate(raw)
         if proposal.status != "ready":
             if proposal.count is not None or proposal.periods is not None or proposal.rules:
@@ -159,6 +204,11 @@ def compile_plan(raw: object, question: str, check: PlanCheck) -> PlanResult | N
         if proposal.count is None or not proposal.rules or sum(len(r.targets) for r in proposal.rules) > 40:
             return None
         parts = clauses(question)
+        # Protect already grounded clauses without pinning an erroneous
+        # reference. Retain indices only, never a copy of the first reply.
+        if check.cited and not check.cited.issubset(n for item in proposal.rules for n in item.sources):
+            check.stage = "PLAN_EVIDENCE"
+            return None
         rules, quotes = [], []
         for item in proposal.rules:
             check.stage = "PLAN_TARGET"
@@ -173,6 +223,12 @@ def compile_plan(raw: object, question: str, check: PlanCheck) -> PlanResult | N
                 check.stage = "PLAN_SCHEMA"
                 rules.append(SolveRule(target=target, kind=item.kind, values=item.values, soft=item.soft))
                 quotes.append(source)
+            if retain_sources and check.requests == 1 and len(item.sources) == 1:
+                check.stage = "PLAN_EVIDENCE"
+                fragment = scope(source, proposal.count)
+                if ((not fragment.targets or recipients <= fragment.targets)
+                        and (not numbers or ball_values(fragment).issuperset(numbers))):
+                    check.cited |= frozenset(item.sources)
         spec = SolveSpec(count=proposal.count, rules=rules)
         result = PlanResult(status="ready", spec=spec, periods=proposal.periods, evidence=quotes)
         return result if _grounded(result, question, check) else None
@@ -214,8 +270,7 @@ def _grounded(plan: PlanResult, question: str, check: PlanCheck) -> bool:
     if plan.spec is None:
         return True
     check.stage = "PLAN_SCOPE"
-    line = unicodedata.normalize("NFKC", question)
-    if _OTHER_TASK.search("".join(line.split())):
+    if not _supported(question, check):
         return False
     source = scope(question, plan.spec.count)
     if not matching_units(source.rest, plan.spec, plan.periods):
@@ -241,6 +296,7 @@ def _grounded(plan: PlanResult, question: str, check: PlanCheck) -> bool:
     try:
         check_static_constraints(plan.spec)
     except SolveError:
+        check.correctable = False
         return False
     return True
 

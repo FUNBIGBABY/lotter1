@@ -18,7 +18,7 @@ from .assistant_models import (RECHECK_NOTICE, SuggestionInput, SuggestionResult
 from .assistant_quota import QuotaService, unavailable
 from .assistant_references import ReplySigner
 from .assistant_runtime import AssistantRuntime, Unbilled
-from .intent_plan import PlanContext, PlanInput, PlanResult, checked_plan
+from .intent_plan import PlanCheck, PlanContext, PlanInput, PlanResult, checked_plan
 from .models import Failure, Model, Source
 from .service import ApiError, View
 
@@ -165,7 +165,7 @@ class AssistantService:
                 raise unavailable()
 
     async def plan(self, request: Request, data: PlanInput, subject: bytes, idempotency_key: str,
-                   permitted: Callable[[], bool]) -> PlanResult:
+                   permitted: Callable[[], bool]) -> tuple[PlanResult, PlanCheck]:
         from .agent_modes import disconnected
 
         key = _request_key(request, idempotency_key)
@@ -187,7 +187,8 @@ class AssistantService:
         await check()
         async with self._metered(subject, key) as attempt:
             await check()
-            context = PlanContext(message=data.message, agent_mode=data.agent_mode, task_id=idempotency_key)
+            context = PlanContext(message=data.message, agent_mode=data.agent_mode, task_id=idempotency_key,
+                                  repair_consent=data.repair_consent)
             token = disconnected.set(stopped)
             try:
                 attempt.dispatch()
@@ -196,6 +197,10 @@ class AssistantService:
                 disconnected.reset(token)
             attempt.received(self.meter.policy.charge_units)
             await check()
+            if context.check.rejection:
+                error = ApiError(503, "ASSISTANT_UNAVAILABLE", "纠错请求未获接受，首次理解可能已计费")
+                error.report_reason = context.check.rejection
+                raise error
             result = checked_plan(raw, data.message, context.check)
             if result is None:
                 error = ApiError(502, "INVALID_SUGGESTION", "条件解析未通过核验，请核对原文")
@@ -206,7 +211,7 @@ class AssistantService:
         except Exception:
             await run_in_threadpool(self.meter.withhold, subject, key)
             raise
-        return result
+        return result, context.check
 
     @asynccontextmanager
     async def suggest(self, request: Request, data: SuggestionInput, subject: bytes,

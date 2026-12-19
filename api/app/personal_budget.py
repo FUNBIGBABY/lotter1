@@ -110,11 +110,15 @@ class PersonalBudget(DeepSeekBudget):
         with self._transaction(write=True) as db:
             return self._report(db, self._today())
 
-    def reserve(self, *, task_id: str, mode: str, step: int = 1) -> int:
+    def reserve(self, *, task_id: str, mode: str, step: int = 1, correction_after: int | None = None) -> int:
         if (type(task_id) is not str or not 1 <= len(task_id) <= 128 or not task_id.isascii()
                 or type(mode) is not str or mode not in MODES or type(step) is not int
                 or not 1 <= step <= MODES[mode].max_calls):
             raise BudgetError("BUDGET_EXHAUSTED")
+        if correction_after is not None:
+            _ticket(correction_after)
+            if step != 2:
+                raise BudgetError("BUDGET_EXHAUSTED")
         task = sha256(task_id.encode("ascii")).digest()
         config = MODES[mode]
         with self._transaction(write=True) as db:
@@ -122,13 +126,16 @@ class PersonalBudget(DeepSeekBudget):
             report = self._report(db, today)
             if not report["can_reserve"] or _available(report) < config.reserve_micro_cny:
                 raise BudgetError("BUDGET_EXHAUSTED")
-            # A step is single-use, even after cancellation. Never automatically
-            # retry an unsuccessful or uncertain call, or switch modes mid-task.
+            # A tool follow-up requires success. A consented plan correction
+            # instead binds to the exact settled failure from this request.
+            # Neither path can reuse a step or follow an uncertain dispatch.
             prior = db.execute("""
-                SELECT step, mode, status, cost
+                SELECT step, mode, status, cost, ticket
                 FROM personal_receipts WHERE task=? ORDER BY step
             """, (task,)).fetchall()
-            if len(prior) != step - 1 or any(row[:3] != (i, mode, "success") for i, row in enumerate(prior, 1)):
+            expected = "failed" if correction_after is not None else "success"
+            if (len(prior) != step - 1 or any(row[:3] != (i, mode, expected) for i, row in enumerate(prior, 1))
+                    or correction_after is not None and prior[0][4] != correction_after):
                 raise BudgetError("BUDGET_EXHAUSTED")
             if sum(row[3] for row in prior) + config.reserve_micro_cny > config.task_micro_cny:
                 raise BudgetError("BUDGET_EXHAUSTED")

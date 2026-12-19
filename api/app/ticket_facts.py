@@ -97,6 +97,7 @@ _PAIR = re.compile(
 )
 _ZONES = re.compile(rf"(?:[三3]区[均都各]|每个?区[均都各]?)(?:要求|要)?(?:取|选|有|来|分配)?({_NUM})(?!\d|[:比/])")
 _ALL = re.compile(r"(?:红球(?:要求|要|必须)?(?:都|全|全部)|^全)(?:要|是|选|为|取)?([奇偶单双大小])")
+_NONE = re.compile(r"(?:红球)?[一1][个颗枚]([奇偶单双大小])[数号]?(?:也|都)不(?:要|留|选|取|用|带)")
 _BLUE = re.compile(rf"蓝球{_SET}([奇偶单双])(?:数|号)?")
 _RANGE = re.compile(
     r"(和值|跨度)的?(?:范围|区间)?(?:必须|要求|要)?(?:控制|保持|限制|限定|固定)?(?:在|介于|从|是|为|等于|:|=)?"
@@ -112,6 +113,19 @@ def _number(value: str) -> int:
 def _check(ok: bool) -> None:
     if not ok:
         raise ValueError("候选与指定的选号条件不符")
+
+
+def red_partitions(clause: str) -> list[tuple[str, int]]:
+    """Normalize explicit complementary counts to the solver's odd/small axes."""
+    if _SOFT.search(clause) or _DISCUSSION.search(clause) or _NEGATED.search(_NONE.sub("", clause)):
+        return []
+    counts = [(label, 6) for label in _ALL.findall(clause)]
+    counts.extend((label, 0) for label in _NONE.findall(clause))
+    for a, left, b, right in _PAIR.findall(clause):
+        if left + right in ("奇偶", "偶奇", "单双", "双单", "大小", "小大"):
+            counts.extend(((left, _number(a)), (right, _number(b))))
+    return [("small" if label in "大小" else "odd", n if label in "奇单小" else 6 - n)
+            for label, n in counts]
 
 
 def validate_batch_request(question: str, tickets: list["Candidate"], stats: "DrawFrequencies") -> None:

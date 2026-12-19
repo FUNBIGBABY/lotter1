@@ -41,21 +41,33 @@ async function exercise(mobile) {
   const review = dialog(page, '确认选号条件')
   const notice = chat.locator('.chat-notice')
   const field = chat.getByRole('textbox', { name: '输入选号指令' })
+  const repair = consent.getByTestId('plan-repair')
+  const mode = chat.getByLabel('回答模式')
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
-  const screenshot = 'test-results/ai14-' + engine + (mobile ? '-mobile' : '-desktop')
+  const screenshot = 'test-results/ai15-' + engine + (mobile ? '-mobile' : '-desktop')
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
   }
-  async function confirm(text) {
+  async function confirm(text, allowRepair = false) {
     await open(text)
     await expect(consent).toContainText('最多请求 1 次')
     await expect(consent.locator('.provider-question')).toHaveText(text)
+    await expect(repair).not.toBeChecked()
+    if (allowRepair) {
+      await repair.check()
+      await expect(consent).toContainText('最多请求 2 次')
+      await expect(consent).toContainText('¥0.065536')
+      expect(await consent.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url() === origin + path + 'plan'),
       button(consent, '确认理解条件').click(),
     ])
-    expect(plans.at(-1)).toEqual({ message: text, provider_consent: 'deepseek', plan_consent: true, agent_mode: 'smart' })
+    expect(plans.at(-1)).toEqual({
+      message: text, provider_consent: 'deepseek', plan_consent: true, agent_mode: 'smart',
+      ...(allowRepair && { repair_consent: true }),
+    })
     return response.json()
   }
 
@@ -77,7 +89,23 @@ async function exercise(mobile) {
     await open('仅在本机，帮我选三注')
     await expect(notice).toContainText('留在本机')
     await expect(consent).not.toBeVisible()
+    await mode.selectOption('quick')
     await open(prompt)
+    await expect(consent).toContainText('最多请求 1 次')
+    await expect(repair).toHaveCount(0)
+    await button(consent, '取消').click()
+    await mode.selectOption('deep')
+    await open(prompt)
+    await expect(repair).not.toBeChecked()
+    await repair.check()
+    await expect(consent).toContainText('最多请求 2 次')
+    await expect(consent).toContainText('¥0.114688')
+    await button(consent, '取消').click()
+    await mode.selectOption('smart')
+    await open(prompt)
+    await expect(repair).not.toBeChecked()
+    await repair.check()
+    await page.screenshot({ path: screenshot + '-consent.png' })
     await button(consent, '取消').click()
     expect(plans).toHaveLength(0)
     await expect(field).toHaveValue(prompt)
@@ -98,6 +126,8 @@ async function exercise(mobile) {
     await expect(field).toHaveValue(prompt)
     expect(runs).toHaveLength(0)
     const plan = await confirm(prompt)
+    expect(plan).not.toHaveProperty('requests')
+    expect(plan).not.toHaveProperty('repair_reason')
     await expect(review.getByTestId('plan-by-ticket')).toHaveCount(0)
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url() === origin + path + 'suggest'),
@@ -200,6 +230,70 @@ async function exercise(mobile) {
     await expect(restored.locator('.solve-values')).toHaveText(['第 1 注 · 含红 18', '第 2 注 · 均未选入'])
     expect(runs).toHaveLength(2)
     expect(plans).toHaveLength(7)
+
+    // Opt-in is per question. A good first answer needs no second request.
+    expect(await confirm(prompt, true)).toMatchObject({ status: 'ready', requests: 1, repair_reason: null })
+    await expect(review).toContainText('DeepSeek 1 次')
+    await expect(review).not.toContainText('已纠错')
+    await button(review, '取消').click()
+
+    // The second failed interpretation cannot lead to a third request,
+    // partially applied rules, another local generation, or a saved turn.
+    const unresolved = '配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。'
+    expect(await confirm(unresolved, true)).toMatchObject({
+      status: 'clarify', spec: null, periods: null, evidence: [], requests: 2, repair_reason: 'target',
+    })
+    for (const text of ['DeepSeek 2 次', '注序', '未生成号码']) await expect(notice).toContainText(text)
+    await expect(field).toHaveValue(unresolved)
+    await expect(review).not.toBeVisible()
+    await expect(chat.getByTestId('solve-evidence')).toHaveCount(2)
+    expect(runs).toHaveLength(2)
+    await page.screenshot({ path: screenshot + '-clarify.png' })
+
+    const corrected = '配两注，第一注保留红球27，第二注排除红球27，蓝球各不相同。'
+    const proposal = await confirm(corrected, true)
+    const correctedSpec = { count: 2, rules: [
+      { kind: 'keep_red', target: 1, values: [27], soft: false },
+      { kind: 'avoid_red', target: 2, values: [27], soft: false },
+      { kind: 'distinct_blue', target: 0, values: [], soft: false },
+    ] }
+    expect(proposal).toMatchObject({ status: 'ready', requests: 2, repair_reason: 'target', spec: correctedSpec })
+    for (const text of ['DeepSeek 2 次', '已纠错', '注序']) await expect(review).toContainText(text)
+    await expect(lines).toContainText(['第 1 注 · 保留红球 27', '第 2 注 · 排除红球 27', '整组 · 蓝球各不相同'])
+    await expect(review.getByRole('checkbox')).toHaveCount(0)
+    expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await page.screenshot({ path: screenshot + '-corrected.png' })
+    expect(runs).toHaveLength(2)
+    const [localResponse] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + path + 'suggest'),
+      button(review, '本机生成').click(),
+    ])
+    const { result: localResult } = await localResponse.json()
+    expect(localResult.solve_result).toMatchObject({ spec: correctedSpec, requests: 0, met: [true, true, true] })
+    expect(localResult.candidates[0].reds).toContain(27)
+    expect(localResult.candidates[1].reds).not.toContain(27)
+    expect(localResult.candidates[0].blue).not.toBe(localResult.candidates[1].blue)
+    await expect(chat.getByTestId('solve-evidence')).toHaveCount(3)
+    await checkOrder(localResult.candidates)
+    expect(runs[2].suggestion).toMatchObject({ solve_spec: correctedSpec, message: '' })
+    for (const key of ['provider_consent', 'agent_mode', 'plan_consent', 'repair_consent', 'repair_reason', 'evidence']) {
+      expect(runs[2].suggestion).not.toHaveProperty(key)
+    }
+    await button(chat, '会话历史').click()
+    const [updated] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + path + conversation.id),
+      button(dialog(page, '会话历史'), '继续对话第1项').click(),
+    ])
+    const history = await updated.json()
+    expect(history.turns).toHaveLength(3)
+    expect(history.turns.at(-1).result.solve_result.spec).toEqual(correctedSpec)
+    expect(history.turns.at(-1).suggestion.message).toBe('')
+    for (const text of [corrected, unresolved, ...proposal.evidence, 'repair_reason', 'repair_consent']) {
+      expect(JSON.stringify(history)).not.toContain(text)
+    }
+    await checkOrder(localResult.candidates)
+    expect(plans).toHaveLength(10)
+    expect(runs).toHaveLength(3)
     expect(errors).toEqual([])
   } catch (error) {
     await page.screenshot({ path: screenshot + '-failure.png' })
@@ -212,7 +306,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13/14 isolated interpretation, scope checks, local solution, history and viewport passed')
+  console.log(engine + ' AI13–15 consent, scope, correction, clarification, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }

@@ -86,7 +86,9 @@ class TemporaryGrants:
             if remaining <= 0:
                 del self._active[key]
                 raise invalid()
-            return grant.version, remaining
+            # Adding the lifetime and subtracting the same coarse clock tick
+            # can round just above the limit. Never change the stored expiry.
+            return grant.version, min(LIFETIME, remaining)
 
     def revoke(self, key: UUID, owner: bytes) -> None:
         with self._lock:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from .assistant_text import _count
 from .solve_models import SolveSpec
+from .ticket_facts import red_partitions
 
 # Keep the original text recoverable byte for byte. A comma inside a number
 # list belongs with that list. Never discard user text at a split.
@@ -21,8 +22,10 @@ _INDEX = re.compile(rf"第({_POS}(?:(?:、|,|和|与|及|到|至|-|~)第?{_POS})
 _EDGE_INDEX = re.compile(
     rf"((?:最开头|最后|前|后|中间|头尾|首尾)(?:面)?的?{_POS}|(?:头尾|首尾|首|头|末|最后|中间)(?:那?[一1]|那)?){_TICKET}"
 )
-_REMAINING = re.compile(rf"(?:其余|其他|剩下|剩余)(?:的)?({_POS})?{_TICKET}")
-_EXCEPTION = re.compile(rf"除(?:了|去)?(第[^；;。！？!?\n]{{1,32}}?{_TICKET})(?:以|之)?外")
+_REMAINING = re.compile(rf"(?:其余|其[他它]|剩下|剩余|还剩)(?:未点名|没有点名)?[的那]?({_POS})?{_TICKET}")
+_EXCEPTION = re.compile(
+    rf"(?P<prefix>除[了去]?)?(?P<subject>{_INDEX.pattern}|{_EDGE_INDEX.pattern})(?(prefix)[以之]?|[以之除])外"
+)
 _PENDING = re.compile(
     rf"(?:哪|第几){_TICKET}.{{0,16}}(?:再|没|未|待|还|稍后|之后|确定|决定)"
     rf"|(?:待定|未定|没[有想]?定|没想好|先不定|先别定|稍后[再]?定|等我确认)"
@@ -111,7 +114,7 @@ def scope(line: str, count: int, *, exceptions: bool = True) -> Scope:
         return " "
 
     def complement(match: re.Match) -> str:
-        excluded = scope(match[1], count, exceptions=False).targets
+        excluded = scope(match["subject"], count, exceptions=False).targets
         if not excluded or len(excluded) >= count:
             raise ValueError("invalid exception")
         targets.update(set(range(1, count + 1)) - excluded)
@@ -125,8 +128,24 @@ def scope(line: str, count: int, *, exceptions: bool = True) -> Scope:
     return Scope(frozenset(targets), rest)
 
 
+def explicit_positions(part: str) -> list[int]:
+    """Only absolute ordinals are independent of an untrusted proposal's size."""
+    text = _text(part)
+    if (not _INDEX.search(text) or _EDGE_INDEX.search(text) or _REMAINING.search(text)
+            or _EXCEPTION.search(text) or re.search(r"起|往后|开始|除外", text)):
+        return []
+    try:
+        return sorted(scope(text, 5).targets)
+    except ValueError:
+        return []
+
+
+def undecided(question: str) -> bool:
+    return bool(_PENDING.search(_text(question)))
+
+
 def matching_units(rest: str, spec: SolveSpec, periods: int | None) -> bool:
-    if _PENDING.search(rest):
+    if undecided(rest):
         return False
     period = count = None
     for match in _UNIT.finditer(rest):
@@ -192,6 +211,32 @@ _MEASURES = {
     "sum": re.compile(r"和值|总和|加起来|之和"),
 }
 _BOUNDS = re.compile(r"(?<!\d)(\d{1,3})(?:到|至|[-~—–])(\d{1,3})(?!\d|期)")
+_RELATION = re.compile(
+    r"(?:和值|总和|之和|跨度|极差)(?:均|要|需|都|各|互相|两两|彼此|依次|必须|还|按|严格|从|由|逐注){0,6}"
+    r"(?:不同|互?不相同|互异|不能重复|不重复|递[增减]|[升降]序|低到高|高到低|小到大|大到小)"
+)
+_FREE_ORDER = re.compile(r"(?:先后|次序|顺序|注序)(?:都)?(?:随意|随便|不拘|不限|无所谓|不讲究|不重要)|不分(?:先后|顺序)")
+
+
+def unsupported_relation(question: str) -> bool:
+    """Only blue distinctness and red overlap can relate separate tickets."""
+    return bool(_RELATION.search(_text(question)))
+
+
+def _partitions_match(spec: SolveSpec, question: str) -> bool:
+    # Use the original subjects, independently of which excerpts were cited.
+    assigned = scope(question, spec.count).targets
+    for part in clauses(question).values():
+        fragment = scope(part, spec.count)
+        line = fragment.rest.strip()
+        if "蓝" in line or (not fragment.targets and spec.count > 1 and assigned and not _SHARED.search(line)):
+            continue
+        for kind, value in red_partitions(line):
+            for target in fragment.targets or range(1, spec.count + 1):
+                if not any(r.kind == kind and r.target in (0, target) and r.values == [value] and not r.soft
+                           for r in spec.rules):
+                    return False
+    return True
 
 
 def ordered_blues(question: str, count: int) -> list[int] | None:
@@ -202,7 +247,7 @@ def ordered_blues(question: str, count: int) -> list[int] | None:
         if "蓝" not in sentence or not _ORDERED.search(sentence):
             continue
         body = scope(sentence, count)
-        if body.targets or "红" in body.rest or re.search(r"随意|不限|任意|打乱|无所谓|不分|任选", body.rest):
+        if body.targets or "红" in body.rest or _FREE_ORDER.search(body.rest) or re.search(r"随意|不限|任意|打乱|无所谓|不分|任选", body.rest):
             continue
         values = list(_LIST.finditer(body.rest))
         if len(values) == 1:
@@ -214,10 +259,17 @@ def ordered_blues(question: str, count: int) -> list[int] | None:
 
 def measures_match(spec: SolveSpec, question: str, blues: list[int] | None) -> bool:
     """A list of values is not a parity. Endpoints need a matching measurement."""
+    if not _partitions_match(spec, question):
+        return False
     if blues and not all(any(r.kind == "keep_blue" and r.target in (0, i) and r.values == [n]
                              for r in spec.rules) for i, n in enumerate(blues, 1)):
         return False
     text = _text(question)
+    # A free choice from a pool must not turn into a fixed assignment.
+    if spec.count > 1 and "蓝" in text and _FREE_ORDER.search(text) and not scope(text, spec.count).targets:
+        pools = {frozenset(r.values) for r in spec.rules if r.kind == "keep_blue"}
+        if len(pools) > 1:
+            return False
     measures = [name for name, pattern in _MEASURES.items() if pattern.search(text)]
     if len(measures) != 1 or not _BOUNDS.search(text):
         return True

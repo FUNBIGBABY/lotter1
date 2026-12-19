@@ -93,10 +93,16 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     assert [m["role"] for m in payload["messages"]] == ["system", "user"] and "tools" not in payload
     user = json.loads(payload["messages"][1]["content"])
-    assert set(user) == {"clauses"}
+    correction = "feedback" in user
+    assert set(user) == ({"clauses", "feedback"} if correction else {"clauses"})
     clauses = user["clauses"]
     assert list(clauses) == [str(i) for i in range(1, len(clauses) + 1)]
     question = "".join(clauses.values())
+    recoverable = "配两注，第一注保留红球27，第二注排除红球27，蓝球各不相同。"
+    unresolved = "配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。"
+    if correction:
+        assert question in (recoverable, unresolved)
+        assert user["feedback"]["reason"] == "target"
 
     def rule(kind, target, values, source):
         return dict(kind=kind, targets=[target], values=values, soft=False, sources=[source])
@@ -108,10 +114,13 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         # Grounded quote, but the interpreter lost an explicit requirement.
         proposal = dict(status="ready", count=1, rules=[rule("keep_red", 0, [8], 2)], periods=None)
     elif question in ("请给我两注，第一注保留红球18，第二注排除红球18，两注蓝球不同。",
-                      "请给我两注，第一注保留红球23，第二注排除红球23，两注蓝球不同。"):
+                      "请给我两注，第一注保留红球23，第二注排除红球23，两注蓝球不同。",
+                      recoverable, unresolved):
         # Swapping targets keeps all values and quotations valid, but assigns
-        # each condition to the wrong ticket. Only the first plan is eligible.
-        ball, keep, avoid = (18, 1, 2) if "18" in question else (23, 2, 1)
+        # each condition to the wrong ticket. One case improves only when
+        # the interpreter receives targeted feedback; the other never does.
+        ball = int(clauses["2"].split("红球")[1][:2])
+        keep, avoid = (1, 2) if ball == 18 or (question == recoverable and correction) else (2, 1)
         rules = [rule("keep_red", keep, [ball], 2), rule("avoid_red", avoid, [ball], 3),
                  rule("distinct_blue", 0, [], 4)]
         proposal = dict(status="ready", count=2, rules=rules, periods=None)
@@ -362,8 +371,11 @@ def main():
             if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
             elif args.interpret:
-                assert budget["attempts"] == 14 and budget["success"] == 10
-                assert budget["failed"] == 4 and budget["pending"] == budget["held_micro_cny"] == 0
+                # Per viewport: 7 legacy calls, 1 immediate success with
+                # permission, 1 repaired proposal and 1 failed correction.
+                assert budget["attempts"] == 24 and budget["success"] == 14
+                assert budget["failed"] == 10 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 24 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

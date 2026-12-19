@@ -19,6 +19,7 @@ from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
 from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, compile_plan, validate_plan_question
+from .plan_repair import CORRECTION_PROMPT, clarification, feedback
 from .plan_sources import clauses
 from .personal_budget import PersonalBudget
 from .service import ApiError
@@ -271,7 +272,8 @@ def _plan_reply(response: dict, context: PlanContext) -> PlanResult | None:
         text = msg["content"]
         if type(text) is not str or len(text.encode("utf-8")) > AGENT_REPLY_BYTES:
             return None
-        return compile_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check)
+        return compile_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check,
+                            retain_sources=context.repair_consent)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
@@ -283,12 +285,14 @@ class DeepSeekTransport:
         self._key = key
         self._budget = budget
 
-    async def _reserve(self, agent_mode: AgentMode | None, task_id: str | None, step: int) -> int:
+    async def _reserve(self, agent_mode: AgentMode | None, task_id: str | None, step: int,
+                       correction_after: int | None = None) -> int:
         try:
             if not isinstance(self._budget, PersonalBudget):
                 return await asyncio.to_thread(self._budget.reserve)
+            extra = {} if correction_after is None else {"correction_after": correction_after}
             pending = asyncio.create_task(asyncio.to_thread(self._budget.reserve, task_id=task_id,
-                                                            mode=agent_mode, step=step))
+                                                            mode=agent_mode, step=step, **extra))
             try:
                 ticket = await asyncio.shield(pending)
                 stopped = disconnected.get()
@@ -311,7 +315,7 @@ class DeepSeekTransport:
         raise Declined(report_reason=reason)
 
     async def _post(self, payload: bytes, agent_mode: AgentMode | None, task_id: str | None,
-                    step: int | None) -> tuple[int, int, dict]:
+                    step: int | None, correction_after: int | None = None) -> tuple[int, int, dict]:
         mode = MODES[agent_mode] if agent_mode else None
         response_limit = AGENT_RESPONSE_BYTES if mode else MAX_RESPONSE_BYTES
         headers = {"Authorization": "Bearer " + self._key, "Content-Type": "application/json",
@@ -319,7 +323,7 @@ class DeepSeekTransport:
         transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
         async with httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False,
                                      timeout=httpx.Timeout(mode.timeout_seconds if mode else 12, connect=4)) as client:
-            ticket = await self._reserve(agent_mode, task_id, step if step is not None else 1)
+            ticket = await self._reserve(agent_mode, task_id, step if step is not None else 1, correction_after)
             on_send = sent_step.get()
             if step is not None and on_send is not None:
                 on_send(step)
@@ -353,37 +357,78 @@ class DeepSeekTransport:
             raise Declined(report_reason="INPUT_LIMIT")
 
         ctx, payload = prepared
-        result, completion = await self._exchange(payload, agent_mode, task_id, max_output_tokens,
+        result, completion, _ = await self._exchange(payload, agent_mode, task_id, max_output_tokens,
                                                    lambda response: _validated(ctx, response))
         return ProviderReply(body=result if isinstance(result, (bytes, RejectedReply)) else b"", output_tokens=completion)
 
     async def interpret_plan(self, context: PlanContext) -> PlanResult | None:
-        """One consented, budgeted JSON response. No tools, previous turns or retries."""
-        mode, task_id = context.agent_mode, context.task_id
-        payload = None
+        """One interpretation and, only by explicit consent, one checked correction."""
+        mode, task_id, check = context.agent_mode, context.task_id, context.check
         try:
             if (not isinstance(self._budget, PersonalBudget) or type(mode) is not str or mode not in MODES
-                    or type(task_id) is not str or str(UUID(task_id, version=4)) != task_id):
+                    or type(task_id) is not str or str(UUID(task_id, version=4)) != task_id
+                    or type(context.repair_consent) is not bool or check.requests
+                    or (context.repair_consent and MODES[mode].max_calls < 2)):
                 raise ValueError
             question = validate_plan_question(context.message)
             config = MODES[mode]
-            body = _encode({
+            source = {"clauses": clauses(question)}
+        except (KeyError, TypeError, ValueError, RecursionError):
+            raise Declined(report_reason="INPUT_LIMIT") from None
+
+        def payload(hints: dict | None = None) -> bytes:
+            content = source if hints is None else {**source, "feedback": hints}
+            return _encode({
                 "model": MODEL, "thinking": {"type": "enabled" if config.thinking else "disabled"},
                 "max_tokens": config.output_tokens, "stream": False, "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": PLAN_PROMPT},
-                    {"role": "user", "content": _encode({"clauses": clauses(question)}).decode("utf-8")},
+                    {"role": "system", "content": PLAN_PROMPT + (CORRECTION_PROMPT if hints else "")},
+                    {"role": "user", "content": _encode(content).decode("utf-8")},
                 ],
             })
-            if len(body) + 128 <= config.prompt_tokens:
-                payload = body
-        except (KeyError, TypeError, ValueError, RecursionError):
-            pass
-        if payload is None:
+
+        def validate(response: dict):
+            check.stage = "PLAN_ENVELOPE"
+            check.correctable = False
+            return _plan_reply(response, context)
+
+        first = payload()
+        if len(first) + 128 > config.prompt_tokens:
             raise Declined(report_reason="INPUT_LIMIT")
-        result, _ = await self._exchange(payload, mode, task_id, config.output_tokens,
-                                         lambda response: _plan_reply(response, context), 1)
-        return result if isinstance(result, PlanResult) else None
+        check.requests = 1
+        result, _, ticket = await self._exchange(first, mode, task_id, config.output_tokens, validate, 1)
+        if isinstance(result, PlanResult):
+            return result
+        if not context.repair_consent or check.stage == "PLAN_ENVELOPE":
+            return None
+
+        # Only a settled, understood failure can reach here. No transport
+        # retries. The same request deadline and stop signal cover both calls.
+        hints = feedback(question, check)
+        if not hints:
+            return clarification()
+        second = payload(hints)
+        if len(second) + 128 > config.prompt_tokens:
+            return clarification()
+        stopped = disconnected.get()
+        if stopped is not None and await stopped():
+            return clarification()
+        check.requests = 2
+        check.stage = "PLAN_ENVELOPE"
+        try:
+            corrected, _, _ = await self._exchange(second, mode, task_id, config.output_tokens, validate, 2,
+                                                    correction_after=ticket)
+        except Declined as exc:
+            # Never label the whole task unbilled after a settled first step.
+            if exc.report_reason in ("REQUEST_STOPPED", "BUDGET_EXHAUSTED", "QUOTA_UNAVAILABLE"):
+                check.requests = 1
+                return clarification()
+            if exc.report_reason in ("PROVIDER_AUTH", "PROVIDER_BALANCE"):
+                check.rejection = exc.report_reason
+            return None
+        if isinstance(corrected, PlanResult):
+            return corrected
+        return None if check.stage == "PLAN_ENVELOPE" else clarification()
 
     async def agent_turn(self, *, messages: list[dict], tools: list[dict], mode: AgentMode,
                          task_id: str, step: int) -> AgentTurn:
@@ -409,7 +454,7 @@ class DeepSeekTransport:
             pass
         if payload is None:
             raise Declined(report_reason="INPUT_LIMIT")
-        turn, _ = await self._exchange(payload, mode, task_id, config.output_tokens,
+        turn, _, _ = await self._exchange(payload, mode, task_id, config.output_tokens,
                                        lambda response: parse_turn(response, allowed, config.thinking), step)
         if not isinstance(turn, AgentTurn):
             raise ValueError("模型工具响应未通过校验")
@@ -417,11 +462,12 @@ class DeepSeekTransport:
 
     async def _exchange(self, payload: bytes, agent_mode: AgentMode | None, task_id: str | None,
                         max_output_tokens: int, validate: Callable[[dict], bytes | RejectedReply | AgentTurn | PlanResult | None],
-                        step: int | None = None) -> tuple[bytes | RejectedReply | AgentTurn | PlanResult | None, int]:
+                        step: int | None = None, *, correction_after: int | None = None
+                        ) -> tuple[bytes | RejectedReply | AgentTurn | PlanResult | None, int, int]:
         mode = MODES[agent_mode] if agent_mode else None
         try:
             async with asyncio.timeout(mode.timeout_seconds if mode else 20):
-                ticket, status, response = await self._post(payload, agent_mode, task_id, step)
+                ticket, status, response = await self._post(payload, agent_mode, task_id, step, correction_after)
             if status in (401, 402):
                 await asyncio.to_thread(self._budget.settle, ticket, status="rejected",
                                         prompt_tokens=0, completion_tokens=0, cached_tokens=0)
@@ -433,7 +479,7 @@ class DeepSeekTransport:
                 result = validate(response) if valid_size else None
                 await asyncio.to_thread(self._budget.settle, ticket, status="success" if result else "failed",
                                         prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached)
-                return result, completion
+                return result, completion, ticket
         except (Declined, ApiError):
             raise
         except (TimeoutError, httpx.TimeoutException):

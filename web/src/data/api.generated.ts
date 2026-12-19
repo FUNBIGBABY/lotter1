@@ -1320,6 +1320,8 @@ export interface components {
              * @constant
              */
             provider_consent: "deepseek";
+            /** Repair Consent */
+            repair_consent?: boolean;
         };
         /** PlanReply */
         PlanReply: {
@@ -1327,11 +1329,18 @@ export interface components {
             evidence: string[];
             /** Periods */
             periods: number | null;
+            /** Repair Reason */
+            repair_reason?: ("schema" | "scope" | "target" | "evidence" | "ball" | "measure" | "conflict") | null;
             /**
              * Request Id
              * Format: uuid
              */
             request_id: string;
+            /**
+             * Requests
+             * @enum {integer}
+             */
+            requests?: 1 | 2;
             spec: components["schemas"]["SolveSpec"] | null;
             /**
              * Status

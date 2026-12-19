@@ -1,17 +1,20 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ListChecks } from 'lucide-react'
-import { preview, type AgentMode } from './agentBudget'
+import { canRepairPlan, preview, type AgentMode, type Spending } from './agentBudget'
 
 type Props = {
   message: string
   mode: AgentMode
+  spending?: Spending | null
   localAvailable: boolean
   onCancel: () => void
-  onConfirm: () => void
+  onConfirm: (repair: boolean) => void
 }
 
-export function PlanConsent({ message, mode, localAvailable, onCancel, onConfirm }: Props) {
+export function PlanConsent({ message, mode, spending, localAvailable, onCancel, onConfirm }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [repair, setRepair] = useState(false)
+  const allowed = canRepairPlan(mode, spending)
   useLayoutEffect(() => {
     const element = dialog.current!
     element.showModal()
@@ -29,12 +32,19 @@ export function PlanConsent({ message, mode, localAvailable, onCancel, onConfirm
       <p>只把这段话交给 DeepSeek，不附带聊天记录、试选、偏好、号码单或开奖数据。请先移除隐私信息。</p>
       <p>第 2 步会逐条列出条件和原话。你核对后，再由本机免费生成 1 至 5 注。</p>
       {localAvailable && <p className="provider-rules">本机也能识别这段要求。可取消后点发送键，免费预览条件。</p>}
-      <p className="provider-cost"><strong>{preview(mode)}</strong><br />
-        无法理解或超时也可能计费，不会自动重试。本次理解不写入会话。</p>
+      {mode !== 'quick' && <label className="provider-direct">
+        <input type="checkbox" data-testid="plan-repair" checked={repair} disabled={!allowed}
+          onChange={event => setRepair(event.target.checked)} />
+        <span>允许自动纠错一次（仅本次，另计费）{!allowed && ' · 剩余预算不足两次预留'}</span>
+      </label>}
+      <p className="provider-cost" aria-live="polite"><strong>{preview(mode, repair)}</strong><br />
+        {repair ? '首次整理未通过核验且可以纠错时，仅将本次原话和本机校验提示再发一次。' : '不会自动重试。'}
+        无法理解或超时也可能计费。本次理解不写入会话。</p>
     </div>
     <div className="provider-actions">
       <button type="button" className="secondary" onClick={onCancel}>取消</button>
-      <button type="button" className="primary" data-testid="plan-confirm" onClick={onConfirm}>确认理解条件</button>
+      <button type="button" className="primary" data-testid="plan-confirm" disabled={repair && !allowed}
+        onClick={() => onConfirm(repair)}>确认理解条件</button>
     </div>
   </dialog>
 }

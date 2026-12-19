@@ -9,6 +9,9 @@ import { budgetWarning, modes, preview, yuan, type AgentMode, type Spending } fr
 import { checkedQuota, providerError, quotaBlock, quotaLabel, requestSuggestion, type Quota, type Suggest } from './assistantTrialApi'
 import { openConversation, sendTurn } from './conversationApi'
 import { DeepSeekConsent } from './DeepSeekConsent'
+import { PlanConsent } from './PlanConsent'
+import { SolveConsent } from './SolveConsent'
+import { requestPlan } from './planApi'
 
 vi.hoisted(() => vi.stubEnv('MODE', 'live'))
 
@@ -59,6 +62,65 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock.mockReset())
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each(['quick', 'smart', 'deep'] as const)('理解条件 · %s 首次只授权一次，快速模式不提供纠错', mode => {
+  const prompt = (balance: Spending) => renderToStaticMarkup(createElement(PlanConsent, {
+    message: '来两注，蓝球都不同', mode, localAvailable: false, spending: balance,
+    onConfirm: vi.fn(), onCancel: vi.fn(),
+  }))
+  const html = prompt(spending)
+  expect(html).toContain(preview(mode))
+  expect(html.includes('data-testid="plan-repair"')).toBe(mode !== 'quick')
+  expect(html).not.toContain('checked')
+  if (mode !== 'quick') {
+    const monthly = (n: number) => ({ ...spending, month_remaining: n, month_estimated: spending.month_limit - n })
+    expect(prompt(monthly(modes[mode].reserve * 2 - 1))).toContain('disabled')
+    expect(prompt(monthly(modes[mode].reserve * 2))).not.toContain('disabled')
+    expect(preview(mode, true)).toContain('最多请求 2 次')
+    expect(preview(mode, true)).toContain(yuan(modes[mode].reserve * 2))
+  }
+})
+
+it.each([true, false])('纠错开关 %s 只改变当次理解授权，网页只发一次且不附带预算或对话', async repair => {
+  const message = '两注，蓝球不同'
+  fetchMock.mockResolvedValueOnce(response({}))
+  await requestPlan(csrf, message, 'smart', controller.signal, repair, spending)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const [path, options] = fetchMock.mock.calls[0]
+  expect(path).toBe('/api/v1/me/conversations/plan')
+  expect(JSON.parse(String(options?.body))).toEqual({
+    message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true,
+    ...(repair && { repair_consent: true }),
+  })
+})
+
+it('缺少两次预算、快速模式、非布尔授权和已停止均不启动纠错任务', async () => {
+  const submit = (mode: AgentMode, remaining?: Spending, repair = true, signal = controller.signal) =>
+    requestPlan(csrf, '两注，蓝球不同', mode, signal, repair, remaining)
+  await expect(submit('quick', spending)).rejects.toThrow()
+  await expect(submit('smart')).rejects.toThrow()
+  await expect(submit('smart', spending, 1 as unknown as boolean)).rejects.toThrow()
+  await expect(submit('deep', spending, true, AbortSignal.abort())).rejects.toThrow()
+  const day = modes.deep.reserve * 2 - 1
+  await expect(submit('deep', { ...spending, day_remaining: day, day_estimated: spending.day_limit - day })).rejects.toThrow()
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['target', '注序'], ['measure', '奇偶、大小'], ['schema', '必须满足'], ['scope', '开奖期数'],
+  ['ball', '球色和球号'], ['evidence', '与原话是否一致'],
+] as const)('纠错后的预览标明实际次数、核对重点 %s 和免费本机生成，不再提示重写', (corrected, focus) => {
+  const html = renderToStaticMarkup(createElement(SolveConsent, {
+    instruction: { action: 'ask', label: '两注，蓝球不同', draft: ctx.draft, localOnly: true, solve: {
+      spec: { count: 2, rules: [{ target: 0, kind: 'distinct_blue', values: [], soft: false }] },
+      interpretation: { corrected, evidence: ['蓝球不同'], periods: null },
+    } },
+    range: draw.code, verified: 1, ordinary: true, mode: 'smart', onConfirm: vi.fn(), onCancel: vi.fn(),
+  }))
+  for (const text of ['已请求 DeepSeek 2 次。已纠错，请重点核对', focus, '本机生成', '免费']) expect(html).toContain(text)
+  expect(html).not.toMatch(/首次|未能|请写明|编辑原话/)
+  expect(html).not.toContain('checkbox')
+})
 
 it.each(['quick', 'smart', 'deep'] as const)('工具预览 %s 显示最大发送范围、费用和次数，不能勾选直接发送', agentMode => {
   const html = renderToStaticMarkup(createElement(DeepSeekConsent, {

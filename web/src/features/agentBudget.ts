@@ -26,6 +26,12 @@ export function available(s: Spending) {
   return Math.min(s.day_remaining, s.month_remaining)
 }
 
+export function canRepairPlan(mode: AgentMode, spending?: Spending | null) {
+  if (mode === 'quick' || !spending || !validSpending(spending)) return false
+  const { reserve, task } = modes[mode]
+  return Math.min(task, available(spending)) >= reserve * 2
+}
+
 export function validSpending(s: Spending) {
   const fields: (keyof Spending)[] = [
     'day_limit', 'day_estimated', 'day_held', 'day_remaining', 'day_attempts',
