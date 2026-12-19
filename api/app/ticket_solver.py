@@ -222,9 +222,8 @@ def _disjoint_possible(remaining: list[_Slot], unavailable: int) -> bool:
                        and locked_sum + sum(free[:needed]) <= sum(s.high for s in remaining)))
 
 
-def _search(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous: Candidate | None,
-            rng: Random, budget: _Budget) -> list[Candidate]:
-    budget.step()
+def _domains(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous: Candidate | None,
+             rng: Random) -> tuple[list[_Slot], int, bool, bool]:
     cap = min((r.values[0] for r in rules if r.kind == "overlap"), default=6)
     distinct = any(r.kind == "distinct_blue" for r in rules)
     slots = [_domain(i, rules, ctx, previous, rng) for i in range(count)]
@@ -238,6 +237,22 @@ def _search(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous
             disjoint = False
     if distinct and _blues(slots, dict.fromkeys(range(count), 0), True) is None:
         raise SolveError("可选蓝球无法分配到各注且互不相同，请核对蓝球锁定、排除或互异要求。")
+
+    return slots, cap, distinct, disjoint
+
+
+def check_static_constraints(spec: SolveSpec) -> None:
+    """Check only contradictions provable without a draft, history or a search."""
+    rules = [r for r in spec.rules if not r.soft and r.kind not in ("frequency", "avoid_previous")]
+    empty = SuggestionContext(action="ask", variant=0, required_reds=(), required_blue=None,
+                              excluded_reds=(), excluded_blues=(), sample_size=0, red_counts=(), blue_counts=())
+    _domains(spec.count, rules, empty, None, Random(0))
+
+
+def _search(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous: Candidate | None,
+            rng: Random, budget: _Budget) -> list[Candidate]:
+    budget.step()
+    slots, cap, distinct, disjoint = _domains(count, rules, ctx, previous, rng)
 
     def size(slot: _Slot) -> int:
         return comb(slot.allowed.bit_count() - slot.locked.bit_count(), 6 - slot.locked.bit_count())

@@ -91,7 +91,9 @@ function balls(line: string): Part | string | undefined {
   return part(m, avoid ? blue ? 'avoid_blue' : 'avoid_red' : blue ? 'keep_blue' : 'keep_red', ...values)
 }
 
-function parsePart(line: string): Part | string | undefined {
+// Parse one constraint at the start. Callers must still check how much of
+// the clause was consumed before treating it as an independently known fact.
+export function parseSolveCondition(line: string): Part | string | undefined {
   if (/^[红蓝]球?(?:都|必须)?(?:别|不要|不能|不|避免|排除|避开)(?:和|跟|与)?上期/.test(line)) return previousHint
   const prior = line.match(previous)
   if (prior) {
@@ -252,7 +254,7 @@ export function solveIntent(text: string, request = readRequest(text)): SolveSpe
     if (disjoint && !disjoint[1] && !disjoint[2] && (target || size < 2 || /期|开奖/.test(text))) {
       return '请说明红球是「任意两注不重复」，还是要「避开上期」的全部同色号码。'
     }
-    const token = disjoint ? part(disjoint, 'overlap', 0) : parsePart(line)
+    const token = disjoint ? part(disjoint, 'overlap', 0) : parseSolveCondition(line)
     if (typeof token === 'string') return token
     if (token) {
       const { length, kind, values } = token

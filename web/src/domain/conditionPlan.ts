@@ -3,16 +3,15 @@ import type { Instruction } from './assistantCommands'
 import { isBallEdit } from './assistantFollow'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { readRequest } from './assistantRequest'
-import { ballClauses } from './ballClauses'
+import { preservesScope, scopedNewBatch, unresolvedSubject } from './planScope'
 import { previousUnavailable } from './assistantTools'
 import { hasResult, type Draw } from './draw'
 import { recentVerifiedRows } from './liveAnalysis'
 import type { Draft } from './picker'
 import { validSolveSpec } from './solveCheck'
-import { solveIntent, type SolveSpec } from './solveIntent'
+import { solveIntent } from './solveIntent'
 
 type Plan = components['schemas']['PlanReply']
-type Rule = SolveSpec['rules'][number]
 export type Interpretation = Pick<Plan, 'evidence' | 'periods'>
 type Context = { history: readonly Draw[]; all: readonly Draw[]; draft: Draft; previousCode: string | null }
 export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。请检查注数、期数和各项要求。'
@@ -24,50 +23,11 @@ export function planProblem(message: string) {
   const request = readRequest(message)
   if (request.localOnly) return '已按要求留在本机。请用发送键查询或按条件选号。'
   if (request.declined) return '本次不选号，未发送给 AI。查数或分析请用发送键。'
-  if (request.repeatOnly || isBallEdit(message)) return '理解条件只用于新选号。要沿用条件或改号，请用发送键。'
-  return ''
-}
-
-// Compare independent, already understood facts. Unrecognized wording must
-// not require a successful local parse before the interpreter may help.
-function equivalent(rule: Rule, other: Rule) {
-  if (rule.kind !== other.kind || rule.target !== other.target || rule.soft !== other.soft) return false
-  if (rule.kind === 'sum' || rule.kind === 'span') {
-    const [lo, hi] = rule.kind === 'sum' ? [21, 183] : [5, 32]
-    return Math.max(lo, rule.values[0]) === Math.max(lo, other.values[0]) &&
-      Math.min(hi, rule.values[1]) === Math.min(hi, other.values[1])
+  if (unresolvedSubject(request.line)) return '请先明确条件适用于哪几注，未发送给 AI。'
+  if (request.repeatOnly || (isBallEdit(message) && !scopedNewBatch(request.line))) {
+    return '理解条件只用于新选号。要沿用条件或改号，请用发送键。'
   }
-  return rule.values.length === other.values.length && rule.values.every((n, i) =>
-    /^(?:avoid|keep)_/.test(rule.kind) ? other.values.includes(n) : other.values[i] === n)
-}
-
-function preservesKnownRules(known: SolveSpec, spec: SolveSpec) {
-  if (known.count !== spec.count) return false
-  return known.rules.every(rule => {
-    // Keeping red balls and excluding either colour are intersections. The
-    // interpreter may split a list into multiple rules or combine them.
-    if (['keep_red', 'avoid_red', 'avoid_blue'].includes(rule.kind)) {
-      return rule.values.every(n => spec.rules.some(r => r.kind === rule.kind && r.target === rule.target &&
-        r.soft === rule.soft && r.values.includes(n)))
-    }
-    return spec.rules.some(r => equivalent(rule, r))
-  })
-}
-
-// A partial parse identifies colour, polarity and values, but has no
-// information about scope. Only the complete solver parse above can compare
-// targets. For a partial parse, check each fact against the proposal.
-function coversBallFacts(line: string, spec: SolveSpec, evidence: string[]) {
-  const parsed = ballClauses(line)
-  if (typeof parsed === 'string') return true
-  return parsed.rules.every(({ blue, exclude, values }) => {
-    const kind = blue ? exclude ? 'avoid_blue' : 'keep_blue' : exclude ? 'avoid_red' : 'keep_red'
-    return values.every(n => spec.rules.some((r, i) => {
-      if (r.kind !== kind || !r.values.includes(n)) return false
-      if (r.soft && !/尽量|尽可能|希望|最好|优先|偏好|如果|可以|倾向/.test(evidence[i])) return false
-      return kind !== 'keep_blue' || r.values.length === 1 || /任选|或/.test(evidence[i])
-    }))
-  })
+  return ''
 }
 
 function exactKeys(value: object, keys: string[]) {
@@ -102,12 +62,7 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context):
   const known = solveIntent(message, request)
   const needsPrevious = spec.rules.some(r => r.kind === 'avoid_previous')
   const sampleText = needsPrevious ? request.line.replace(/(?:上[一1]?期|前[一1]期)/g, '') : request.line
-  if (typeof known === 'object') {
-    if (!preservesKnownRules(known, spec)) return invalidPlan
-  } else {
-    if (request.count != null && request.count !== spec.count) return invalidPlan
-    if (!coversBallFacts(request.line, spec, evidence)) return invalidPlan
-  }
+  if (!preservesScope(request.line, spec, evidence, typeof known === 'object' ? known : undefined)) return invalidPlan
   for (const match of sampleText.matchAll(livePeriodPattern)) {
     if (periodCount(match[1]) !== periods) return invalidPlan
   }

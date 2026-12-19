@@ -39,6 +39,22 @@ function scope(rule: Rule) {
   return rule.kind === 'overlap' || rule.kind === 'distinct_blue' ? '整组' : '每注'
 }
 
+function ByTicket({ spec }: Pick<Preview, 'spec'>) {
+  if (spec.count === 1 || !spec.rules.some(r => r.target)) return null
+  const summary = (rules: Rule[]) => rules.map(r => (r.soft ? '尽量' : '必须') + describe(r)).join('，')
+  const group = spec.rules.filter(r => scope(r) === '整组')
+  return <details className="plan-by-ticket" data-testid="plan-by-ticket">
+    <summary>逐注对照（含共用条件）<ChevronDown size={15} aria-hidden /></summary>
+    <dl>
+      {Array.from({ length: spec.count }, (_, i) => {
+        const applicable = spec.rules.filter(r => r.target === i + 1 || scope(r) === '每注')
+        return <div key={i}><dt>第 {i + 1} 注</dt><dd>{summary(applicable) || '没有单注限制'}</dd></div>
+      })}
+      {group.length > 0 && <div><dt>整组</dt><dd>{summary(group)}</dd></div>}
+    </dl>
+  </details>
+}
+
 function Previous({ code, draw }: { code: string; draw: Pick<Draw, 'reds' | 'blue'> }) {
   return <div className="solve-previous">上期 {code} · 红 {balls(draw.reds)} · 蓝 {digits(draw.blue!)}</div>
 }
@@ -46,6 +62,7 @@ function Previous({ code, draw }: { code: string; draw: Pick<Draw, 'reds' | 'blu
 export function SolvePreview({ spec, previous, interpretation }: Preview) {
   return <section className="solve-preview" data-testid="solve-preview">
     <strong>本机求解 · {spec.count} 注</strong>
+    {interpretation && <ByTicket spec={spec} />}
     <ul data-testid={interpretation && 'plan-evidence'}>{spec.rules.map((rule, i) => <li key={i}>
       <b>{rule.soft ? '尽量' : '必须'}</b>{scope(rule)} · {describe(rule)}
       {interpretation && <small className="plan-source">原话「{interpretation.evidence[i]}」</small>}

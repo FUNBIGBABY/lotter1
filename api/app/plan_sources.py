@@ -1,0 +1,281 @@
+"""Bind conditions to source clauses and separate ticket ordinals from quantities."""
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from .assistant_text import _count
+from .solve_models import SolveSpec
+
+# Keep the original text recoverable byte for byte. A comma inside a number
+# list belongs with that list. Never discard user text at a split.
+_EDGE = "，,；;。！？!?\n\r"
+_BREAK = re.compile(r"(?<=[；;。！？!?\n])|(?<=[，,])(?!\s*\d)(?=\s*\S)")
+_NUM = r"\d+|[零〇一二两三四五六七八九十百]+"
+_TICKET = r"(?:个?(?:[注张份套]|组(?!合)|单(?!数|号|球|双|[0-6一二三四五六两]双))|个方案)"
+_UNIT = re.compile(rf"({_NUM})\s*(期|{_TICKET})")
+_POS = r"(?:\d{1,3}|[零〇一二两三四五六七八九十]{1,3})"
+# Separate "第1、3注" from "第1注、3注". The latter can start a
+# new quantity, so only consume a list before its first unit.
+_INDEX = re.compile(rf"第({_POS}(?:(?:、|,|和|与|及|到|至|-|~)第?{_POS}){{0,5}}){_TICKET}")
+_EDGE_INDEX = re.compile(
+    rf"((?:最开头|最后|前|后|中间|头尾|首尾)(?:面)?的?{_POS}|(?:头尾|首尾|首|头|末|最后|中间)(?:那?[一1]|那)?){_TICKET}"
+)
+_REMAINING = re.compile(rf"(?:其余|其他|剩下|剩余)(?:的)?({_POS})?{_TICKET}")
+_EXCEPTION = re.compile(rf"除(?:了|去)?(第[^；;。！？!?\n]{{1,32}}?{_TICKET})(?:以|之)?外")
+_PENDING = re.compile(
+    rf"(?:哪|第几){_TICKET}.{{0,16}}(?:再|没|未|待|还|稍后|之后|确定|决定)"
+    rf"|(?:待定|未定|没[有想]?定|没想好|先不定|先别定|稍后[再]?定|等我确认)"
+    rf"|(?:先别|暂不|不要).{{0,8}}(?:定位置|定注序|指定|做决定)"
+)
+_REFERENT = re.compile(r"它|该号|此号|同一(?:个|颗)|这(?:个|颗|些|[一二两三四五六\d]个)(?:红|蓝|球|号)")
+_PAIR = {"distinct_blue", "overlap"}
+_SHARED = re.compile(rf"(?:每[一1]?|各|所有){_TICKET}|(?:都|全(?:部|体)?|一样|共同)")
+
+
+def clauses(question: str) -> dict[str, str]:
+    parts = (part for part in _BREAK.split(question) if part)
+    return {str(i): part for i, part in enumerate(parts, 1)}
+
+
+def excerpt(parts: dict[str, str], sources: list[int]) -> str:
+    if len(sources) != len(set(sources)) or not 1 <= min(sources) <= max(sources) <= len(parts):
+        raise ValueError("invalid source reference")
+    # Multiple sources (e.g. a pronoun and its antecedent) must retain
+    # everything between them, including any intervening negation.
+    original = "".join(parts[str(i)] for i in range(min(sources), max(sources) + 1))
+    quote = original.strip().strip(_EDGE).strip()
+    if not quote or len(quote) > 160:
+        raise ValueError("invalid source length")
+    return quote
+
+
+def _number(token: str) -> int:
+    if token == "百":
+        return 100
+    if not token.isdecimal() and "十" not in token and "百" not in token:
+        return int("".join(str(_count(c)) for c in token.replace("〇", "零")))
+    return _count(token)
+
+
+def _text(line: str) -> str:
+    normalized = unicodedata.normalize("NFKC", line)
+    return re.sub(r"\s+", "", re.sub(r"(?<=\d)\s+(?=\d)", "、", normalized))
+
+
+@dataclass(frozen=True)
+class Scope:
+    targets: frozenset[int]
+    rest: str
+
+
+def scope(line: str, count: int, *, exceptions: bool = True) -> Scope:
+    targets: set[int] = set()
+
+    def add(match: re.Match) -> str:
+        body = match[1]
+        previous = 0
+        for item in re.finditer(_POS, body):
+            n = _number(item[0])
+            if not 1 <= n <= count:
+                raise ValueError("invalid ticket index")
+            if previous and body[:item.start()].removesuffix("第").endswith(("至", "到", "-", "~")):
+                if n < previous:
+                    raise ValueError("invalid ticket range")
+                targets.update(range(previous, n))
+            targets.add(n)
+            previous = n
+        if re.match(r"(?:开始|起|往后)", match.string[match.end():]):
+            targets.update(range(previous, count + 1))
+        return " "
+
+    def edge(match: re.Match) -> str:
+        word = match[1]
+        amount = re.search(_POS, word)
+        ends = word.startswith(("头尾", "首尾"))
+        n = _number(amount[0]) if amount else (2 if ends else 1)
+        if not 1 <= n <= count:
+            raise ValueError("invalid ticket subset")
+        if ends or word.startswith("中间"):
+            # A centered interval and an equal number from both edges
+            # each have a unique interpretation only with the right parity.
+            middle = count - n if ends else n
+            if (count - middle) % 2:
+                raise ValueError("ambiguous ticket subset")
+            offset = (count - middle) // 2
+            center = set(range(offset + 1, offset + middle + 1))
+            targets.update(set(range(1, count + 1)) - center if ends else center)
+        else:
+            start = 1 if word.startswith(("首", "头", "前", "最开头")) else count - n + 1
+            targets.update(range(start, start + n))
+        return " "
+
+    def complement(match: re.Match) -> str:
+        excluded = scope(match[1], count, exceptions=False).targets
+        if not excluded or len(excluded) >= count:
+            raise ValueError("invalid exception")
+        targets.update(set(range(1, count + 1)) - excluded)
+        return " "
+
+    text = _text(line)
+    if exceptions:
+        text = _EXCEPTION.sub(complement, text)
+    rest = _EDGE_INDEX.sub(edge, _INDEX.sub(add, text))
+    rest = _REMAINING.sub(" ", rest)
+    return Scope(frozenset(targets), rest)
+
+
+def matching_units(rest: str, spec: SolveSpec, periods: int | None) -> bool:
+    if _PENDING.search(rest):
+        return False
+    period = count = None
+    for match in _UNIT.finditer(rest):
+        prefix = rest[:match.start()].rstrip()
+        n = _number(match[1])
+        if match[2] == "期":
+            if n == 1 and prefix.endswith(("上", "前")) and spec.needs_previous():
+                continue
+            if period is not None and period != n:
+                return False
+            period = n
+        elif count is None and not prefix.endswith(("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
+            count = n
+    return (count is None or spec.count == count) and period == periods
+
+
+def ball_values(fragment: Scope) -> set[int]:
+    text = _UNIT.sub(" ", fragment.rest)
+    text = re.sub(rf"(?:{_NUM})(?:次|回|区|连号|颗|枚|个)", " ", text)
+    return {_number(token) for token in re.findall(_NUM, text)}
+
+
+def bound_excerpt(parts: dict[str, str], sources: list[int], recipients: set[int],
+                  count: int, values: list[int] | None) -> str:
+    """Recover local context only when the same sentence supplies the missing subject."""
+    quote = excerpt(parts, sources)
+    fragment = scope(quote, count)
+    needs_subject = (0 not in recipients and not fragment.targets and len(recipients) < count
+                     and not _REMAINING.search(_text(quote)))
+    needs_value = values and not ball_values(fragment).issuperset(values) and _REFERENT.search(quote)
+    if not needs_subject and not needs_value:
+        return quote
+    # Stop at a sentence, a conflicting subject or a new universal quantifier.
+    # No number, scope, polarity or value is copied into the model instruction.
+    length = len(quote)
+    for index in range(min(sources) - 1, 0, -1):
+        part = parts[str(index)]
+        length += len(part)
+        if length > 160:
+            break
+        if part.rstrip().endswith(("。", "!", "！", "?", "？")):
+            break
+        prior = scope(part, count)
+        if needs_subject and prior.targets:
+            if not recipients.issubset(prior.targets):
+                break
+            needs_subject = False
+        elif needs_subject and _SHARED.search(prior.rest):
+            break
+        if needs_value and (numbers := ball_values(prior)):
+            if numbers != set(values):
+                break
+            needs_value = False
+        if not needs_subject and not needs_value:
+            return excerpt(parts, [index, *sources])
+    return quote
+
+
+_ORDERED = re.compile(r"依次|分别|按序|顺序|顺次|按次序")
+_LIST = re.compile(rf"(?:{_NUM})(?:(?:、|,|和|及|跟|与)(?:{_NUM})){{1,5}}(?!\d|[个注份组张次期])")
+_MEASURES = {
+    "span": re.compile(r"跨度|极差|最大.{0,12}最小.{0,8}差|最小.{0,12}最大.{0,8}差|最远.{0,8}差|首尾差"),
+    "sum": re.compile(r"和值|总和|加起来|之和"),
+}
+_BOUNDS = re.compile(r"(?<!\d)(\d{1,3})(?:到|至|[-~—–])(\d{1,3})(?!\d|期)")
+
+
+def ordered_blues(question: str, count: int) -> list[int] | None:
+    """Read an explicitly ordered list as a vector, retaining repeated numbers."""
+    if count < 2:
+        return None
+    for sentence in re.split(r"[;。!?\n]", _text(question)):
+        if "蓝" not in sentence or not _ORDERED.search(sentence):
+            continue
+        body = scope(sentence, count)
+        if body.targets or "红" in body.rest or re.search(r"随意|不限|任意|打乱|无所谓|不分|任选", body.rest):
+            continue
+        values = list(_LIST.finditer(body.rest))
+        if len(values) == 1:
+            numbers = [_number(n) for n in re.findall(_NUM, values[0][0])]
+            if len(numbers) == count:
+                return numbers
+    return None
+
+
+def measures_match(spec: SolveSpec, question: str, blues: list[int] | None) -> bool:
+    """A list of values is not a parity. Endpoints need a matching measurement."""
+    if blues and not all(any(r.kind == "keep_blue" and r.target in (0, i) and r.values == [n]
+                             for r in spec.rules) for i, n in enumerate(blues, 1)):
+        return False
+    text = _text(question)
+    measures = [name for name, pattern in _MEASURES.items() if pattern.search(text)]
+    if len(measures) != 1 or not _BOUNDS.search(text):
+        return True
+    # Only bind a bare range to a shared measurement when there is one
+    # unambiguous dimension. Ignore ranges naming zones or pools of balls.
+    name = measures[0]
+    if not any(r.kind == name for r in spec.rules):
+        return False
+    for part in clauses(question).values():
+        fragment = scope(part, spec.count)
+        if not fragment.targets or re.search(r"区|小号|大号|号段|期|范围内|选出|球池", fragment.rest):
+            continue
+        ranges = _BOUNDS.findall(fragment.rest)
+        if len(ranges) != 1 or (not _MEASURES[name].search(fragment.rest)
+                                and re.search(r"[红蓝]|[个颗枚]", fragment.rest)):
+            continue
+        bounds = list(map(int, ranges[0]))
+        for position in fragment.targets:
+            if not any(r.kind == name and r.target in (0, position) and r.values == bounds for r in spec.rules):
+                return False
+    return True
+
+
+def targets_match(spec: SolveSpec, evidence: list[str], required: frozenset[int], blues: list[int] | None) -> bool:
+    """An explicit index must survive, and stay paired with its own source."""
+    addressed = set()
+    for rule, quote in zip(spec.rules, evidence):
+        fragment = scope(quote, spec.count)
+        positions = fragment.targets
+        if rule.kind in _PAIR:
+            # Only whole-group relationships are representable. Check
+            # within the relevant clause, not unrelated adjacent subjects.
+            for part in clauses(quote).values():
+                candidate = scope(part, spec.count)
+                if (1 < len(candidate.targets) < spec.count and
+                        re.search(r"重复|重[叠合号样]|互异|各不相同|不同|一样|相同", candidate.rest) and
+                        not re.search(r"两两|任意|所有|每两|任何", candidate.rest)):
+                    return False
+            continue
+        if rule.target:
+            addressed.add(rule.target)
+            if rule.target not in positions and required:
+                if blues and rule.kind == "keep_blue" and rule.values == [blues[rule.target - 1]]:
+                    continue
+                # Equivalent spellings of a shared rule may enumerate all
+                # tickets instead of using the single shared target.
+                peers = {r.target for r, q in zip(spec.rules, evidence)
+                         if q == quote and r.kind == rule.kind and r.soft == rule.soft and r.values == rule.values}
+                expected = set(range(1, spec.count + 1))
+                if remaining := _REMAINING.search(_text(quote)):
+                    expected -= required
+                    if remaining[1] and _number(remaining[1]) != len(expected):
+                        return False
+                elif positions:
+                    return False
+                if peers != expected:
+                    return False
+        elif positions and not _SHARED.search(fragment.rest) and len(positions) != spec.count:
+            return False
+
+    return required.issubset(addressed)

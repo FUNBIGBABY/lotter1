@@ -93,21 +93,31 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     payload = json.loads(request.content)
     assert [m["role"] for m in payload["messages"]] == ["system", "user"] and "tools" not in payload
     user = json.loads(payload["messages"][1]["content"])
-    assert set(user) == {"question"}
-    question = user["question"]
+    assert set(user) == {"clauses"}
+    clauses = user["clauses"]
+    assert list(clauses) == [str(i) for i in range(1, len(clauses) + 1)]
+    question = "".join(clauses.values())
+
+    def rule(kind, target, values, source):
+        return dict(kind=kind, targets=[target], values=values, soft=False, sources=[source])
+
     if question == "来两注，按近18期看，红球每注三个奇数，蓝球别撞车。":
-        rules = [dict(kind="odd", target=0, values=[3], soft=False),
-                 dict(kind="distinct_blue", target=0, values=[], soft=False)]
-        proposal = dict(status="ready", spec=dict(count=2, rules=rules), periods=18,
-                        evidence=["红球每注三个奇数", "蓝球别撞车"])
+        rules = [rule("odd", 0, [3], 3), rule("distinct_blue", 0, [], 4)]
+        proposal = dict(status="ready", count=2, rules=rules, periods=18)
     elif question == "帮我选一注，保留红球08和17，蓝球随意":
         # Grounded quote, but the interpreter lost an explicit requirement.
-        rule = dict(kind="keep_red", target=0, values=[8], soft=False)
-        proposal = dict(status="ready", spec=dict(count=1, rules=[rule]), periods=None,
-                        evidence=["保留红球08和17"])
+        proposal = dict(status="ready", count=1, rules=[rule("keep_red", 0, [8], 2)], periods=None)
+    elif question in ("请给我两注，第一注保留红球18，第二注排除红球18，两注蓝球不同。",
+                      "请给我两注，第一注保留红球23，第二注排除红球23，两注蓝球不同。"):
+        # Swapping targets keeps all values and quotations valid, but assigns
+        # each condition to the wrong ticket. Only the first plan is eligible.
+        ball, keep, avoid = (18, 1, 2) if "18" in question else (23, 2, 1)
+        rules = [rule("keep_red", keep, [ball], 2), rule("avoid_red", avoid, [ball], 3),
+                 rule("distinct_blue", 0, [], 4)]
+        proposal = dict(status="ready", count=2, rules=rules, periods=None)
     else:
         assert question in ("给我搭一组，想匀一点", "一注，保证能中大奖")
-        proposal = dict(status="clarify", spec=None, periods=None, evidence=[])
+        proposal = dict(status="clarify", count=None, periods=None, rules=[])
         if "保证" in question:
             proposal["candidate"] = dict(reds=[1, 2, 3, 4, 5, 6], blue=7)
     message = dict(role="assistant", content=json.dumps(proposal))
@@ -288,7 +298,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13 read-only planning and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13/14 interpretation, scopes and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -343,11 +353,17 @@ def main():
                     script = "scripts/check-agent-interpret.mjs"
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
+                if args.interpret:
+                    # Both errors look identical to the browser. Distinguish
+                    # them in the aggregate diagnostics without logging the text.
+                    reasons = api.state.assistant_report.snapshot()["http_process"]["reasons"]
+                    assert reasons == {"PLAN_SCHEMA": 2, "PLAN_TARGET": 2}, reasons
             budget = assistant.deepseek_budget.snapshot()
             if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
             elif args.interpret:
-                assert budget["attempts"] == 10 and budget["success"] == 8
+                assert budget["attempts"] == 14 and budget["success"] == 10
+                assert budget["failed"] == 4 and budget["pending"] == budget["held_micro_cny"] == 0
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

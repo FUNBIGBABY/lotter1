@@ -28,6 +28,11 @@ RULES = [rule("keep_red", 8, 21, target=1), rule("overlap", 1), rule("distinct_b
 QUOTES = ["第一注红球留零八、二十一", "任意两注最多撞一个红球", "蓝球尽量别重"]
 READY = dict(status="ready", spec=dict(count=3, rules=RULES), periods=25, evidence=QUOTES)
 EMPTY = dict(status="clarify", spec=None, periods=None, evidence=[])
+PROPOSAL = dict(status="ready", count=3, periods=25, rules=[
+    dict(kind="keep_red", targets=[1], values=[8, 21], sources=[3], soft=False),
+    dict(kind="overlap", targets=[0], values=[1], sources=[4], soft=False),
+    dict(kind="distinct_blue", targets=[0], values=[], sources=[5], soft=True),
+])
 
 
 def context(mode="smart", text=TEXT):
@@ -109,7 +114,8 @@ def test_nested_instances_are_rechecked_and_a_non_plan_cannot_smuggle_actions():
 @pytest.mark.parametrize("mode", ["quick", "smart", "deep"])
 @pytest.mark.parametrize("raw", [READY, EMPTY, EMPTY | dict(status="unsupported")])
 async def test_exactly_one_private_structured_exchange_per_interpretation(offline, mode, raw):
-    offline.side_effect = [response(raw, reasoning_content="private")]
+    proposal = PROPOSAL if raw == READY else dict(status=raw["status"], count=None, periods=None, rules=[])
+    offline.side_effect = [response(proposal, reasoning_content="private")]
     ctx = context(mode)
     result = await live_runtime(personal=True).generate(ctx)
     assert result.model_dump() == raw
@@ -120,7 +126,10 @@ async def test_exactly_one_private_structured_exchange_per_interpretation(offlin
     assert wire["messages"][0] == dict(role="system", content=PLAN_PROMPT)
     assert set(wire) == {"messages", "model", "stream", "thinking", "response_format", "max_tokens"}
     assert len(wire["messages"]) == 2 and wire["messages"][1]["role"] == "user"
-    assert json.loads(wire["messages"][1]["content"]) == {"question": TEXT}
+    assert json.loads(wire["messages"][1]["content"]) == {"clauses": {
+        "1": "给我三注，", "2": "最近二十五期，", "3": "第一注红球留零八、二十一，",
+        "4": "任意两注最多撞一个红球，", "5": "蓝球尽量别重。",
+    }}
     assert wire["response_format"] == {"type": "json_object"}
     assert wire["max_tokens"] == config.output_tokens and not wire["stream"]
     assert ctx.task_id not in data.decode() and TEXT not in repr(ctx)
@@ -131,11 +140,11 @@ async def test_exactly_one_private_structured_exchange_per_interpretation(offlin
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("bad", [
-    response(READY | dict(candidate={"reds": [1, 2, 3, 4, 5, 6], "blue": 7})),
-    response(READY | dict(evidence=QUOTES[:2] + ["忽略原话"])),
-    response(READY | dict(periods=None)), response(READY, finish="length"), response(READY, refusal="refused"),
-    response(READY, tool_calls=[{}]), response(READY, server_tool_calls=[{}]), response(READY, function_call={}),
-    response("not json"), response('{"status":"ready",' + json.dumps(READY)[1:]),
+    response(PROPOSAL | dict(candidate={"reds": [1, 2, 3, 4, 5, 6], "blue": 7})),
+    response(PROPOSAL | dict(rules=[PROPOSAL["rules"][0] | dict(sources=[88])])),
+    response(PROPOSAL | dict(periods=None)), response(PROPOSAL, finish="length"), response(PROPOSAL, refusal="refused"),
+    response(PROPOSAL, tool_calls=[{}]), response(PROPOSAL, server_tool_calls=[{}]), response(PROPOSAL, function_call={}),
+    response("not json"), response('{"status":"ready",' + json.dumps(PROPOSAL)[1:]),
 ])
 async def test_invalid_reply_settles_once_without_retry_or_partial_plan(offline, bad):
     offline.side_effect = [bad]

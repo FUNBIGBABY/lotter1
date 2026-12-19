@@ -1,0 +1,244 @@
+import { livePeriodPattern, periodCount } from './assistantQuestion'
+import { ballClauses } from './ballClauses'
+import { parseSolveCondition, type SolveSpec } from './solveIntent'
+
+type Rule = SolveSpec['rules'][number]
+type Segment = { targets: number[]; text: string }
+const unit = '(?:个?(?:[注张份套]|组(?!合)|单(?!数|号|球|双))|个方案)'
+const number = String.raw`(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})`
+const positions = number + '(?:(?:、|,|和|与|及|到|至|-|~)第?' + number + '){0,5}'
+const edge = '(?:头|首|末|最后)(?:那?[一1]|那)?|(?:[前后]面?|中间[的那]?)' + number + '|中间[的那]?'
+const remaining = '(?:(?:其余|其[他它]|剩下|剩余|还剩)(?:未点名|没有点名)?|未点名|没有点名)(?:的|那)?'
+const marker = new RegExp([
+  '(?:第(' + positions + ')|(' + edge + ')|(每[一1]?|各|所有|任意|任何|任选|任|另|其中)(' + number + ')?|(' + number + '))' + unit,
+  '(首尾|头尾|两端|两头)(?!差|距)(?:的|那)?(?:[两二2]?' + unit + ')?',
+  '(' + remaining + ')(?:(?:每|各|(' + number + '))?' + unit + '|(?![红蓝]?球?号码?|[球个颗枚]))',
+].join('|'), 'g')
+
+// Mark paired parity counts before reading ticket units. Substitution is
+// length-preserving; clause offsets and evidence remain in the original text.
+function markers(line: string) {
+  const ratios = line.replace(/([0-6一二三四五六两零][个颗枚]?[单双](?:数|号|球)?[,、和配]?){2}/g,
+    pair => pair.replaceAll('单', '奇').replaceAll('双', '偶'))
+  return ratios.matchAll(marker)
+}
+
+const join = /^(?:[,、]|和|与|及|以及|跟)$/
+const all = [0]
+const exceptTail = new RegExp('^(?:[,、])?(?:其余|其他|其它|剩余|剩下|另外)?的?(?:(?:每[一1]?|各|所有|' + number + ')' + unit + ')?')
+const unspecified = new RegExp('(?:第几|哪|某|任选|任意|其中|随便|随意)[一1]?' + unit)
+const pickOne = new RegExp('(?:挑|选|取|定|抽)(?:出|其中)?[一1]' + unit)
+const pending = /(?:待定|未定|没(?:有|想)?定|没想好|(?:先|暂时?)不(?:选定|定|决定|指定)|(?:之后|以后|回头|晚点|稍后|待会儿?|等我|到时|后面)再?(?:说|定|选定|决定|安排|指定|确认))/
+
+// A free choice of ball on one ticket is a solver rule. A free choice of
+// which ticket gets a condition is not expressible as an all-ticket rule.
+export function unresolvedSubject(line: string) {
+  const total = [...markers(line)].find(m => m[5])
+  const many = total && periodCount(total[5]) > 1
+  return unspecified.test(line) || !!many && (pickOne.test(line.slice(total.index! + total[0].length)) ||
+    pending.test(line) && /注序|序号|位置|哪|分配|其中|给谁|先挑|先选/.test(line))
+}
+
+// A recipient can follow its condition. Bind only the trailing clause,
+// leaving previous conditions with their original subject.
+const recipient = /(?:只|仅)?(?:分配|指定|安排|分|交|放|加|留|塞|配|用|归|适用)?(?:给|在|到|进|入|由|归|用于|放|加)$/
+function recipientCondition(text: string) {
+  const start = Math.max(0, ...[...text.matchAll(/[,;。!?\n](?!\d)/g)].map(m => m.index! + 1))
+  const tail = text.slice(start)
+  if (!recipient.test(tail) || !/[红蓝]|和值|跨度|奇偶|大小|三区|连号/.test(tail)) return
+  const condition = tail.replace(recipient, '').replace(/^(?:请)?[把将]/, '')
+    .replace(/(?:不能|别|禁止|不要|不许|不准)$/, '不要')
+  return { left: text.slice(0, start), condition }
+}
+
+// Read the subject of each clause before inspecting any ball numbers. Strip
+// ordinals, total counts and pair quantifiers from the condition text.
+function subjects(line: string, size: number, excerpt = false) {
+  if (!Number.isInteger(size) || size < 1 || size > 5) return
+  const tickets = Array.from({ length: size }, (_, i) => i + 1)
+  const assigned = new Set<number>()
+  const segments: Segment[] = []
+  let total: number | undefined
+  let targets = all
+  let cursor = 0
+  let recipientTargets: number[] | undefined
+  for (const token of markers(line)) {
+    if (token.index! < cursor) continue
+    const [, list, relative, quantifier, subset, quantity, ends, rest, restCount] = token
+    let before = line.slice(cursor, token.index)
+    cursor = token.index! + token[0].length
+    let selected = new Set<number>()
+    if (list) {
+      let previous = 0
+      for (const n of list.matchAll(new RegExp(number, 'g'))) {
+        const i = periodCount(n[0])
+        if (!Number.isInteger(i) || i < 1 || i > size) return
+        if (previous && /[到至~-]第?$/.test(list.slice(0, n.index))) {
+          if (previous > i) return
+          for (let j = previous; j < i; j++) selected.add(j)
+        }
+        selected.add(i)
+        previous = i
+      }
+    } else if (relative) {
+      const digits = relative.match(new RegExp(number))?.[0]
+      const n = digits ? periodCount(digits) : 1
+      if (!Number.isInteger(n) || n < 1 || n > size) return
+      const start = relative.startsWith('中间') ? (size - n) / 2 : /^(后|末|最后)/.test(relative) ? size - n : 0
+      if (!Number.isInteger(start)) return
+      selected = new Set(tickets.slice(start, start + n))
+    } else if (ends) {
+      selected = new Set([1, size])
+    } else if (rest && (assigned.size || (restCount && !excerpt))) {
+      // A short excerpt may omit earlier assignments; only the whole
+      // question can establish the complement in that case.
+      selected = new Set(tickets.filter(i => !assigned.has(i)))
+      if (!assigned.size || (restCount && periodCount(restCount) !== selected.size)) return
+      // Once all tickets have a recipient, bare “其余” may refer to the
+      // remaining choices on those tickets. It cannot add another ticket.
+      if (!selected.size && new RegExp(unit + '$').test(token[0])) return
+    } else if (quantity) {
+      total ??= periodCount(quantity)
+    }
+    const onward = selected.size === 1 && line.slice(cursor).match(/^(?:起|开始|往后|及以后)/)
+    if (onward) {
+      selected = new Set(tickets.slice(Math.min(...selected) - 1))
+      cursor += onward[0].length
+    }
+    const exception = selected.size && line.slice(cursor).match(
+      /除[了去]?$/.test(before) ? /^(?:以|之)?外/ : /^除外/)
+    if (exception) {
+      before = before.replace(/除[了去]?$/, '')
+      cursor += exception[0].length
+      cursor += line.slice(cursor).match(exceptTail)![0].length
+      selected = new Set(tickets.filter(i => !selected.has(i)))
+      if (!selected.size) return
+    }
+    for (const index of selected) assigned.add(index)
+    const post = selected.size && recipientCondition(before)
+    if (post) {
+      segments.push({ targets, text: post.left })
+      targets = recipientTargets = [...selected]
+      segments.push({ targets, text: post.condition })
+    } else if (selected.size && targets !== all && join.test(before) && !(recipientTargets && before === ',')) {
+      // A conjunction joins subjects or recipients on either side of a verb.
+      for (const i of selected) if (!targets.includes(i)) targets.push(i)
+    } else {
+      segments.push({ targets, text: before })
+      targets = selected.size ? [...selected] : all
+      recipientTargets = undefined
+    }
+    // A disjoint pair or "one of the tickets" never establishes a total.
+    if (quantifier && /任|另|其中/.test(quantifier) && !subset) return
+  }
+  segments.push({ targets, text: line.slice(cursor) })
+  return { segments, total }
+}
+
+export function scopedNewBatch(line: string) {
+  const total = [...markers(line)].find(m => m[5])
+  if (!total || periodCount(total[5]) < 2 || /上次|刚才|刚刚|之前|原来|原有|原先|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(line)) return false
+  const parsed = subjects(line, periodCount(total[5]))
+  const lead = line.slice(0, total.index)
+  return !!parsed?.segments.some(p => p.targets !== all) &&
+    /(?:给我|生成|做|出|来|推荐|选|配|凑|挑|想要|安排|弄|整|开)(?:出|一共|总计|全新|新的?|一下|双色球|号码)*(?:共)?$/.test(lead)
+}
+
+const relation = (rule: Rule) => ['distinct_blue', 'overlap', 'avoid_previous'].includes(rule.kind)
+const preference = /尽量|尽可能|最好|优先|偏好|倾向|希望/
+const split = /[,、](?!\d)|[;。!?\n]|并且|同时|而且/
+const ball = /^(?:keep|avoid)_(?:red|blue)$/
+
+// Use the solver's own units, signs and ratio arithmetic. A partial phrase
+// is independent evidence only if the entire constraint is unambiguous.
+function readConditions(text: string): Rule[] {
+  const rules: Rule[] = []
+  const body = text.replace(/上[一1]期|前[一1]期/g, '上期').replace(livePeriodPattern, '')
+  for (const clause of body.split(split)) {
+    const soft = preference.test(clause)
+    const clean = clause.replace(/([红蓝])色球?/g, '$1球')
+      .replace(/^([红蓝]球?)(?:全都|统统|全部|都)(?=不要|保留|带|排除|不选|避开|别带)/, '$1')
+      .replace(/^(?:都要?|各|均|也|还要|要|必须|请|只能|的|[:：])+/g, '')
+      .replace(preference, '').replace(/^(红球)(?=[0-6零一二三四五六两][个颗枚]?[奇偶单双大小]|奇偶|大小|和值|跨度)/, '')
+      .replace(/([红蓝]球)(?:应该是|换成|改为|改成)/g, '$1是')
+      .replace(/([红蓝]球?)(?:都|全|两两|彼此|相互)*(?:别|避免|不能|不要|不可|不许|不得)(?:有|再)?(?:撞车?|重样|雷同|重复|相同|一样|重合)$/, '$1不同')
+    if (!clean) continue
+    const token = parseSolveCondition(clean)
+    if (typeof token === 'object' && token.length === clean.length) {
+      const { kind, values } = token
+      rules.push({ kind, values, soft, target: 0 })
+      continue
+    }
+    // The list parser also handles verb-final and linked clauses. Never
+    // assign its implicit red default to a clause with no known colour.
+    const parsed = ballClauses(clean)
+    if (typeof parsed === 'string' || !/[红蓝]/.test(clean)) continue
+    for (const rule of parsed.rules) {
+      const blue = rule.blue || !clean.includes('红')
+      const kind = blue ? rule.exclude ? 'avoid_blue' : 'keep_blue' : rule.exclude ? 'avoid_red' : 'keep_red'
+      rules.push({ kind, values: rule.values, soft, target: 0 })
+    }
+  }
+  return rules
+}
+
+// Compare effective coverage, not array order, number of clauses or quotes.
+// A list of required reds or exclusions is a conjunction. Allowed blue
+// alternatives are a single choice and cannot be split into separate facts.
+function coverage(rules: Rule[], size: number) {
+  const result = new Map<string, Set<number>>()
+  for (const { kind, values, soft, target } of rules) {
+    let groups = [values]
+    if (kind === 'keep_red' || kind === 'avoid_blue' || kind === 'avoid_red') groups = values.map(n => [n])
+    if (kind === 'keep_blue') groups = [[...values].sort((a, b) => a - b)]
+    if (kind === 'sum' || kind === 'span') {
+      const [lo, hi] = kind === 'sum' ? [21, 183] : [5, 32]
+      groups = [[Math.max(lo, values[0]), Math.min(hi, values[1])]]
+    }
+    for (const group of groups) {
+      const key = [kind, soft, ...group].join('/')
+      const destinations = result.get(key) ?? new Set<number>()
+      for (let i = 1; i <= size; i++) if (!target || i === target) destinations.add(i)
+      result.set(key, destinations)
+    }
+  }
+  return result
+}
+
+export function preservesScope(line: string, spec: SolveSpec, evidence: string[], known?: SolveSpec) {
+  const scope = subjects(line, spec.count)
+  if (!scope || (scope.total != null && scope.total !== spec.count) || (known && known.count !== spec.count)) return false
+  const facts: Rule[] = []
+  if (known) facts.push(...known.rules)
+  else {
+    for (const { text, targets } of scope.segments) {
+      // A newly stated collective requirement ends the preceding ticket's scope.
+      const shared = text.search(/[,;。!！?\n](?:[红蓝](?:色球?|球|号)?|[2-5两二三四五]个|所有号码)(?:全都|统统|全部|都)/)
+      const individual = shared < 0 ? text : text.slice(0, shared)
+      for (const rule of readConditions(individual)) {
+        for (const target of relation(rule) ? all : targets) facts.push({ ...rule, target })
+      }
+      if (shared >= 0) facts.push(...readConditions(text.slice(shared + 1)))
+    }
+  }
+  const actual = coverage(spec.rules, spec.count)
+  for (const [key, expected] of coverage(facts, spec.count)) {
+    const got = actual.get(key)
+    if (!got || got.size !== expected.size || [...expected].some(n => !got.has(n))) return false
+  }
+  return spec.rules.every((rule, i) => {
+    if (relation(rule)) return true
+    const quote = evidence[i].normalize('NFKC').replace(/(\d)\s+(?=\d)/g, '$1、').replace(/\s/g, '')
+    const source = subjects(quote, spec.count, true)
+    if (!source) return false
+    const positions = source.segments.flatMap(p => p.targets === all ? [] : p.targets)
+    if (positions.length && rule.target && !positions.includes(rule.target)) return false
+    if (!ball.test(rule.kind)) return true
+    const body = source.segments.map(p => p.text).join(' ')
+    // A scope index, sample size or statistical quantity cannot by itself
+    // justify a ball. Unfamiliar words still go to the review screen.
+    const numbers = body.replace(/[\d零〇一二两三四五六七八九十]+(?:期|次|回|个|颗|枚|区|连号)/g, ' ')
+      .match(/\d+|[零〇一二两三四五六七八九十]+/g) ?? []
+    return rule.values.every(value => numbers.some(n => periodCount(n.replace(/^[〇零]+/, '')) === value))
+  })
+}

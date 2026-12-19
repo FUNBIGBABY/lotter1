@@ -6,6 +6,19 @@
 .solve-preview strong, .solve-status { color: #8f3b18; font-weight: 650; }
 .solve-preview ul, .solve-evidence ul { margin: 3px 0 0; padding: 0; list-style: none; }
 .solve-preview li { margin-top: 4px; }
+.plan-by-ticket { margin: 6px 0 9px; border-radius: 8px; background: #fff; padding: 6px 9px; }
+.plan-by-ticket summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  color: #923b16; font-weight: 600; cursor: pointer;
+}
+.plan-by-ticket[open] svg { transform: rotate(180deg); }
+.plan-by-ticket dl { margin: 4px 0 0; }
+.plan-by-ticket dl > div {
+  display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: 6px;
+  border-top: 1px solid #f0ded1; padding: 6px 0;
+}
+.plan-by-ticket dt { color: #8f3b18; font-weight: 650; }
+.plan-by-ticket dd { margin: 0; }
 .solve-preview b, .solve-rules b {
   margin-right: 6px; padding: 2px 5px; border-radius: 5px;
   background: #ffe8d6; color: #893916; font-size: 12px; font-weight: 600;
@@ -21,8 +34,8 @@
   display: flex; align-items: center; justify-content: space-between; min-height: 38px;
   color: #94401b; font-weight: 650; cursor: pointer; list-style: none;
 }
-.solve-evidence summary::-webkit-details-marker { display: none; }
-.solve-evidence summary:focus-visible { outline: 2px solid #cb4f26; border-radius: 5px; }
+.plan-by-ticket summary::-webkit-details-marker, .solve-evidence summary::-webkit-details-marker { display: none; }
+.plan-by-ticket summary:focus-visible, .solve-evidence summary:focus-visible { outline: 2px solid #cb4f26; border-radius: 5px; }
 .solve-evidence details[open] summary svg { transform: rotate(180deg); }
 .solve-evidence .solve-rules { display: grid; gap: 6px; padding-bottom: 6px; }
 .solve-rules li { border-radius: 7px; background: white; padding: 7px 8px; }

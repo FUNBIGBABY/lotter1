@@ -104,3 +104,186 @@ it('按已核实样本取数，避开上期独立核对紧邻开奖，不能借�
   expect(typeof reviewPlan(prompt, reply, { ...ctx, previousCode: null })).toBe('string')
   expect(typeof reviewPlan(prompt, reply, { ...ctx, all: ctx.history })).toBe('string')
 })
+
+it.each(['张', '份', '套', '组', '注', '个方案'])('同色同号的相反操作不能调换、扩展或遗漏注序 · %s', unit => {
+  const clauses = ['第一' + unit + '保留蓝球07', '第二' + unit + '排除蓝球07', '每' + unit + '保留红球07']
+  const good = [rule('keep_blue', [7], 1), rule('avoid_blue', [7], 2), rule('keep_red', [7])]
+  for (const order of [[0, 1, 2], [1, 2, 0], [2, 0, 1]]) {
+    const prompt = '帮我凑三' + unit + '，' + order.map(i => clauses[i]).join('，')
+    const check = (rules: Rule[], count = 3, quotes = rules.map(() => prompt)) =>
+      reviewPlan(prompt, ready(rules, quotes, count), ctx)
+    expect(check(good), prompt).toMatchObject({ rows: ctx.history })
+    expect(check(good, 2)).toBe(invalidPlan)
+    expect(check(good, 3, [clauses[1], clauses[0], clauses[2]])).toBe(invalidPlan)
+    for (let i = 0; i < good.length; i++) {
+      expect(check(good.filter((_, j) => j !== i))).toBe(invalidPlan)
+      for (const target of [0, 1, 2, 3].filter(t => t !== good[i].target)) {
+        expect(check(good.map((r, j) => i === j ? { ...r, target } : r)), prompt).toBe(invalidPlan)
+      }
+    }
+  }
+})
+
+it.each(['第一、三注', '第 1 和第 3 张', '第一套与第三套', '第１、第３份', '第1组和第3组'])(
+  '非连续多个目标共享一段原话，规则顺序独立于原文 · %s', subject => {
+    const shared = subject + '都要保留红球08、15'
+    const prompt = shared + '，第二注蓝球别带08，帮我来四组'
+    const good = [rule('keep_red', [8, 15], 3), rule('avoid_blue', [8], 2),
+      rule('keep_red', [15], 1), rule('keep_red', [8], 1)]
+    const check = (rules: Rule[]) => reviewPlan(prompt, ready(rules,
+      rules.map(r => r.kind === 'keep_red' ? shared : '第二注蓝球别带08'), 4), ctx)
+    expect(check(good), prompt).toMatchObject({ rows: ctx.history })
+    expect(check(good.slice(0, -1))).toBe(invalidPlan)
+    expect(check([{ ...good[0], target: 4 }, ...good.slice(1)])).toBe(invalidPlan)
+    expect(check([rule('keep_red', [8, 15]), good[1]])).toBe(invalidPlan)
+  })
+
+it.each(['前两份', '第1至2组', '第一张和第二张'])('子集的形态要求与整组关系分别核对 · %s', subject => {
+  const prompt = '替我安排四份，' + subject + '三奇三偶，任意两份最多重复两个红球，蓝球别重样'
+  const good = [rule('distinct_blue', []), rule('odd', [3], 2), rule('overlap', [2]), rule('odd', [3], 1)]
+  const check = (rules: Rule[]) => reviewPlan(prompt, ready(rules, rules.map(() => prompt), 4), ctx)
+  expect(check(good)).toMatchObject({ rows: ctx.history })
+  for (const omit of good) expect(check(good.filter(r => r !== omit))).toBe(invalidPlan)
+  expect(check([rule('overlap', [3]), ...good.filter(r => r.kind !== 'overlap')])).toBe(invalidPlan)
+})
+
+it('逐注表达了全部共同要求可以通过，备选蓝球是单个集合', () => {
+  const prompt = '给我两注，每注三奇三偶，每注蓝球03或08'
+  const good = [rule('odd', [3], 1), rule('odd', [3], 2), rule('keep_blue', [8, 3])]
+  const check = (rules: Rule[]) => reviewPlan(prompt, ready(rules, rules.map(() => prompt), 2), ctx)
+  expect(check(good)).toMatchObject({ rows: ctx.history })
+  expect(check([good[0], good[1], rule('keep_blue', [3]), rule('keep_blue', [8])])).toBe(invalidPlan)
+})
+
+it('明确创建新组合可以分别指定蓝球，引用已有号码时不能借此取消限制', () => {
+  for (const unit of ['份', '组', '注']) {
+    const clauses = ['第一' + unit + '蓝球应该是08', '第二' + unit + '蓝球应该是16']
+    const prompt = '请给我两' + unit + '，' + clauses.join('，')
+    const good = [rule('keep_blue', [8], 1), rule('keep_blue', [16], 2)]
+    expect(planProblem(prompt)).toBe('')
+    expect(reviewPlan(prompt, ready(good, clauses, 2), ctx)).toMatchObject({ rows: ctx.history })
+    expect(reviewPlan(prompt, ready(good.slice().reverse(), clauses, 2), ctx)).toBe(invalidPlan)
+    expect(planProblem('帮我把之前的两' + unit + '，第二' + unit + '蓝球改为08')).toBeTruthy()
+  }
+})
+
+it.each([['两', 2], ['四', 4]] as const)('重新指明全部方案时不沿用前一注 · %s 份', (amount, count) => {
+  const lines = ['末一份蓝球留09', amount + '个都不要红球13']
+  const prompt = '帮我出' + amount + '份，' + lines.join('。')
+  const last = rule('keep_blue', [9], count)
+  expect(reviewPlan(prompt, ready([last, rule('avoid_red', [13])], lines, count), ctx))
+    .toMatchObject({ rows: ctx.history })
+  expect(reviewPlan(prompt, ready([last, rule('avoid_red', [13], count)], lines, count), ctx))
+    .toBe(invalidPlan)
+})
+
+it('完整分配后剩余的自由选择不能当作新增一注', () => {
+  const lines = ['前两组保留蓝球02', '后两组保留蓝球16']
+  const rules = [2, 2, 16, 16].map((n, i) => rule('keep_blue', [n], i + 1))
+  const msg = '来四组，' + lines.join('，') + '。其余随意。'
+  expect(reviewPlan(msg, ready(rules, [lines[0], lines[0], lines[1], lines[1]], 4), ctx))
+    .toMatchObject({ rows: ctx.history })
+})
+
+it('球号不能借用总数、序号和期数，显式条件外的口语仍可由模型补充', () => {
+  const prompt = '给我四份，第二份红球保留08，最近20期，再让另外几组的蓝色有点变化'
+  const check = (n: number) => reviewPlan(prompt, ready([rule('keep_red', [n], 2)], [prompt], 4, 20), ctx)
+  expect(check(8)).toMatchObject({ rows: all.slice(-20) })
+  for (const n of [2, 4, 20]) expect(check(n)).toBe(invalidPlan)
+})
+
+it.each([
+  ['头一份', '中间那份', '末一份'],
+  ['第一个注', '第２个注', '第三个注'],
+  ['首张', '中间一张', '最后那张'],
+])('相对位置和带量词的序号都指向单独的注 · %s', (first, middle, last) => {
+  const clauses = [first + '保留红球07', middle + '保留红球12', last + '保留红球22']
+  const prompt = '做三份，' + clauses.join('，')
+  const good = [rule('keep_red', [7], 1), rule('keep_red', [12], 2), rule('keep_red', [22], 3)]
+  const check = (rules: Rule[]) => reviewPlan(prompt, ready(rules, clauses, 3), ctx)
+  expect(check(good)).toMatchObject({ rows: ctx.history })
+  for (const target of [0, 1, 3]) expect(check([good[0], { ...good[1], target }, good[2]])).toBe(invalidPlan)
+})
+
+it.each(['前面两注', '除了第3注外其余每注', '除了第三注以外，另外每注', '除去末份以外，剩下两份', '第三份除外，其他的'])(
+  '子集和补集均不能扩成每注 · %s', subject => {
+    const text = subject + '蓝球固定07'
+    const prompt = '请来三份，' + text
+    const check = (targets: number[]) => reviewPlan(prompt, ready(targets.map(t => rule('keep_blue', [7], t)),
+      targets.map(() => text), 3), ctx)
+    expect(check([1, 2])).toMatchObject({ rows: ctx.history })
+    for (const wrong of [[0], [1], [3], [2, 3]]) expect(check(wrong)).toBe(invalidPlan)
+  })
+
+it.each(['红球08留给第一份', '请把红球08放进首注', '将红球08只放在第一个注'])(
+  '先出现的球号绑定到后面的受词 · %s', clause => {
+    const clauses = [clause, '蓝球06不要给第二份']
+    const prompt = '帮我做三份，' + clauses.join('，')
+    const good = [rule('keep_red', [8], 1), rule('avoid_blue', [6], 2)]
+    const check = (rules: Rule[]) => reviewPlan(prompt, ready(rules, rules.map(() => prompt), 3), ctx)
+    expect(check(good)).toMatchObject({ rows: ctx.history })
+    expect(check([rule('keep_red', [8], 2), rule('avoid_blue', [6], 1)])).toBe(invalidPlan)
+    expect(check([rule('keep_red', [8]), good[1]])).toBe(invalidPlan)
+    expect(check([good[0], rule('keep_blue', [6], 2)])).toBe(invalidPlan)
+  })
+
+it('后置受词可以同时指向非连续多注', () => {
+  const text = '来四组，红球08留给第一组和第三组'
+  const check = (targets: number[]) => reviewPlan(text, ready(targets.map(t => rule('keep_red', [8], t)),
+    targets.map(() => text), 4), ctx)
+  expect(check([1, 3])).toMatchObject({ rows: ctx.history })
+  expect(check([1])).toBe(invalidPlan)
+  expect(check([0])).toBe(invalidPlan)
+})
+
+it.each(['给我三份，红球06放在哪一份之后再定', '来三组，先挑一组放红球08',
+  '做两张，其中一张的蓝球固定07', '生成三注，任选一注要保留红球05'])(
+  '未指定对象的部分注不能静默扩大到所有注，也不外发 · %s', text => {
+    expect(planProblem(text)).toContain('未发送')
+    expect(typeof reviewPlan(text, ready([rule('keep_red', [8])], [text], 3), ctx)).toBe('string')
+  })
+
+it('明确的新一批号码可以分注换球，原有方案和本机限制不能借此绕过', () => {
+  const text = '给我做三个注，第一注蓝球08，第二注蓝球换成09，第三注蓝球11'
+  const rules = [8, 9, 11].map((n, i) => rule('keep_blue', [n], i + 1))
+  expect(planProblem(text)).toBe('')
+  expect(reviewPlan(text, ready(rules, rules.map(() => text), 3), ctx)).toMatchObject({ rows: ctx.history })
+  for (const prefix of ['刚才', '前面已有的', '之前', '不要外发，']) expect(planProblem(prefix + text)).toBeTruthy()
+  for (const prompt of ['做三份，每份蓝球任选一个，03或06', '来四注，任意两注最多重一个红球',
+    '做两张，各有一个蓝球，从08和09任选其一']) expect(planProblem(prompt), prompt).toBe('')
+})
+
+it('重新强调所有票时结束之前的单注范围', () => {
+  const text = '来三份，第二份红球留09，蓝色全都不要06'
+  const check = (target: number) => reviewPlan(text,
+    ready([rule('keep_red', [9], 2), rule('avoid_blue', [6], target)], ['第二份红球留09', '蓝色全都不要06'], 3), ctx)
+  expect(check(0)).toMatchObject({ rows: ctx.history })
+  expect(check(2)).toBe(invalidPlan)
+})
+
+it.each([
+  ['首尾两份', '中间两份', [1, 4]],
+  ['两端', '剩余未点名的两份', [1, 4]],
+  ['第二、四份', '其余两份', [2, 4]],
+  ['第一份', '从第二份起', [1]],
+  ['从第3份开始', '其余', [3, 4]],
+  ['前面两份', '剩下的', [1, 2]],
+] as const)('相对集合依据分配顺序形成互补子集 · %s，%s', (first, rest, indexes) => {
+  const a = first + '保留红球13', b = rest + '排除红球13'
+  const text = '帮我做四份，' + a + '，' + b
+  const check = (targets: number[]) => {
+    const rules = [1, 2, 3, 4].map(i => rule(targets.includes(i) ? 'keep_red' : 'avoid_red', [13], i))
+    return reviewPlan(text, ready(rules, rules.map(r => r.kind === 'keep_red' ? a : b), 4), ctx)
+  }
+  expect(check([...indexes])).toMatchObject({ rows: ctx.history })
+  expect(check(indexes.slice(1))).toBe(invalidPlan)
+  expect(check([1, 2, 3, 4])).toBe(invalidPlan)
+})
+
+it.each(['2单4双', '4双2单', '两单四双'])('形态计数不能中断注序或改变总数 · %s', ratio => {
+  const text = '第一套' + ratio + '，第三套保留蓝球09，一共三套'
+  const check = (target: number) => reviewPlan(text, ready([rule('odd', [2], target),
+    rule('keep_blue', [9], 3)], [ratio, '第三套保留蓝球09'], 3), ctx)
+  expect(check(1)).toMatchObject({ rows: ctx.history })
+  expect(check(0)).toBe(invalidPlan)
+})

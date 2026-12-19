@@ -28,7 +28,11 @@ READY = dict(status="ready", periods=None, evidence=["蓝球不能相同"],
              spec=dict(count=2, rules=[dict(kind="distinct_blue", values=[], soft=False, target=0)]))
 
 
-def reply(result=READY):
+PROPOSAL = dict(status="ready", periods=None, count=2,
+                rules=[dict(kind="distinct_blue", targets=[0], values=[], soft=False, sources=[2])])
+
+
+def reply(result=PROPOSAL):
     return httpx.Response(200, json=dict(
         model=MODEL, usage=dict(prompt_tokens=350, completion_tokens=85),
         choices=[dict(finish_reason="stop", message=dict(role="assistant", content=json.dumps(result)))]))
@@ -68,11 +72,12 @@ async def site(offline, tmp_path, monkeypatch):
 @pytest.mark.parametrize("status", ["ready", "clarify", "unsupported"])
 async def test_only_one_interpretation_no_history_or_extra_data(site, offline, status):
     result = READY if status == "ready" else dict(status=status, spec=None, periods=None, evidence=[])
-    offline.side_effect = [reply(result)]
+    wire_reply = PROPOSAL if status == "ready" else dict(status=status, count=None, periods=None, rules=[])
+    offline.side_effect = [reply(wire_reply)]
     response = body(await site.http.post(PLAN, json=INPUT))
     assert response == result | {"request_id": response["request_id"]}
     wire = json.loads(offline.call_args.args[0].content)
-    assert json.loads(wire["messages"][1]["content"]) == {"question": INPUT["message"]}
+    assert json.loads(wire["messages"][1]["content"]) == {"clauses": {"1": "帮忙凑两注，", "2": "蓝球不能相同"}}
     assert site.key not in str(wire)
     error(await site.http.post(PLAN, json=INPUT), 409, "REQUEST_COMPLETED")
     assert offline.call_count == 1
@@ -187,7 +192,7 @@ async def test_duplicate_request_busy_and_stop_while_in_flight(site, offline):
 
 
 async def test_malformed_delivery_spent_but_never_retried_or_returned(site, offline):
-    offline.side_effect = [reply(READY | dict(candidate={"blue": 4}))]
+    offline.side_effect = [reply(PROPOSAL | dict(candidate={"blue": 4}))]
     error(await site.http.post(PLAN, json=INPUT), 502, "INVALID_SUGGESTION")
     error(await site.http.post(PLAN, json=INPUT), 409, "REQUEST_FAILED")
     assert offline.call_count == site.budget.snapshot()["failed"] == 1
@@ -215,11 +220,14 @@ async def test_quota_and_timeout_preserve_unconfirmed_spend(site, offline):
 
 @pytest.mark.parametrize(("bad", "reason"), [
     (None, "PLAN_ENVELOPE"),
-    (READY | dict(candidate=None), "PLAN_SCHEMA"),
-    (READY | dict(periods=18), "PLAN_SCOPE"),
-    (READY | dict(evidence=["模型改写的文字"]), "PLAN_EVIDENCE"),
-    (READY | dict(spec=dict(count=2, rules=[dict(kind="avoid_blue", target=0, values=[8], soft=False)])),
+    (PROPOSAL | dict(candidate=None), "PLAN_SCHEMA"),
+    (PROPOSAL | dict(periods=18), "PLAN_SCOPE"),
+    (PROPOSAL | dict(rules=[PROPOSAL["rules"][0] | dict(sources=[99])]), "PLAN_EVIDENCE"),
+    (PROPOSAL | dict(rules=[PROPOSAL["rules"][0] | dict(targets=[1, 0])]), "PLAN_TARGET"),
+    (PROPOSAL | dict(rules=[dict(kind="avoid_blue", targets=[0], values=[8], soft=False, sources=[2])]),
      "PLAN_BALL"),
+    (PROPOSAL | dict(rules=[dict(kind="odd", targets=[0], values=[n], soft=False, sources=[2])
+                            for n in (2, 3)]), "PLAN_CONFLICT"),
 ])
 async def test_private_diagnostics_are_aggregate_only(site, offline, bad, reason):
     result = reply(bad)

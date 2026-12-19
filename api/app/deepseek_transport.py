@@ -18,7 +18,8 @@ from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REP
 from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
-from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, checked_plan, validate_plan_question
+from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, compile_plan, validate_plan_question
+from .plan_sources import clauses
 from .personal_budget import PersonalBudget
 from .service import ApiError
 from .sync_models import Exclusions, Selection, check_selection
@@ -270,7 +271,7 @@ def _plan_reply(response: dict, context: PlanContext) -> PlanResult | None:
         text = msg["content"]
         if type(text) is not str or len(text.encode("utf-8")) > AGENT_REPLY_BYTES:
             return None
-        return checked_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check)
+        return compile_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
@@ -371,7 +372,7 @@ class DeepSeekTransport:
                 "max_tokens": config.output_tokens, "stream": False, "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": PLAN_PROMPT},
-                    {"role": "user", "content": _encode({"question": question}).decode("utf-8")},
+                    {"role": "user", "content": _encode({"clauses": clauses(question)}).decode("utf-8")},
                 ],
             })
             if len(body) + 128 <= config.prompt_tokens:
