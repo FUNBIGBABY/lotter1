@@ -219,13 +219,16 @@ async def test_no_planning_on_long_inputs_still_compares_unverified_meaning(site
 
 @pytest.mark.anyio
 async def test_trimming_duplicate_verified_rules_cannot_disable_revalidation(site, offline):
-    text = "来两注，" + "".join(f"排除红球{i:02}，" for i in range(1, 12)) + "蓝号不同。"
-    offline.side_effect = [reply(candidate(use=list(range(1, 12)))),
-                           reply(candidate(use=list(range(2, 13))))]
+    # The compact ready example leaves more room. Force the correction
+    # past the byte budget even when the first proposal uses that example.
+    size = 16
+    text = "来两注，" + "".join(f"排除红球{i:02}，" for i in range(1, size)) + "蓝号不同。"
+    offline.side_effect = [reply(candidate(use=list(range(1, size)))),
+                           reply(candidate(use=list(range(2, size + 1))))]
     result = body(await site.http.post(PLAN, json=ASK | dict(message=text)))
     one, two = payloads(offline, text)
-    assert one["planning"] == two["planning"] and len(one["planning"]["known"]) == 12
-    assert two["feedback"]["verified_rules"] == [] and two["feedback"]["fix_known"] == [12]
+    assert one["planning"] == two["planning"] and len(one["planning"]["known"]) == size
+    assert two["feedback"]["verified_rules"] == [] and two["feedback"]["fix_known"] == [size]
     assert result["status"] == "clarify" and result["gaps"] == ["排除红球01"]
     assert site.budget.snapshot()["failed"] == offline.call_count == 2
 

@@ -24,8 +24,18 @@ type Context = {
   includeWorkflow?: boolean
   includeReview?: boolean
   includeGaps?: boolean
+  includeFailure?: boolean
 }
 export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。'
+
+// The final check may fail for a different reason from the first one.
+// Only the server's bounded codes select these local messages.
+const failures: Record<NonNullable<Plan['failure']>, string> = {
+  format: 'AI 返回的条件格式有误',
+  verification: '未能核实 AI 整理的条件',
+  budget: '剩余预算不足，未发起纠错',
+  limit: '纠错所需内容超过长度限制，未发起纠错',
+}
 
 const clarification: Record<NonNullable<Workflow['need']>, string> = {
   subject: '请写明每条要求适用于哪几注，例如第一注或每注。',
@@ -54,7 +64,7 @@ function localSteps(spec: NonNullable<Plan['spec']>, periods: Plan['periods']) {
 // Never render provider text or attach it to the next request. This vocabulary
 // describes the first check only, even when the second check failed elsewhere.
 const repairHints: Record<RepairReason, string> = {
-  schema: '首次未能整理成完整条件。请逐条核对必须满足和尽量满足的要求。',
+  schema: '首次返回的条件格式有误。',
   scope: '首次未能核实选号范围。请分别写明注数和期数。',
   target: '首次未能确定条件对应的注序。请写明每条要求适用于哪几注。',
   evidence: '首次有条件无法对应原话。请在同一句里写明对象和要求。',
@@ -64,7 +74,7 @@ const repairHints: Record<RepairReason, string> = {
 }
 
 export const repairFocus: Record<RepairReason, string> = {
-  schema: '每条要求是必须满足还是尽量满足',
+  schema: '各项条件和原话是否一致',
   scope: '生成注数和参考的开奖期数',
   target: '注序和每条条件适用的范围',
   evidence: '每条条件与原话是否一致',
@@ -127,19 +137,33 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
     if (!ctx.includeReview) return invalidPlan
     fields.push('gaps')
   }
+  if (ctx.includeFailure) {
+    if (!ctx.includeGaps) return invalidPlan
+    fields.push('failure')
+  }
   if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
-  const { requests, repair_reason: reason, gaps } = reply
+  const { requests, repair_reason: reason, gaps, failure } = reply
   if (ctx.includeGaps && (!Array.isArray(gaps) || gaps.length > 3 || (gaps.length && reply.status !== 'clarify') ||
       new Set(gaps).size !== gaps.length || ![...gaps].every(quote => verbatim(message, quote)))) return invalidPlan
   if (repair && ((requests !== 1 && requests !== 2) ||
       (reason !== null && (typeof reason !== 'string' || !Object.hasOwn(repairHints, reason))) ||
       (requests === 2 && (!reason || reason === 'conflict')) ||
       (requests === 1 && reason && reply.status !== 'clarify'))) return invalidPlan
+  if (ctx.includeFailure && failure !== null && (
+      typeof failure !== 'string' || !Object.hasOwn(failures, failure) ||
+      reply.status !== 'clarify' || reply.workflow?.need !== 'conditions' || reason === 'conflict' ||
+      ((failure === 'budget' || failure === 'limit') && (!repair || requests !== 1)))) return invalidPlan
 
   const result = checkProposal(message, reply, ctx, reason ?? undefined)
   if (typeof result !== 'string') return result
   const receipt = repair || ctx.includeWorkflow ? '已请求 DeepSeek ' + (requests ?? 1) + ' 次。' : ''
   if (reply.status === 'ready' || result === invalidPlan) return receipt + (reason ? repairHints[reason] : '') + result
+  if (ctx.includeFailure && failure) {
+    const detail = requests === 2 && failure === 'verification' && gaps?.length
+      ? '纠错后仍有遗漏' : (requests === 2 ? '纠错后，' : '') + failures[failure]
+    const summary = receipt + detail + '，未生成号码。输入已保留。'
+    return gaps?.length ? { summary, gaps: [...gaps] } : summary
+  }
   // The missing lines already identify what needs attention. Keep the
   // generic reminder short on mobile, but retain any more specific need.
   if (ctx.includeGaps && gaps?.length && reply.workflow?.need === 'conditions') {

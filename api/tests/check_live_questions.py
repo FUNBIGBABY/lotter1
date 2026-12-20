@@ -112,6 +112,7 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     question = "".join(clauses.values())
     recoverable = "配两注，第一注保留红球27，第二注排除红球27，蓝球各不相同。"
     unresolved = "配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。"
+    malformed = "配两注，第一注保留红球24，第二注排除红球24，蓝球各不相同。"
     reversed_action = "来两注，第一注必须保留红球08，第二注尽量排除蓝球06。"
     wrong_color = "来两注，第一注必须保留红球09，第二注尽量排除蓝球07。"
     lost = "来两注，蓝球不同，红色的奇偶给我平分一下。"
@@ -128,8 +129,8 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         assert user["feedback"]["missing"] == [3]
         assert user["feedback"]["reason"] == "evidence"
     elif correction:
-        assert question in (recoverable, unresolved, reversed_action, wrong_color)
-        expected = "target" if question in (recoverable, unresolved) else "ball"
+        assert question in (recoverable, unresolved, malformed, reversed_action, wrong_color)
+        expected = "target" if question in (recoverable, unresolved, malformed) else "ball"
         assert user["feedback"]["reason"] == expected
 
     def rule(kind, target, values, source, soft=False):
@@ -164,6 +165,15 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         assert user["planning"]["known"] == [rule("keep_blue", 1, [8], 2), rule("keep_blue", 2, [13], 3),
                                                rule("keep_blue", 3, [6], 4) | dict(targets=[3, 4])]
         proposal = dict(status="ready", count=4, periods=None, rules=[], use="all")
+    elif question == "做两注，蓝球不同，第一注保留红球06。":
+        assert user["planning"]["known"] == [rule("distinct_blue", 0, [], 2), rule("keep_red", 1, [6], 3)]
+        # The full reference is sufficient here. No extra request is needed
+        # just to repeat the empty list of additional rules.
+        proposal = dict(status="ready", count=2, periods=None, use="all")
+    elif question == "来两注，蓝球不同。":
+        # Even a valid reference cannot make an unsolicited action safe.
+        assert user["planning"]["known"] == [rule("distinct_blue", 0, [], 2)]
+        proposal = dict(status="ready", count=2, periods=None, use="all", rules=[], action="NEVER_DISPLAY")
     elif question == "来两注，第三注保留红球12。":
         # No safe index exists. An old-format clarification still receives
         # the locally diagnosed need without a second call.
@@ -201,14 +211,18 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         proposal = dict(status="ready", count=2, rules=[first, second], periods=None)
     elif question in ("请给我两注，第一注保留红球18，第二注排除红球18，两注蓝球不同。",
                       "请给我两注，第一注保留红球23，第二注排除红球23，两注蓝球不同。",
-                      recoverable, unresolved):
+                      recoverable, unresolved, malformed):
         # Swapping targets keeps all values and quotations valid, but assigns
-        # each condition to the wrong ticket. One case improves only when
-        # the interpreter receives targeted feedback; the other never does.
+        # each condition to the wrong ticket. Only a fully corrected
+        # proposal may pass after targeted feedback.
         ball = int(clauses["2"].split("红球")[1][:2])
-        keep, avoid = (1, 2) if ball == 18 or (question == recoverable and correction) else (2, 1)
+        keep, avoid = (1, 2) if ball == 18 or (correction and question in (recoverable, malformed)) else (2, 1)
         rules = [rule("keep_red", keep, [ball], 2), rule("avoid_red", avoid, [ball], 3),
                  rule("distinct_blue", 0, [], 4)]
+        if correction and question == malformed:
+            # The scope is fixed, but the model omitted a required strength.
+            # Report the final failure separately from the original problem.
+            del rules[1]["soft"]
         proposal = dict(status="ready", count=2, rules=rules, periods=None)
     else:
         assert question in ("给我搭一组，想匀一点", "一注，保证能中大奖")
@@ -393,7 +407,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–20 interpretation, omissions and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–21 interpretation, omissions and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -462,9 +476,10 @@ def main():
                 # 2 successful clarifications, 1 five-step plan, and two
                 # omission pairs (one repaired and one still incomplete).
                 # AI20 adds 2 immediate successes and 2 pairs (1 recovery).
-                assert budget["attempts"] == 58 and budget["success"] == 28
-                assert budget["failed"] == 30 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 58 * (880 * 2 + 120 * 8)
+                # AI21 adds 1 normalized success, 1 blocked action and 1 failed pair.
+                assert budget["attempts"] == 66 and budget["success"] == 30
+                assert budget["failed"] == 36 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 66 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

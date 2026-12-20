@@ -368,7 +368,7 @@ export function AssistantChat(props: Props) {
             <div className="plan-gaps">
               <strong>以下原话未能核实</strong>
               {props.notice.gaps.map(quote => <div key={quote} data-testid="plan-gap">「{quote}」</div>)}
-              请调整后再点「AI 理解条件」。
+              如需重试，请点「AI 理解条件」重新确认。
             </div>
           </>}
         </div>}

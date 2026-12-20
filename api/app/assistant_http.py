@@ -198,6 +198,8 @@ class AssistantService:
                 raw = await runtime.generate(context)
             finally:
                 disconnected.reset(token)
+                # Only bounded labels enter the per-process operator report.
+                request.state.plan_diagnostics = context.check.diagnostics
             attempt.received(self.meter.policy.charge_units)
             await check()
             if context.check.rejection:
@@ -209,6 +211,7 @@ class AssistantService:
                 error = ApiError(502, "INVALID_SUGGESTION", "条件解析未通过核验，请核对原文")
                 error.report_reason = context.check.stage
                 raise error
+            context.check.diagnostics.append("result." + (context.check.failure or result.status))
         try:
             await check()
         except Exception:

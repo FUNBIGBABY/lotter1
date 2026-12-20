@@ -19,7 +19,7 @@ from .assistant_provider import (AGENT_REPLY_BYTES, DEFAULT_INPUT_BYTES, MAX_REP
 from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
-from .intent_plan import PLAN_PROMPT, REVIEW_PROMPT, PlanContext, PlanResult, compile_plan, validate_plan_question
+from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, compile_plan, review_prompt, validate_plan_question
 from .plan_repair import CORRECTION_PROMPT, clarification, feedback
 from .plan_sources import clauses
 from .plan_workflow import PLANNING_PROMPT, Planning, prepare
@@ -386,7 +386,8 @@ class DeepSeekTransport:
             prompt = PLAN_PROMPT
             if planning:
                 content["planning"] = planning.payload()
-                prompt = REVIEW_PROMPT if check.reading else PLAN_PROMPT + PLANNING_PROMPT
+                prompt = (review_prompt(planning, check.reading) if check.reading
+                          else PLAN_PROMPT + PLANNING_PROMPT)
             if hints:
                 content["feedback"] = hints
                 prompt += CORRECTION_PROMPT
@@ -402,7 +403,29 @@ class DeepSeekTransport:
         def validate(response: dict):
             check.stage = "PLAN_ENVELOPE"
             check.correctable = False
-            return _plan_reply(response, context, planning)
+            check.difference = None
+            proposal = _plan_reply(response, context, planning)
+            which = "first" if check.requests == 1 else "second"
+            check.diagnostics.append(f"{which}.{proposal.status if proposal else check.stage}")
+            if not proposal:
+                if check.stage == "PLAN_SCHEMA":
+                    check.diagnostics.append(f"{which}.field.{check.difference or 'shape'}")
+                if check.requests == 1:
+                    check.diagnostics.append("eligible" if check.correctable else "ineligible")
+            return proposal
+
+        def failed(decision: str) -> PlanResult:
+            # Keep the first repair reason for billing, but attribute the final
+            # failure to the last check. A genuine local need takes precedence.
+            check.diagnostics.append(decision)
+            if not check.need and check.repair_reason != "conflict":
+                if decision == "skip.budget":
+                    check.failure = "budget"
+                elif decision == "skip.limit":
+                    check.failure = "limit"
+                else:
+                    check.failure = "format" if check.stage == "PLAN_SCHEMA" else "verification"
+            return clarification()
 
         first = payload()
         if len(first) + 128 > config.prompt_tokens and planning and planning.checks:
@@ -418,18 +441,20 @@ class DeepSeekTransport:
         result, _, ticket = await self._exchange(first, mode, task_id, config.output_tokens, validate, 1)
         if isinstance(result, PlanResult):
             return result
-        if not context.repair_consent and check.include_gaps and check.missing:
-            # Keep the failed receipt in the ledger. Only the user's own
-            # missing clauses can be returned, with no executable proposal.
-            return clarification()
-        if not context.repair_consent or check.stage == "PLAN_ENVELOPE":
+        if check.stage == "PLAN_ENVELOPE":
+            check.diagnostics.append("skip.envelope")
+            return None
+        if not context.repair_consent:
+            if check.include_gaps and check.missing:
+                return failed("skip.consent")
+            check.diagnostics.append("skip.consent")
             return None
 
         # Only a settled, understood failure can reach here. No transport
         # retries. The same request deadline and stop signal cover both calls.
         hints = feedback(question, check, known=planning.known if planning else ())
         if not hints:
-            return clarification()
+            return failed("skip.user" if check.need or check.repair_reason == "conflict" else "skip.invalid")
         second = payload(hints)
         # Prefer the original text and stable known IDs to redundant hints.
         # Always validate the full set, including checks omitted on the wire.
@@ -446,13 +471,14 @@ class DeepSeekTransport:
             planning = replace(planning, checks=())
             second = payload(hints)
         if len(second) + 128 > config.prompt_tokens:
-            return clarification()
+            return failed("skip.limit")
         stopped = disconnected.get()
         if stopped is not None and await stopped():
-            return clarification()
+            return failed("skip.stopped")
         check.requests = 2
         check.stage = "PLAN_ENVELOPE"
-        check.missing = ()
+        # compile_plan clears missing when a new proposal arrives. Keep
+        # the first excerpts if a second reservation never goes through.
         try:
             corrected, _, _ = await self._exchange(second, mode, task_id, config.output_tokens, validate, 2,
                                                     correction_after=ticket)
@@ -460,13 +486,13 @@ class DeepSeekTransport:
             # Never label the whole task unbilled after a settled first step.
             if exc.report_reason in ("REQUEST_STOPPED", "BUDGET_EXHAUSTED", "QUOTA_UNAVAILABLE"):
                 check.requests = 1
-                return clarification()
+                return failed("skip.stopped" if exc.report_reason == "REQUEST_STOPPED" else "skip.budget")
             if exc.report_reason in ("PROVIDER_AUTH", "PROVIDER_BALANCE"):
                 check.rejection = exc.report_reason
             return None
         if isinstance(corrected, PlanResult):
             return corrected
-        return None if check.stage == "PLAN_ENVELOPE" else clarification()
+        return None if check.stage == "PLAN_ENVELOPE" else failed("second.invalid")
 
     async def agent_turn(self, *, messages: list[dict], tools: list[dict], mode: AgentMode,
                          task_id: str, step: int) -> AgentTurn:

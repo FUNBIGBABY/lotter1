@@ -15,7 +15,7 @@ from .auth import AuthError, AuthFailure, AuthService, CsrfHeader
 from .conversation_models import (BatchRevision, BatchRevisionReply, ConversationDeleted, ConversationDetail, ConversationInput,
                                   ConversationList, ConversationReply, StopReceipt)
 from .conversation_store import ConversationStore
-from .intent_plan import PlanInput, PlanResult, RepairReason
+from .intent_plan import PlanFailure, PlanInput, PlanResult, RepairReason
 from .plan_workflow import PlanReview, PlanWorkflow, workflow
 from .plan_identity import TemporaryVersions, expired
 from .preference_models import apply_preferences
@@ -32,6 +32,7 @@ class PlanReply(PlanResult):
     request_id: UUID
     requests: Literal[1, 2] = Field(default_factory=lambda: 1)
     repair_reason: RepairReason | None = None
+    failure: PlanFailure | None = None
     workflow: PlanWorkflow | None = None
     review: PlanReview | None = None
     gaps: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
@@ -116,9 +117,13 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
         preview, check = await service.plan(request, body, history.subject(), idempotency_key, permitted)
         # The caller cannot supply the receipt and the model never sees it.
         receipt = dict(requests=check.requests, repair_reason=check.repair_reason) if body.repair_consent else {}
+        if body.include_failure:
+            receipt["failure"] = check.failure
         if body.include_workflow:
+            # A rejected proposal is not evidence of missing user information.
+            internal = body.include_failure and check.failure is not None
             receipt["workflow"] = workflow(preview.spec, preview.periods, preview.status,
-                                           check.need, check.repair_reason)
+                                           "conditions" if internal else check.need, check.repair_reason)
         if body.include_review:
             receipt["review"] = check.reading.review(preview.spec.count) if preview.spec and check.reading else None
         if body.include_gaps:

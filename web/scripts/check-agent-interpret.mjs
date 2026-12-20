@@ -48,7 +48,7 @@ async function exercise(mobile) {
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
   const half = '来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。'
   const different = '来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。'
-  const screenshot = 'test-results/ai20-' + engine + (mobile ? '-mobile' : '-desktop')
+  const screenshot = 'test-results/ai21-' + engine + (mobile ? '-mobile' : '-desktop')
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
@@ -72,11 +72,11 @@ async function exercise(mobile) {
     expect(response.status()).toBe(status)
     expect(plans.at(-1)).toEqual({
       message: text, provider_consent: 'deepseek', plan_consent: true, agent_mode: 'smart',
-      include_workflow: true, include_review: true, include_gaps: true,
+      include_workflow: true, include_review: true, include_gaps: true, include_failure: true,
       ...(allowRepair && { repair_consent: true }),
     })
     const reply = await response.json()
-    if (status === 200 && reply.status !== 'clarify') expect(reply.gaps).toEqual([])
+    if (status === 200 && reply.status !== 'clarify') expect(reply).toMatchObject({ gaps: [], failure: null })
     if (status === 200 && reply.status !== 'ready') expect(reply.review).toBeNull()
     return reply
   }
@@ -116,13 +116,17 @@ async function exercise(mobile) {
     await expect(review).not.toBeVisible()
   }
 
-  async function clarify(text, need, hint, count, reason = null) {
-    const requests = reason ? 2 : 1
+  async function clarify(text, need, hint, count, { reason = null, failure = null, requests = 1 } = {}) {
     expect(await confirm(text, true)).toMatchObject({
-      status: 'clarify', spec: null, periods: null, evidence: [], requests, repair_reason: reason,
+      status: 'clarify', spec: null, periods: null, evidence: [], requests, repair_reason: reason, failure,
       workflow: { steps: [], need },
     })
     for (const part of ['DeepSeek ' + requests + ' 次', hint, '未生成号码']) await expect(notice).toContainText(part)
+    if (failure) {
+      await expect(notice).toContainText('输入已保留')
+      await expect(notice).not.toContainText(/请写明|请补齐每条要求|NEVER_DISPLAY/)
+      expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
     await expect(field).toHaveValue(text)
     await expect(review).not.toBeVisible()
     await expect(chat.getByTestId('solve-evidence')).toHaveCount(count)
@@ -144,7 +148,7 @@ async function exercise(mobile) {
                        'workflow']) {
       expect(local).not.toHaveProperty(key)
     }
-    expect(JSON.stringify(runs.at(-1))).not.toMatch(/"(?:include_gaps|gaps|include_review|review|quote|facts|focus)":/)
+    expect(JSON.stringify(runs.at(-1))).not.toMatch(/"(?:include_failure|failure|include_gaps|gaps|include_review|review|quote|facts|focus)":/)
     expect(reply.result.solve_result).toMatchObject({ spec, requests: 0 })
     expect(reply.result.candidates).toHaveLength(spec.count)
     return reply
@@ -198,7 +202,9 @@ async function exercise(mobile) {
     await expect(notice).toContainText('未生成号码')
     await reject('一注，保证能中大奖')
     const partial = '帮我选一注，保留红球08和17，蓝球随意'
-    expect(await confirm(partial)).toMatchObject({ status: 'clarify', spec: null, gaps: ['保留红球08和17'] })
+    expect(await confirm(partial)).toMatchObject({
+      status: 'clarify', spec: null, failure: 'verification', gaps: ['保留红球08和17'],
+    })
     await expect(notice.getByTestId('plan-gap')).toHaveText('「保留红球08和17」')
     await expect(field).toHaveValue(partial)
     await expect(review).not.toBeVisible()
@@ -327,7 +333,8 @@ async function exercise(mobile) {
     // The second failed interpretation cannot lead to a third request,
     // partially applied rules, another local generation, or a saved turn.
     const unresolved = '配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。'
-    await clarify(unresolved, 'subject', '注序', 2, 'target')
+    const unverified = '未能核实 AI 整理的条件'
+    await clarify(unresolved, 'conditions', unverified, 2, { requests: 2, reason: 'target', failure: 'verification' })
     await page.screenshot({ path: screenshot + '-clarify.png' })
 
     const corrected = '配两注，第一注保留红球27，第二注排除红球27，蓝球各不相同。'
@@ -358,7 +365,7 @@ async function exercise(mobile) {
     // Both replies refer to the correct ticket and number. The second
     // fixes the colour alone, and still must not turn "尽量" into "必须".
     const wrongColor = '来两注，第一注必须保留红球09，第二注尽量排除蓝球07。'
-    await clarify(wrongColor, 'ball', '球色和球号', 3, 'ball')
+    await clarify(wrongColor, 'conditions', unverified, 3, { requests: 2, reason: 'ball', failure: 'verification' })
     await page.screenshot({ path: screenshot + '-strength.png' })
 
     const reversedAction = '来两注，第一注必须保留红球08，第二注尽量排除蓝球06。'
@@ -467,7 +474,8 @@ async function exercise(mobile) {
     await expect(review.getByTestId('plan-focus')).toHaveCount(1)
     await button(review, '取消').click()
     const again = '来两注，蓝球不同，红色的奇偶帮忙对半分。'
-    await clarify(again, 'conditions', '以下原话未能核实', 5, 'evidence')
+    const missed = { requests: 2, reason: 'evidence', failure: 'verification' }
+    await clarify(again, 'conditions', '以下原话未能核实', 5, missed)
     await expect(notice.getByTestId('plan-gap')).toHaveText('「红色的奇偶帮忙对半分」')
     expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     await page.screenshot({ path: screenshot + '-gap.png' })
@@ -528,7 +536,7 @@ async function exercise(mobile) {
       await expect(checked).toContainText('3 个不同蓝球')
       groups.push(result)
     }
-    await clarify(regressed, 'conditions', '纠错后仍有遗漏', 7, 'evidence')
+    await clarify(regressed, 'conditions', '纠错后仍有遗漏', 7, missed)
     await expect(notice.getByTestId('plan-gap')).toHaveText('「最后一注排除红球16」')
     await page.screenshot({ path: screenshot + '-regressed.png' })
 
@@ -544,14 +552,46 @@ async function exercise(mobile) {
     await checkOrder(amended.candidates)
     await expect(chat.getByTestId('solve-evidence')).toHaveCount(8)
 
+    // The last response can fail at a different stage from the first.
+    // Neither failure may be presented as information missing from the user.
+    const blocked = '来两注，蓝球不同。'
+    const malformed = '配两注，第一注保留红球24，第二注排除红球24，蓝球各不相同。'
+    const format = 'AI 返回的条件格式有误'
+    await clarify(blocked, 'conditions', format, 8, { reason: 'schema', failure: 'format' })
+    await expect(notice).not.toContainText('纠错后')
+    await clarify(malformed, 'conditions', format, 8, { requests: 2, reason: 'target', failure: 'format' })
+    await expect(notice).toContainText('纠错后')
+    await page.screenshot({ path: screenshot + '-format.png' })
+
+    // Expanding a complete reference still needs an independent confirmation
+    // and must preserve the facts, their evidence and the local-only execution.
+    const compact = '做两注，蓝球不同，第一注保留红球06。'
+    const expanded = await confirm(compact, true)
+    const compactSpec = { count: 2, rules: [
+      { kind: 'distinct_blue', target: 0, values: [], soft: false },
+      { kind: 'keep_red', target: 1, values: [6], soft: false },
+    ] }
+    expect(expanded).toMatchObject({ status: 'ready', requests: 1, repair_reason: null, spec: compactSpec })
+    await checkWorkflow(expanded, ['solve', 'verify'])
+    await checkReview(expanded, compactSpec.rules, ['蓝球不同', '第一注保留红球06'])
+    await expect(review).toContainText('DeepSeek 1 次')
+    await expect(review).not.toContainText('已纠错')
+    expect(runs).toHaveLength(8)
+    const { result: resolved } = await generate(compactSpec)
+    expect(resolved.solve_result.met).toEqual([true, true])
+    expect(resolved.candidates[0].reds).toContain(6)
+    expect(resolved.candidates[0].blue).not.toBe(resolved.candidates[1].blue)
+    await checkOrder(resolved.candidates)
+    await expect(chat.getByTestId('solve-evidence')).toHaveCount(9)
+
     await button(chat, '会话历史').click()
     const [updated] = await Promise.all([
       page.waitForResponse(r => r.url() === origin + path + conversation.id),
       button(dialog(page, '会话历史'), '继续对话第1项').click(),
     ])
     const history = await updated.json()
-    expect(history.turns).toHaveLength(8)
-    for (const [index, reply] of [localResult, chosen, batch, ...groups, amended].entries()) {
+    expect(history.turns).toHaveLength(9)
+    for (const [index, reply] of [localResult, chosen, batch, ...groups, amended, resolved].entries()) {
       const turn = history.turns[index + 2]
       expect(turn.result.solve_result.spec).toEqual(reply.solve_result.spec)
       expect(turn.result.candidates).toEqual(reply.candidates)
@@ -564,11 +604,12 @@ async function exercise(mobile) {
       ...missing.map(([text]) => text), task, ...sources, 'workflow', 'planning', half, different,
       ...plan.evidence, ...single.evidence, '"review":', '"include_review":', '"quote":', '"facts":', '"focus":',
       lost, again, '红色的奇偶帮忙对半分', '"include_gaps":', '"gaps":', sampled, repaired, regressed,
-      revised, ...changed.evidence, '最后一注排除红球16', '"checks":']) {
+      revised, ...changed.evidence, '最后一注排除红球16', '"checks":', blocked, malformed, compact,
+      'NEVER_DISPLAY', '"include_failure":', '"failure":']) {
       expect(JSON.stringify(history)).not.toContain(text)
     }
-    expect(plans).toHaveLength(21)
-    expect(runs).toHaveLength(8)
+    expect(plans).toHaveLength(24)
+    expect(runs).toHaveLength(9)
     expect(errors).toEqual([])
   } catch (error) {
     await page.screenshot({ path: screenshot + '-failure.png' })
@@ -581,7 +622,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13–20 consent, scope, correction, workflow, review, omissions, groups, local solution, history and viewport passed')
+  console.log(engine + ' AI13–21 consent, scope, correction, workflow, review, omissions, groups, format, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }

@@ -31,6 +31,10 @@ CORRECTION_PROMPT = (
 
 _DIFFERENCES = {
     "reference": "use为数组时只填本题planning.known的顺序编号，从1开始，不能重复。原文分句编号仅用于sources。也可不用引用，完整列出rules。",
+    "count": "count应为整批总注数，填写1至5之间的整数。",
+    "periods": "periods仅填指定的取样期数，未指定填null。",
+    "rules": "必须提供rules数组。逐条写出未被引用覆盖的条件，不能只交付一部分。",
+    "use": "use只能引用本题已提供的known编号。也可省略use，在rules完整列出要求。",
     "shape": "ready须给出总注数和非空规则，展开后最多40条。请逐条核对类型与参数数目。",
     "kind": "仅用规则清单里的kind。先判断原意能否表示，不能把多个条件拼成新类型。",
     "values": "values必须是整数数组。每种规则按其定义提供参数，指定蓝球列表表示任选一个。",

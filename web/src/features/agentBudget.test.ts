@@ -93,9 +93,19 @@ it.each([true, false])('纠错开关 %s 只改变当次理解授权，网页只�
   expect(path).toBe('/api/v1/me/conversations/plan')
   expect(JSON.parse(String(options?.body))).toEqual({
     message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true,
-    include_workflow: true, include_review: true, include_gaps: true,
+    include_workflow: true, include_review: true, include_gaps: true, include_failure: true,
     ...(repair && { repair_consent: true }),
   })
+})
+
+it('理解接口无法核实时提示保留输入和核对费用，不猜测缺失条件或付费次数', async () => {
+  const id = crypto.randomUUID()
+  fetchMock.mockResolvedValueOnce(Response.json({
+    request_id: id, error: { code: 'INVALID_SUGGESTION', message: '不应展示的内容' },
+  }, { status: 502, headers: { 'X-Request-ID': id, 'Cache-Control': 'no-store' } }))
+  await expect(requestPlan(csrf, '来两注，蓝球不同', 'smart', controller.signal, true, spending))
+    .rejects.toThrow(/^未能核实 AI 整理的条件，未生成号码。输入已保留，请核对本次费用。$/)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
 it('本机计划按已确认的步骤和有效样本展示，不添加新的付费入口', () => {
@@ -126,7 +136,7 @@ it('缺少两次预算、快速模式、非布尔授权和已停止均不启动�
 })
 
 it.each([
-  ['target', '注序'], ['measure', '奇偶、大小'], ['schema', '必须满足'], ['scope', '开奖期数'],
+  ['target', '注序'], ['measure', '奇偶、大小'], ['schema', '各项条件和原话是否一致'], ['scope', '开奖期数'],
   ['ball', '球色和球号'], ['evidence', '与原话是否一致'],
 ] as const)('纠错后的预览标明实际次数、核对重点 %s 和免费本机生成，不再提示重写', (corrected, focus) => {
   const html = renderToStaticMarkup(createElement(SolveConsent, {

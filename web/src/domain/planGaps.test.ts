@@ -68,6 +68,9 @@ it('拒绝不可执行或就绪响应中的缺失片段，错误的澄清不显�
   const accepted = reviewPlan(text, { ...ready, gaps: [] }, ctx)
   expect(accepted).toMatchObject({ instruction: { localOnly: true } })
   expect(JSON.stringify(accepted)).not.toContain('"gaps"')
+  const latest = { ...ctx, includeFailure: true }
+  expect(reviewPlan(text, { ...ready, gaps: [], failure: null }, latest)).toEqual(accepted)
+  expect(reviewPlan(text, { ...ready, gaps: [], failure: 'format' }, latest)).toBe(invalidPlan)
   expect(reviewPlan(text, { ...ready, gaps: [originals[0]] }, ctx)).toBe(invalidPlan)
   expect(reviewPlan(message, { ...reply, status: 'unsupported' }, ctx)).toBe(invalidPlan)
   expect(reviewPlan(message, { ...reply, status: 'unsupported', gaps: [] }, ctx)).toContain('未生成号码')
@@ -75,5 +78,60 @@ it('拒绝不可执行或就绪响应中的缺失片段，错误的澄清不显�
     const result = reviewPlan(message, { ...reply, ...bad }, ctx)
     expect(result).toContain(invalidPlan)
     expect(result).not.toHaveProperty('gaps')
+  }
+})
+
+const current = { ...ctx, includeFailure: true }
+const stopped: Reply = { ...reply, workflow: { steps: [], need: 'conditions' }, gaps: [], failure: 'format' }
+
+it.each([
+  ['format', 1, 'schema', '条件格式有误'],
+  ['format', 2, 'evidence', '条件格式有误'],
+  ['verification', 2, 'schema', '未能核实 AI 整理的条件'],
+  ['budget', 1, 'measure', '预算不足，未发起纠错'],
+  ['limit', 1, 'target', '超过长度限制，未发起纠错'],
+] as const)('内部失败 %s 按最终原因提示，保留实际次数 %s，不把首次失败归咎于用户', (failure, requests, reason, detail) => {
+  const result = reviewPlan(message, { ...stopped, failure, requests, repair_reason: reason }, current, true)
+  if (typeof result !== 'string') throw Error('错误进入了条件预览')
+  expect(result).toContain('DeepSeek ' + requests + ' 次')
+  expect(result).toContain(detail)
+  expect(result).toContain('未生成号码。输入已保留')
+  expect(result.includes('纠错后')).toBe(requests === 2)
+  expect(result).not.toMatch(/请补齐|请写明|必须满足|已纠错/)
+})
+
+it.each([false, true])('核验失败仍只在对话内列出未核实的原话，纠错授权 %s', repair => {
+  const problem: Reply = { ...stopped, failure: 'verification', gaps: originals,
+    ...(repair && { requests: 2, repair_reason: 'evidence' }) }
+  const result = reviewPlan(message, problem, current, repair)
+  if (typeof result === 'string' || !('gaps' in result)) throw Error('未显示原话')
+  expect(result.gaps).toEqual(originals)
+  expect(result.gaps).not.toBe(originals)
+  expect(result.summary).toContain(repair ? 'DeepSeek 2 次。纠错后仍有遗漏' : 'DeepSeek 1 次。未能核实')
+  expect(result.summary).not.toContain('请补齐')
+  for (const quote of originals) expect(result.summary).not.toContain(quote)
+  expect(reviewPlan(message, { ...problem, gaps: ['意外内容'] }, current, repair)).toBe(invalidPlan)
+})
+
+it('失败字段必须按请求出现，澄清原因和旧版回执保持独立', () => {
+  expect(reviewPlan(message, reply, current)).toBe(invalidPlan)
+  expect(reviewPlan(message, stopped, ctx)).toBe(invalidPlan)
+  expect(reviewPlan(message, { ...reply, failure: null }, current)).toEqual(reviewPlan(message, reply, ctx))
+  const { gaps: _gaps, ...other } = stopped
+  expect(reviewPlan(message, other, { ...current, includeGaps: false })).toBe(invalidPlan)
+  for (const failure of [undefined, {}, 'toString', '__proto__', '外部内容', ['format'], 1, 'limit', 'budget']) {
+    expect(reviewPlan(message, { ...stopped, failure } as Reply, current)).toBe(invalidPlan)
+  }
+  for (const change of [{ status: 'unsupported' }, { evidence: originals }, { periods: 5 },
+    { spec: { count: 1, rules: [] } }, { review: { facts: [], complete: false } }, { workflow: reply.workflow },
+    { workflow: { need: 'conditions', steps: ['solve'] } }, { extra: '外部内容' }]) {
+    const result = reviewPlan(message, { ...stopped, ...change } as Reply, current)
+    expect(result).toContain(invalidPlan)
+    expect(result).not.toContain('条件格式有误')
+    expect(result).not.toHaveProperty('gaps')
+  }
+  for (const failure of ['budget', 'limit'] as const) {
+    expect(reviewPlan(message, { ...stopped, failure, repair_reason: 'target', requests: 2 }, current, true))
+      .toBe(invalidPlan)
   }
 })

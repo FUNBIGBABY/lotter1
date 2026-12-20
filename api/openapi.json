@@ -2266,6 +2266,10 @@
             "title": "Agent Mode",
             "type": "string"
           },
+          "include_failure": {
+            "title": "Include Failure",
+            "type": "boolean"
+          },
           "include_gaps": {
             "title": "Include Gaps",
             "type": "boolean"
@@ -2320,6 +2324,23 @@
             "maxItems": 40,
             "title": "Evidence",
             "type": "array"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "format",
+                  "verification",
+                  "budget",
+                  "limit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
           },
           "gaps": {
             "items": {

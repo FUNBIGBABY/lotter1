@@ -51,6 +51,21 @@ REASONS = {
 
 _DUPLICATE_CODES = {code for code, _ in DUPLICATES.values()}
 
+# No arbitrary provider names, values or identifiers. A 200 clarification
+# may follow two invalid attempts, so keep these counters separate from HTTP.
+_PLAN_LABELS = {
+    "eligible", "ineligible", "skip.envelope", "skip.consent", "skip.user", "skip.invalid",
+    "skip.limit", "skip.stopped", "skip.budget", "second.invalid",
+    "result.ready", "result.clarify", "result.unsupported", "result.format", "result.verification",
+    "result.limit", "result.budget",
+}
+for _step in ("first", "second"):
+    _PLAN_LABELS.update(f"{_step}.{code}" for code in REASONS if code.startswith("PLAN_"))
+    _PLAN_LABELS.update(f"{_step}.{status}" for status in ("ready", "clarify", "unsupported"))
+    _PLAN_LABELS.update(f"{_step}.field.{name}" for name in (
+        "status", "count", "periods", "rules", "need", "use", "targets", "kind", "values", "soft", "sources",
+        "shape", "extra_field"))
+
 
 def _category(reason: str | None) -> str:
     if reason in _DUPLICATE_CODES:
@@ -72,7 +87,7 @@ class TrialReport:
         self._days: dict[date, Counter] = {}
         self._lock = Lock()
 
-    def record(self, status: int, elapsed_ms: int, reason: str | None):
+    def record(self, status: int, elapsed_ms: int, reason: str | None, plan: tuple | list = ()):
         # Never query the ledger in the response path. The counters are not used for admission.
         try:
             day = self._meter.today()
@@ -83,6 +98,7 @@ class TrialReport:
             totals = self._days.setdefault(day, Counter())
             totals["requests"] += 1
             totals["elapsed_ms"] += elapsed_ms
+            totals.update(label for label in plan if label in _PLAN_LABELS)
             if 200 <= status < 300:
                 totals["success"] += 1
             else:
@@ -116,6 +132,7 @@ class TrialReport:
         with self._lock:
             counts = self._days.get(day, Counter()).copy()
         n = counts["requests"]
+        planning = {k: v for k, v in counts.items() if k in _PLAN_LABELS}
         provider = self._runtime.deepseek_budget
         if provider is not None:
             from .deepseek_budget import BudgetError
@@ -127,6 +144,7 @@ class TrialReport:
             "day": day.isoformat(), "timezone": "Asia/Shanghai", "simulated": provider is None,
             **({"deepseek_lifetime": lifetime} if provider is not None else {}),
             "scope": self._scope, "enabled_now": self._runtime.enabled,
+            **({"plan_process": planning} if planning else {}),
             "http_process": {
                 "requests": n, "success": counts["success"], "failed": n - counts["success"],
                 "average_ms": round(counts["elapsed_ms"] / n, 1) if n else None,

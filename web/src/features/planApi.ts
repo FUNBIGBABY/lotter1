@@ -20,11 +20,11 @@ export async function requestPlan(csrf: string, message: string, mode: AgentMode
   }
   const body: Api['PlanInput'] = {
     message, agent_mode: mode, provider_consent: 'deepseek', plan_consent: true,
-    include_workflow: true, include_review: true, include_gaps: true,
+    include_workflow: true, include_review: true, include_gaps: true, include_failure: true,
     ...(repair && { repair_consent: true }),
   }
   return assistantPost<Api['PlanReply']>('plan', csrf, body, signal, code => new AccountError(
-    code === 'INVALID_SUGGESTION' ? invalidPlan + '请检查注数、期数和各项要求。' : providerError(code, mode) ||
+    code === 'INVALID_SUGGESTION' ? invalidPlan + '输入已保留，请核对本次费用。' : providerError(code, mode) ||
     '未能确认理解结果。未生成号码，已发出的请求可能计费，请核对预算。'
   ), modes[mode].timeout)
 }

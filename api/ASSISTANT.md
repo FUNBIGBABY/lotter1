@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-20 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI20 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-20 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI21 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI21 条件提案与失败分类](#ai21)**　按本题已核实的要求简化提案。可选返回最后一次核验失败的类别，保留原有纠错回执。
 
 **[AI20 逐项拆解与纠错](#ai20)**　沿用原文核对接口。在同一次模型请求中区分已知条件与待核对项。纠错时按要求和注序重新比对整份提案。
 
@@ -363,6 +365,25 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path ../web/node_modules/.cache/p09-bro
 - 新回答交付前，除结构和保留、排除规则外，还检查常见中文开奖次数、统计期数、中奖承诺和换球说明。换球需与前一注恰好相差一颗球。校验失败返回 `INVALID_SUGGESTION`，不交付候选或写入新回合。已返回的外部用量仍计入试用成本。未决请求保留预占。
 - 只有获得真实试用授权并确认预算后，才可显式追加 `--live`。命令先通过离线验收，再检查已有累计账本、标记和至少五次余量，使用演示数据最多尝试五次。执行期间暂停其他试用请求，发现并发、未决、答案或计量异常即停。没有自动重试。勿加入自动测试或发布脚本。
 - 在 `web/` 构建 `build:assistant` 和 `build:conversation` 后运行 `npm run measure:assistant`。可用 `-- <游客目录> <账号目录>` 指定独立构建。脚本按文件计算 gzip 体积，并对当前检出的前端算法运行固定样本。
+
+<a id="ai21"></a>
+
+## AI21 · 条件提案与失败分类
+
+`POST /api/v1/me/conversations/plan` 新增严格布尔值 `include_failure`，默认关闭。开启时须同时启用 `include_workflow`、`include_review`、`include_gaps`。该选项不授权纠错或生成。旧客户端未启用时响应不含 `failure`。
+
+| 开启时的 `failure` | 说明 |
+| --- | --- |
+| `null` | 没有技术失败提示。继续按状态处理预览、需要用户决定的事项或不支持的任务 |
+| `format` | 最后一次收到的条件对象未通过结构校验 |
+| `verification` | 无法核实条件，不能据此断定用户缺少哪一项信息 |
+| `budget`、`limit` | 剩余预算不足或纠错请求过长，未发起第二次请求 |
+
+非空值仅用于无可执行方案的 `clarify`，`workflow.need` 为 `conditions`，`steps` 为空。有本机明确缺项或冲突时优先提示用户决定。已同意纠错才带 `requests` 和 `repair_reason`，后者仍描述首次失败。纠错请求未发出时保留已核实的遗漏引文。服务商外层回复异常、无纠错许可且无可返回引文的无效提案等仍走原错误响应。
+
+服务端在原话核对模式下按实际提供的 `planning.known` 选择提案示例。单个整数形式的 `targets`、`sources` 可展开为单元素数组。仅当已知条件足以覆盖整题、注数与期数一致且明确引用全部已知条件时，才把缺少的 `rules` 还原为空数组。没有已知条件时整体引用不贡献任何规则。展开后仍验证全案，网页收到的规则格式不变。未声明字段或嵌套操作不能触发追加请求。
+
+本机试用报告快照的 `plan_process` 只在有计数时出现。按日累计首答与纠错的检查阶段、固定字段类别、是否具备纠错条件、跳过原因和可返回的方案状态。同一请求可能记入多项。无方案的 HTTP 错误另见 `http_process`。这些计数不代表用户确认、最终交付或计费次数。见[隔离测试](./tests/test_plan_formats.py)。
 
 <a id="ai20"></a>
 

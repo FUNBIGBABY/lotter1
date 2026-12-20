@@ -87,7 +87,8 @@ def create_app(feed: Feed | None = None, *, check_entry: Callable[[bool], bool] 
                 response.status_code, elapsed)
             if request.method == "POST" and request.url.path in metered_paths[1:]:
                 api.state.assistant_report.record(response.status_code, elapsed,
-                                                  getattr(request.state, "report_reason", None))
+                                                  getattr(request.state, "report_reason", None),
+                                                  getattr(request.state, "plan_diagnostics", ()))
         response.headers["X-Request-ID"] = str(request.state.request_id)
         response.headers["Cache-Control"] = "no-store"
         return response

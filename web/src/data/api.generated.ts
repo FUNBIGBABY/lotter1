@@ -1308,6 +1308,8 @@ export interface components {
              * @enum {string}
              */
             agent_mode: "quick" | "smart" | "deep";
+            /** Include Failure */
+            include_failure?: boolean;
             /** Include Gaps */
             include_gaps?: boolean;
             /** Include Review */
@@ -1333,6 +1335,8 @@ export interface components {
         PlanReply: {
             /** Evidence */
             evidence: string[];
+            /** Failure */
+            failure?: ("format" | "verification" | "budget" | "limit") | null;
             /** Gaps */
             gaps?: string[];
             /** Periods */
