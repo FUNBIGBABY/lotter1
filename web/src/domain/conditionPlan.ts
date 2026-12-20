@@ -1,9 +1,8 @@
 import type { components } from '../data/api.generated'
 import type { Instruction } from './assistantCommands'
-import { isBallEdit } from './assistantFollow'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { readRequest } from './assistantRequest'
-import { reviewCoverage, scopeMismatch, scopedNewBatch, unresolvedSubject } from './planScope'
+import { editsPriorTicket, reviewCoverage, scopeMismatch, unresolvedSubject } from './planScope'
 import { previousUnavailable } from './assistantTools'
 import { hasResult, type Draw } from './draw'
 import { recentVerifiedRows } from './liveAnalysis'
@@ -82,7 +81,7 @@ export function planProblem(message: string) {
   if (request.localOnly) return '已按要求留在本机。请用发送键查询或按条件选号。'
   if (request.declined) return '本次不选号，未发送给 AI。查数或分析请用发送键。'
   if (unresolvedSubject(request.line)) return '请先明确条件适用于哪几注，未发送给 AI。'
-  if (request.repeatOnly || (isBallEdit(message) && !scopedNewBatch(request.line))) {
+  if (request.repeatOnly || editsPriorTicket(request.line)) {
     return '理解条件只用于新选号。要沿用条件或改号，请用发送键。'
   }
   return ''

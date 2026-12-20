@@ -7,7 +7,7 @@ manual review; it must not erase a known obligation in another clause.
 import re
 from dataclasses import dataclass, field
 
-from .plan_sources import (_EDGE, _MEASURES, _NUM, _REMAINING, _TICKET, _UNIT, _number,
+from .plan_sources import (_EDGE, _MEASURES, _NUM, _REMAINING, _TICKET, _TOTAL, _UNIT, _number,
                            _text, clauses, ordered_blues, scope, staged_targets)
 from .solve_models import SolveRule, SolveSpec
 from .ticket_facts import red_partitions
@@ -44,7 +44,7 @@ def _atoms(fact: Fact) -> tuple[Fact, ...]:
     return (fact,)
 
 
-_LEAD = re.compile(r"^(?:请|麻烦|帮忙|帮我|给我|想要|生成|挑|选|给|配|来|做|出|要|一共|总共|按|看|参考|最近|近|过去|开奖|:)+")
+_LEAD = re.compile(r"^(?:请|麻烦|帮忙|帮我|给我|想要|生成|挑|选|给|配|来|做|出|要(?!是)|一共|总共|按|看|参考|最近|近|过去|开奖|:)+")
 _ALL_SLOTS = re.compile(rf"(?:每[一1]?|所有|各){_TICKET}|共同|全部都")
 _SCOPE = re.compile(rf"({_NUM}){_TICKET}(?:的?[红蓝][球号色]?)?(?:都|均|各|一律)")
 _SOFT = re.compile(r"尽量|尽可能|最好|优先|偏好|倾向于?|能的话")
@@ -65,10 +65,12 @@ _ALTERNATIVES = re.compile(
     rf"(?:{_BLUE}(?P<choice>不是|要么)|不是{_BLUE})(\d{{1,2}})号?,?(?P<join>就是|要么)(?:{_BLUE})?(\d{{1,2}})号?"
 )
 _FINAL_ACTION = re.compile(r"(?<=\d)号?(?:就|也)?(不|别|得|要)(?:放|选|用|带)(?:进去|进来|上)?$")
-_SPLIT = re.compile(rf"(?:并且|而且|同时|并|再|还|以及|和|且|、)(?=(?:{_ACTION}|红|蓝|尽量|必须|一定))")
+_SPLIT = re.compile(rf"(?:并且|而且|同时|并|再|还|以及|(?<![总之])和|且|、)"
+                    rf"(?=(?:{_ACTION}|红|蓝|{_SOFT.pattern}|{_MUST.pattern}))")
 _JOIN = re.compile(r"(?<= )(?:与|和|及|、|,)(?= )")
+_NO_REPEAT = r"(?:不能|不许|别|不要|不得|不)(?:撞车?|重[样复叠合号]?)"
 _DISTINCT = re.compile(r"蓝(?:号|球|色)?(?:要|需)?(?:各|互|互相|两两|彼此|相互)?"
-                       r"(?:不(?:同|一样|相同|重复|重样?)|互异|(?:不能|别|不要|不得)(?:撞车?|重样?|重复|一样|相同))")
+                       rf"(?:{_NO_REPEAT}|不同|互异|(?:不能|别|不要|不得|不)(?:一样|相同))")
 _INTERVAL = re.compile(r"(?:红(?:号|球|色)?的?)?(和值|总和|跨度|极差)(?:要|需|得)?(?:控制|保持|落)?(?:在|为|从|是|:)?"
                        r"(\d{1,3})(?:到|至|-|~|—|–)(\d{1,3})(?:之间)?")
 _BLUE_AXIS = re.compile(r"蓝(?:号|球|色)?(?:要|是|选|用|只用|为)?([奇偶单双])[数号]?(?:[里中]任[意选][一1]个)?")
@@ -101,6 +103,7 @@ _RED_FILTER = re.compile(
 _ELLIPSIS = re.compile(rf"(?:都|均)?(?:(?:{_SOFT.pattern}|{_MUST.pattern})?{_ACTION})(?:为|是)?(?:{_NUM})")
 _SAME_VALUES = re.compile(rf"([红蓝])(?:的|球|号|色)?(?:这|那)?({_AMOUNT})[颗个枚](?:号|球)?(?:我)?(?:都|也)?({_ACTION})")
 _SINGLE_VALUE = re.compile(rf"(?:这|那)(?:[一1])?[颗个枚]([红蓝])(?:球|号)(?:都|也)?({_ACTION})")
+_POINTED_VALUE = re.compile(rf"(?P<colour>[红蓝])[球号色]?(?P<action>{_ACTION})(?:这|那)(?:[一1])?[颗个枚](?:球|号|数字|号码)")
 _TOPIC = re.compile(r"(?:再|先|然后|接着)?(?:说|看|管|选|安排|关于|至于)?([红蓝])(?:的|球|号|色)(?:方面|先安排|部分|如下|先选|:)?")
 _POINT_BACK = (rf"(?:前面|刚才|刚刚|之前|刚)(?:说|提到|给出)的"
                rf"(?:(?:这|那)?(?P<size>{_AMOUNT})|这|那)[个颗枚]")
@@ -184,6 +187,10 @@ class SourceFacts:
     certified: set[str] = field(default_factory=set)
     local_references: set[int] = field(default_factory=set)
     withdrawn: dict[int, Requirement] = field(default_factory=dict)
+    # Untranslated fragments keep their own subject and colour. They can
+    # prompt a check but must never be executed or listed as verified.
+    pending: dict[int, list[tuple[str, tuple[int, ...]]]] = field(default_factory=dict, repr=False)
+    ambiguous_ball: bool = False
 
     def spec(self, count: int) -> SolveSpec | None:
         rules = [SolveRule(target=t, kind=r.fact.kind, values=list(r.fact.values), soft=r.fact.soft)
@@ -217,11 +224,19 @@ class _BallContext:
         if self.topic and positioned:
             colour, source = self.topic
             coloured = colour + line
+            if colour == "蓝":
+                # A single blue can itself be odd or even. The same words
+                # without a heading can describe a count among six reds.
+                axis = _SOFT.sub("", _MUST.sub("", line))
+                if re.fullmatch(r"(?:选|用|要|给)?(?:[一1][个颗枚])?[奇偶单双][数号]?", axis):
+                    if _SOFT.search(line) and _MUST.search(line):
+                        return None
+                    return Fact("blue_odd", (int(bool(re.search("[奇单]", axis))),), bool(_SOFT.search(line))), source
             pool = _BALL.fullmatch(coloured) if colour == "蓝" else None
             if (_ELLIPSIS.fullmatch(line) or _BLUE_AXIS.fullmatch(coloured) or (pool and pool["choice"])) and (
                     fact := _read(coloured)):
                 return fact, source
-        if m := _REUSE.fullmatch(line) or _REUSE_AFTER.fullmatch(line):
+        if m := _REUSE.fullmatch(line) or _REUSE_AFTER.fullmatch(line) or _POINTED_VALUE.fullmatch(line):
             colour = m["colour"]
             choices = [(values, i) for c, values, i in self.mentions if colour == c]
             if colour in self.ambiguous or len(choices) != 1:
@@ -253,7 +268,7 @@ class _BallContext:
             values = tuple(dict.fromkeys(n for _, group, _ in recent for n in group))
         else:
             return None
-        if len(values) != _number(m["size"] or "一"):
+        if len(values) != _number(m.groupdict().get("size") or "一"):
             return None
         fact = _read(colour + m["action"] + "、".join(map(str, values)))
         return (fact, source) if fact else None
@@ -267,10 +282,10 @@ _REPLACEMENT = re.compile(r"([红蓝])(?:色|球|号)?(?:改|换)(?:为|成|定|
 
 
 def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int, Requirement]:
-    """Retire a tentative choice only on a local, unambiguous replacement.
+    """Split a local, explicit revision into surviving and retired targets.
 
-    Match the entire subject, colour and action. Never erase another
-    ticket's requirement or treat a later mention as an implicit override.
+    Only a single fixed ball can be replaced. Never pick a member of a
+    list, promote a preference, or infer which unaddressed tickets changed.
     """
     changes = {}
     for n in range(2, len(parts) + 1):
@@ -280,19 +295,32 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
         previous = n - 1
         if previous > 1 and _RETRACT.fullmatch(_text(parts[str(previous)]).strip(_EDGE)):
             previous -= 1
-        before = scope(_text(parts[str(previous)]).strip(_EDGE), count)
+        prior_text = _text(parts[str(previous)]).strip(_EDGE)
+        if _REMAINING.search(prior_text) or _REMAINING.search(current):
+            continue
+        before = scope(prior_text, count)
         after = scope(current, count)
-        if before.targets != after.targets or (count > 1 and not before.targets):
+        if not after.targets <= before.targets or (not after.targets and (count > 1 or before.targets)):
             continue
-        old, new = _TENTATIVE.fullmatch(before.rest.strip()), _REPLACEMENT.fullmatch(after.rest.strip())
-        if not old or not new or old[1] != new[1] or int(old[2]) == int(new[2]):
+        new = _REPLACEMENT.fullmatch(after.rest.strip().removeprefix("的"))
+        if not new:
             continue
-        if not all(1 <= int(item[2]) <= (33 if item[1] == "红" else 16) for item in (old, new)):
+        original = before.rest.strip().removeprefix("的")
+        if prior := _TENTATIVE.fullmatch(original):
+            original = prior[1] + prior[2]
+        old = _read(original)
+        kind = "keep_red" if new[1] == "红" else "keep_blue"
+        if not old or old.kind != kind or old.soft or len(old.values) != 1:
             continue
-        kind = "keep_red" if old[1] == "红" else "keep_blue"
-        targets = tuple(sorted(before.targets)) or (0,)
-        source.withdrawn[previous] = Requirement(Fact(kind, (int(old[2]),), False), targets, (previous,))
-        changes[n] = Requirement(Fact(kind, (int(new[2]),), False), targets, (n,))
+        value = int(new[2])
+        limit = 33 if new[1] == "红" else 16
+        if value == old.values[0] or not (1 <= old.values[0] <= limit and 1 <= value <= limit):
+            continue
+        targets = tuple(sorted(after.targets)) or (0,)
+        source.withdrawn[previous] = Requirement(old, targets, (previous,))
+        if remaining := before.targets - after.targets:
+            changes[previous] = Requirement(old, tuple(sorted(remaining)), (previous,))
+        changes[n] = Requirement(Fact(kind, (value,), False), targets, (n,))
     return changes
 
 
@@ -320,7 +348,7 @@ def source_facts(question: str, count: int) -> SourceFacts:
         prior, antecedent = antecedent, None
         number = int(key)
         text = _text(part).strip(_EDGE)
-        if number in result.withdrawn:
+        if number in result.withdrawn and number not in changes:
             result.complete = False
             continue
         if replacement := changes.get(number):
@@ -367,7 +395,9 @@ def source_facts(question: str, count: int) -> SourceFacts:
             context.uncertain(body)
             result.complete = False
             continue
-        line = _ALL_SLOTS.sub("", body.replace(" ", ""))
+        # Remove an explicit batch total before stripping units. Otherwise
+        # its verb can look like a request for a sum of six red balls.
+        line = _ALL_SLOTS.sub("", _TOTAL.sub("", body.replace(" ", "")))
         if positions:
             line = line.removeprefix("仅")
         line = re.sub(r"(上|前)[一1]期", r"\1期", line)
@@ -394,7 +424,10 @@ def source_facts(question: str, count: int) -> SourceFacts:
                 continue
             pieces = _SPLIT.split(line)
             for piece in pieces:
+                blue_topic = context.topic and context.topic[0] == "蓝" and positions and not re.search("[红蓝]", piece)
                 fact = _read(piece)
+                if blue_topic and fact and fact.kind in ("odd", "small"):
+                    fact = None
                 source = number
                 if not fact and len(pieces) == 1 and (resolved := context.resolve(piece, bool(positions), number)):
                     fact, source = resolved
@@ -416,6 +449,11 @@ def source_facts(question: str, count: int) -> SourceFacts:
                     fact = _read(("跨度" if axis == "span" else "和值") + piece)
                     source = axis_source
                 if not fact:
+                    if _POINTED_VALUE.fullmatch(piece):
+                        result.ambiguous_ball = True
+                    targets = owner[0] if owner else (0,)
+                    pending = ("蓝球" if blue_topic else "") + piece
+                    result.pending.setdefault(number, []).append((pending, targets))
                     context.uncertain(piece)
                     known = False
                     result.complete = False
@@ -455,8 +493,7 @@ def redundant_targets(spec: SolveSpec) -> set[int]:
             and common.issuperset(_atoms(Fact(rule.kind, tuple(rule.values), False)))}
 
 
-def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question: str,
-             missing: set[int] | None = None) -> tuple[str, str] | None:
+def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question: str) -> tuple[str, str] | None:
     """Return only a local stage and a fixed diagnostic, never a proposed value."""
     parts = clauses(question)
     expected: dict[tuple[Fact, int], set[int]] = {}
@@ -485,13 +522,6 @@ def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question
                 return stage(fact), "strength"
             if any(other == fact for other, _ in actual):
                 return "PLAN_TARGET", "assignment"
-            if missing is not None:
-                # Keep all wholly absent clauses available for one repair,
-                # without relabelling a strength or target error as missing.
-                present = {(item.kind, item.values) for item, _ in actual}
-                for (item, _), anchors in expected.items():
-                    if (item.kind, item.values) not in present:
-                        missing.update(anchors)
             return stage(fact), "missing"
         references = [parts[str(i)].strip().strip(_EDGE).strip() for i in indices]
         if any(not any(ref in quote or quote in ref for ref in references) for quote in quotes):

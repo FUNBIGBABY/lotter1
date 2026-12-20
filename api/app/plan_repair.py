@@ -23,7 +23,9 @@ _HINTS: dict[str, tuple[RepairReason, str]] = {
 CORRECTION_PROMPT = (
     "这是唯一一次纠错。feedback由拾彩给出，explicit_targets仅标注部分分句中明确提及的注序，"
     "verified_rules是拾彩从原话直接核实的部分要求，必须保留其含义和适用对象。未列出的要求也要核对。"
-    "请根据clauses重新列出完整方案，保留其他条件、软硬程度和原话依据。不要为了通过检查删除条件。"
+    "keep_known和fix_known分别标出已对齐和需修正的known序号，两组都要落实。"
+    "recheck按分句指出仍需理解的各项线索，不能当成已核实条件。"
+    "根据clauses重建完整方案，保留其他条件、软硬程度和原话依据。不要为了通过检查删除条件。"
     "没把握时返回clarify，不能执行时返回unsupported，不要输出修改说明。"
 )
 
@@ -43,7 +45,7 @@ _DIFFERENCES = {
 }
 
 
-def feedback(question: str, check: PlanCheck) -> dict | None:
+def feedback(question: str, check: PlanCheck, *, known: tuple[dict, ...] = ()) -> dict | None:
     issue = _HINTS.get(check.stage)
     if issue is None or check.requests != 1:
         return None
@@ -59,6 +61,7 @@ def feedback(question: str, check: PlanCheck) -> dict | None:
     # Rebuild all hints from the user's text. Even the ticket count used
     # to resolve relative positions must not come from the failed proposal.
     verified = []
+    count = None
     try:
         count = explicit_count(question)
         if count and 1 <= count <= 5:
@@ -74,6 +77,14 @@ def feedback(question: str, check: PlanCheck) -> dict | None:
         pass
     result = {"reason": reason, "instruction": instruction + _DIFFERENCES.get(check.difference, ""),
               "explicit_targets": anchors, "verified_rules": verified}
+    if delta := check.comparison:
+        if known and tuple(verified) == known:
+            result["keep_known"] = list(delta.matched)
+            result["fix_known"] = list(delta.retry)
+        if count and delta.recheck:
+            result["recheck"] = [item.hint() for item in delta.recheck[:40]]
+        if delta.extra and check.difference != "extra":
+            result["instruction"] += _DIFFERENCES["extra"]
     if check.missing:
         result["missing"] = list(check.missing[:40])
         result["instruction"] += ("missing列出未核实的原话分句号。重新读每一项，按实际语义补全对应规则和来源。"

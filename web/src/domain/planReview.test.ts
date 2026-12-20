@@ -191,6 +191,97 @@ it.each([false, true])('历史频次超出显式窗口时只阻止硬性要求 �
 })
 
 const uncertain = { facts: [], complete: false }
+
+it.each(['先说蓝球', '关于蓝号', '蓝色先安排'])('明确球色主题沿用到同句内各个点名的对象 · %s', topic => {
+  const pair = '前两张优先用双数', last = '末张请给我一个奇数', exclude = '红号不要13'
+  const prompt = '来三张，' + [topic, pair, last].join('，') + '。' + exclude + '。'
+  const evidence = [topic + '，' + pair, topic + '，' + pair, [topic, pair, last].join('，'), exclude]
+  const rules = [rule('blue_odd', [0], 1, true), rule('blue_odd', [0], 2, true),
+    rule('blue_odd', [1], 3), rule('avoid_red', [13])]
+  const inspect = (rs: Rule[]) => reviewPlan(prompt, { ...ready, spec: { count: 3, rules: rs },
+    evidence, review: uncertain }, ctx)
+  expect(inspect(rules)).toMatchObject({ rows: ctx.history })
+  for (const changed of [rule('odd', [1], 3), rule('blue_odd', [0], 3), rule('blue_odd', [1], 3, true)]) {
+    expect(inspect([rules[0], rules[1], changed, rules[3]])).toContain(invalidPlan)
+  }
+  expect(inspect([{ ...rules[0], soft: false }, ...rules.slice(1)])).toContain(invalidPlan)
+})
+
+it.each(['先说蓝球。', '先说蓝球，再说红球，', '第一注蓝球，', '先说红号，'])(
+  '红球计数不继承已经结束或只属于某注的球色主题 · %s', prefix => {
+    const last = '第二注请给我一个奇数'
+    const inspect = (r: Rule) => reviewPlan('来两注，' + prefix + last, { ...ready,
+      spec: { count: 2, rules: [r] }, evidence: [last], review: uncertain }, ctx)
+    expect(inspect(rule('odd', [1], 2))).toMatchObject({ rows: ctx.history })
+    expect(inspect(rule('blue_odd', [1], 2))).toContain(invalidPlan)
+  })
+
+it('已指定红球个数时不再沿用前面的蓝球主题', () => {
+  const pair = '前两张红球一个奇数', last = '末张给我一个偶数'
+  const text = '来三张，先说蓝球，' + pair + '，' + last
+  const inspect = (kind: 'odd' | 'blue_odd') => reviewPlan(text, { ...ready, spec: { count: 3,
+    rules: [rule(kind, [1], 1), rule(kind, [1], 2), rule('odd', [5], 3)] },
+    evidence: [pair, pair, last], review: uncertain }, ctx)
+  expect(inspect('odd')).toMatchObject({ rows: ctx.history })
+  expect(inspect('blue_odd')).toContain(invalidPlan)
+})
+
+it.each([
+  ['蓝色本想定06，算了', '蓝色改定12'],
+  ['蓝球原来想固定06', '蓝球换成12'],
+  ['蓝号原打算选06，不对', '蓝球改为12'],
+])('新选号单注的暂定值有同题依据 · %s', (before, after) => {
+  const text = ['来一注', before, after, '红球一定得留06'].join('，')
+  const rules = [rule('keep_blue', [12]), rule('keep_red', [6])]
+  expect(planProblem(text)).toBe('')
+  expect(reviewPlan(text, { ...ready, spec: { count: 1, rules }, evidence: [after, '红球一定得留06'],
+    review: uncertain }, ctx)).toMatchObject({ rows: ctx.history })
+  for (const wrong of ['上一注，' + text, text + '，把红球06换成28', text.replace(before, '红球保留06'),
+    text.replace(before, '蓝球排除06'), text.replace(before, '蓝球本想用06和08')]) {
+    expect(planProblem(wrong), wrong).toContain('改号')
+  }
+})
+
+it.each([
+  ['前两注蓝球固定08', '第二注蓝球改为13', 'keep_blue', 8, 13, 2],
+  ['前两注保留红球12，不对', '第一注的红球换成23', 'keep_red', 12, 23, 1],
+  ['第1至2注蓝号本想选03', '第二注蓝号改用11', 'keep_blue', 3, 11, 2],
+] as const)('局部改口只替换被点名的那一注 · %s %s', (before, after, kind, old, next, target) => {
+  const last = '后两注蓝球固定06'
+  const common = '每注' + (kind === 'keep_blue' ? '红球保留' : '蓝球排除') + String(old).padStart(2, '0')
+  const text = ['来四注', before, after, last, common].join('，') + '。'
+  const quotes = [before.split('，')[0], after, last, last, common]
+  const rules = [rule(kind, [old], 3 - target), rule(kind, [next], target), rule('keep_blue', [6], 3),
+    rule('keep_blue', [6], 4), rule(kind === 'keep_blue' ? 'keep_red' : 'avoid_blue', [old])]
+  // Make the server's review mirror the proposal, even for the wrong ones.
+  // The browser must still verify the scoped change against the original.
+  const inspect = (rs: Rule[], evidence = quotes, prompt = text) => reviewPlan(prompt, {
+    ...ready, spec: { count: 4, rules: rs }, evidence,
+    review: { complete: true, facts: rs.map((rule, i) => ({ rule, quote: evidence[i] })) },
+  }, ctx)
+  expect(planProblem(text)).toBe('')
+  expect(inspect(rules)).toMatchObject({ focus: Array(5).fill(false) })
+  for (let i = 0; i < rules.length; i++) {
+    expect(inspect(rules.filter((_, j) => j !== i), quotes.filter((_, j) => j !== i))).toContain(invalidPlan)
+  }
+  expect(inspect([...rules, rule(kind, [old], target)], [...quotes, text])).toContain(invalidPlan)
+  expect(inspect([rule(kind, [next], 3 - target), ...rules.slice(1)])).toContain(invalidPlan)
+  expect(inspect([rules[0], rule(kind, [old], target), ...rules.slice(2)])).toContain(invalidPlan)
+  expect(inspect([rules[0], { ...rules[1], soft: true }, ...rules.slice(2)])).toContain(invalidPlan)
+  for (const prefix of ['刚才的', '上次的', '这四注', '沿用已存方案', '照号码单']) {
+    expect(planProblem(prefix + '，' + text)).toContain('改号')
+  }
+})
+
+it.each(['前两注排除红球08', '前两注保留红球08和12', '前两注尽量保留红球08', '前两注保留蓝球08',
+  '前两注保留红球08，蓝球固定06', '每注保留红球08'])('改口不能删除不相关或不确定的条件 · %s', before => {
+  const after = '第二注红球改为13'
+  const text = ['来三注', before, after].join('，')
+  const rules = [rule('keep_red', [8], 1), rule('keep_red', [13], 2)]
+  expect(reviewPlan(text, { ...ready, spec: { count: 3, rules }, evidence: [before, after], review: uncertain }, ctx))
+    .toContain(invalidPlan)
+})
+
 it.each([
   ['帮忙想一张', '蓝色碰到07就换一个', 'avoid_blue', 7],
   ['请配一注', '如果抽到红号22就换一颗', 'avoid_red', 22],

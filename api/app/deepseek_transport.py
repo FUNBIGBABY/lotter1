@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import replace
 from uuid import UUID
 
 import httpx
@@ -404,6 +405,9 @@ class DeepSeekTransport:
             return _plan_reply(response, context, planning)
 
         first = payload()
+        if len(first) + 128 > config.prompt_tokens and planning and planning.checks:
+            planning = replace(planning, checks=())
+            first = payload()
         if len(first) + 128 > config.prompt_tokens and planning:
             # Optional references never displace the original question.
             planning = None
@@ -423,12 +427,24 @@ class DeepSeekTransport:
 
         # Only a settled, understood failure can reach here. No transport
         # retries. The same request deadline and stop signal cover both calls.
-        hints = feedback(question, check)
+        hints = feedback(question, check, known=planning.known if planning else ())
         if not hints:
             return clarification()
         second = payload(hints)
-        if len(second) + 128 > config.prompt_tokens and hints["verified_rules"]:
-            second = payload({**hints, "verified_rules": []})
+        # Prefer the original text and stable known IDs to redundant hints.
+        # Always validate the full set, including checks omitted on the wire.
+        for key in ("verified_rules", "recheck", "keep_known", "fix_known"):
+            if len(second) + 128 <= config.prompt_tokens:
+                break
+            if key in hints:
+                if key == "verified_rules":
+                    hints[key] = []
+                else:
+                    del hints[key]
+                second = payload(hints)
+        if len(second) + 128 > config.prompt_tokens and planning and planning.checks:
+            planning = replace(planning, checks=())
+            second = payload(hints)
         if len(second) + 128 > config.prompt_tokens:
             return clarification()
         stopped = disconnected.get()

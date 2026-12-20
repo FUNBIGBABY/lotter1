@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from .models import Model
+from .plan_coverage import Item, questions_to_check
 from .plan_facts import SourceFacts, source_facts
 from .plan_sources import (_EDGE, _UNIT, _number, _text, clauses, excerpt, explicit_count, scope, undecided,
                            unsupported_relation)
@@ -54,6 +55,13 @@ class Reading:
 
     question: str
     _facts: dict[int, SourceFacts] = field(default_factory=dict, init=False)
+    _items: dict[int, tuple[Item, ...]] = field(default_factory=dict, init=False)
+
+    def items(self, count: int) -> tuple[Item, ...]:
+        facts = self.facts(count)
+        if count not in self._items:
+            self._items[count] = questions_to_check(self.question, facts, count)
+        return self._items[count]
 
     def facts(self, count: int) -> SourceFacts:
         # A correction may change the number of tickets. Resolve relative
@@ -127,9 +135,13 @@ class Planning:
     periods: int | None
     known: tuple[dict, ...]
     remaining: tuple[int, ...]
+    checks: tuple[dict, ...] = ()
 
     def payload(self) -> dict:
-        return {"count": self.count, "periods": self.periods, "known": self.known, "remaining": self.remaining}
+        fields = {"count": self.count, "periods": self.periods, "known": self.known, "remaining": self.remaining}
+        if self.checks:
+            fields["checks"] = self.checks
+        return fields
 
 
 def _periods(rest: str) -> set[int]:
@@ -148,19 +160,32 @@ _FIELD = r"(?:号码|球号|颜色|球色|哪个[红蓝]球|红[球色号]?(?:�
 _MISSING = re.compile(
     rf"(?P<item>{_FIELD}).{{0,5}}{_DEFER}|{_DEFER}.{{0,5}}(?P<after>{_FIELD})"
 )
+_PENDING_CHOICE = re.compile(rf"^(?:到底|具体)?(?:要|选|用|挑|取)?哪[一1]?[个颗枚](?:我|还|都|暂时)*{_DEFER}")
 
 
 def _missing(question: str) -> Need | None:
     # Identify the unresolved quantity in its own clause. A pending
     # statistic is not necessarily an unresolved ticket position.
+    previous = ""
     for part in clauses(question).values():
-        if match := _MISSING.search(_text(part)):
+        text = _text(part)
+        if match := _MISSING.search(text):
             field = match["item"] or match["after"]
-            if field == "期数":
-                return "periods"
-            if field == "注数":
-                return "count"
-            return "conditions" if field == "次数" else "ball"
+        elif previous and re.fullmatch(rf"(?:还|我|都|暂时)*{_DEFER}", text.strip(_EDGE)) and (
+                noun := re.search(rf"{_FIELD}$", previous)):
+            field = noun[0]
+        elif previous and _PENDING_CHOICE.match(text) and re.search(r"[红蓝][球号色]|球号|号码", previous):
+            field = "球号"
+        else:
+            # Resolve a deferred field only across a comma. A new sentence,
+            # unrelated clause or explicit ticket unit ends the reference.
+            previous = text.rstrip(",") if text.endswith(",") else ""
+            continue
+        if field == "期数":
+            return "periods"
+        if field == "注数":
+            return "count"
+        return "conditions" if field == "次数" else "ball"
     return "subject" if undecided(question) else None
 
 
@@ -203,10 +228,15 @@ def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | N
     if len(parts) > 40:
         return None, None
     known: tuple[dict, ...] = ()
+    checks = ()
     covered: set[int] = set()
     try:
         if count:
             facts = reading.facts(count) if reading else source_facts(question, count)
+            if facts.ambiguous_ball:
+                return None, "ball"
+            if reading:
+                checks = tuple(item.hint() for item in reading.items(count)[:40])
             if spec := facts.spec(count):
                 check_static_constraints(spec)
                 if impossible_window(spec, periods):
@@ -215,6 +245,7 @@ def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | N
                 # A subject or antecedent may be cited by another rule, yet
                 # still contain an unresolved requirement of its own.
                 covered = {int(k) for k, v in parts.items() if v.strip().strip(_EDGE).strip() in facts.certified}
+                covered.difference_update(facts.pending)
                 covered.update(facts.withdrawn)
     except SolveError:
         return None, "conflict"
@@ -226,7 +257,7 @@ def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | N
     if not re.search("[红蓝]", rest) and re.search(
             r"(?:避开|排除|保留|锁定|不选|不要|不带)(?:0?[1-9]|1[0-6])(?:号)?(?:[,、;。!?\n]|$)", rest):
         need = "ball"
-    return Planning(count, periods, known, remaining), need
+    return Planning(count, periods, known, remaining, checks), need
 
 
 def workflow(spec: SolveSpec | None, periods: int | None, status: str,

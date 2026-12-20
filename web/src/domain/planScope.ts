@@ -138,6 +138,7 @@ function subjects(line: string, size: number, excerpt = false) {
   const tickets = Array.from({ length: size }, (_, i) => i + 1)
   const assigned = new Set<number>()
   const segments: Segment[] = []
+  const named = new Set<number[]>()
   let total: number | undefined
   let targets = all
   let cursor = 0
@@ -209,13 +210,14 @@ function subjects(line: string, size: number, excerpt = false) {
     } else {
       segments.push({ targets, text: before })
       targets = selected.size ? [...selected] : all
+      if (list || relative || ends) named.add(targets)
       recipientTargets = undefined
     }
     // A disjoint pair or "one of the tickets" never establishes a total.
     if (quantifier && /任|另|其中/.test(quantifier) && !subset) return
   }
   segments.push({ targets, text: line.slice(cursor) })
-  return { segments, total }
+  return { segments, total, named }
 }
 
 // A replacement conditional on a future draw is an exclusion. Only
@@ -226,15 +228,41 @@ function conditionalExclusions(line: string) {
     '$1排除$2$3球$4')
 }
 
-export function scopedNewBatch(line: string) {
+const clauseEnd = /,(?!\d)|[;。!?\n]/
+const tentativeBall = /^的?([红蓝])[色球号]?(?:本来?想|原[本来]?想|原[本来]?打算|原计划)(?:定|固定|选|用|留)(?:为|在)?(\d{1,2})号?$/
+const retraction = /^(?:算了|等等|不对|作废|撤回|我改主意了)$/
+const replacementBall = /^的?([红蓝])[色球号]?[改换][成为定选用](\d{1,2})号?$/
+
+// A tentative choice followed by a complete same-colour revision has
+// its antecedent here. Still inspect every other clause for a prior edit.
+function singleRevision(line: string) {
+  const parts = line.split(clauseEnd)
+  const i = parts.findIndex(part => replacementBall.test(part))
+  if (i < 1) return
+  const j = retraction.test(parts[i - 1]) ? i - 2 : i - 1
+  if (j < 0 || !tentativeBall.test(parts[j]) || !revisedBall(parts[j], parts[i])) return
+  return [...parts.slice(0, j), ...parts.slice(i + 1)].join(',')
+}
+
+function hasEdit(line: string) {
+  return isBallEdit(line) || /[红蓝][色球号]?改[定选用]\d/.test(line)
+}
+
+export function editsPriorTicket(line: string) {
+  return hasEdit(line) && !scopedNewBatch(line)
+}
+
+function scopedNewBatch(line: string) {
   const total = [...markers(line)].find(m => m[5])
-  if (!total || /上次|刚才|刚刚|之前|原来|原有|原先|原注|旧号|现有|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(line)) return false
+  if (!total) return false
   const lead = line.slice(0, total.index)
   if (!/(?:给我|生成|做|出|来|推荐|选|配|凑|挑|想要|帮[忙我]想|安排|弄|整|开)(?:出|一共|总计|全新|新的?|一下|双色球|号码)*(?:共)?$/.test(lead)) return false
   const count = periodCount(total[5])
-  const normalized = conditionalExclusions(line)
+  const normalized = conditionalExclusions((count === 1 ? singleRevision(line) : undefined) ?? line)
+  if (/上次|刚才|刚刚|之前|原来|原有|原先|原注|旧号|现有|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(normalized) ||
+      /号码单|收藏|前一[注组份套张]|照旧|沿用|同上/.test(normalized)) return false
   if (normalized !== line) {
-    return count >= 1 && count <= 5 && !/号码单|收藏|前一[注组份套张]|照旧|沿用|同上/.test(line) && !isBallEdit(normalized)
+    return count >= 1 && count <= 5 && !hasEdit(normalized)
   }
   return count >= 2 && !!subjects(line, count)?.segments.some(p => p.targets !== all)
 }
@@ -247,12 +275,23 @@ const ball = /^(?:keep|avoid)_(?:red|blue)$/
 const intro = /^(?:请你?|麻烦|帮忙|帮我|帮着|给我|替我|我想要?|想要|生成|推荐|挑|选出?|配|来|做|凑|出|一共|总共|按|参考|参照|根据|最近|近|过去|开奖|号码|都要?|全都|均|也|还要|要|的|:)+/
 type Fact = Rule & { source?: string }
 
+// Only a separate heading can supply the colour to later ticket groups.
+// A sentence boundary or an explicit colour ends that shared context.
+function nextBlueTopic(text: string, initial: boolean, active: boolean) {
+  const heading = /^(?:再|先|然后|接着)?(?:说|看|管|选|安排|关于|至于)?蓝[的球号色](?:方面|先安排|部分|如下|先选|:)?$/
+  for (const [i, part] of text.split(/([,;。!?\n])/).entries()) {
+    if ((i > 0 || initial) && heading.test(part)) active = true
+    else if (/[红蓝;。!?\n]/.test(part)) active = false
+  }
+  return active
+}
+
 // Consume only complete constraints, retaining their original text for
 // per-rule evidence checks. Unfamiliar clauses leave the question open.
-function readConditions(text: string) {
+function readConditions(text: string, blueTopic = false) {
   const rules: Fact[] = []
   let complete = true
-  for (const source of text.split(split)) {
+  for (const [index, source] of text.split(split).entries()) {
     const clause = source.replace(/上[一1]期|前[一1]期/g, '上期').replace(livePeriodPattern, '')
     const soft = preference.test(clause)
     if (soft && mandatory.test(clause)) {
@@ -269,6 +308,7 @@ function readConditions(text: string) {
       .replace(/([红蓝]球?)别要(?=\d)/, '$1不要')
       .replace(/([红蓝]球?)就?(用|选|保留|取)(?:刚刚?|前面)(?:说|提到)的(?=\d)/, '$1$2')
       .replace(/^(红球)(?=[0-6零一二三四五六两][个颗枚]?[奇偶单双大小]|奇偶|大小|和值|跨度|全)/, '')
+      .replace(replacementBall, '$1球是$2')
       .replace(/([红蓝]球)(?:应该是|换成|改为|改成)/g, '$1是')
       .replace(/([红蓝]球?)(?:都|全|两两|彼此|相互)*(?:别|避免|不能|不要|不可|不许|不得)(?:有|再)?(?:撞车?|重样|雷同|重复|相同|一样|重合)$/, '$1不同')
       .replace(/(\d)号?(?:就|也)?(?:别|不要|不许|不能|不准)(?:放|选|用|带)(?:进去|进来|上)?$/, '$1不要')
@@ -280,6 +320,13 @@ function readConditions(text: string) {
       .replace(/(\d)号球?$/, '$1')
       .replace(/^(?:[一1][个颗枚])([奇偶单双大小])(?:数|号)?(?:也|都)不(?:要|留|选|取|用|带)$/, '0个$1数')
     if (!clean) continue
+    if (blueTopic && index === 0 && !/[红蓝]/.test(source)) {
+      const parity = clean.match(/^(?:选|用|要|给)?(?:[一1][个颗枚])?([奇偶单双])[数号]?$/)
+      if (parity) {
+        rules.push({ kind: 'blue_odd', values: [/[奇单]/.test(parity[1]) ? 1 : 0], soft, target: 0, source })
+        continue
+      }
+    }
     const count = clean.match(/^([0-6零一二三四五六两])[个颗枚]([奇偶单双大小])(?:数|号|球)?$/)
     if (count) {
       const label = count[2], n = periodCount(count[1])
@@ -307,6 +354,29 @@ function readConditions(text: string) {
     }
   }
   return { rules, complete }
+}
+
+// A new choice can replace part of an earlier group only when two
+// adjacent clauses name the group and its subset explicitly. The second
+// clause will still be checked with its own scope, value and quotation.
+function revisedBall(source: string, changed: string) {
+  const next = changed.match(replacementBall)
+  if (!next) return
+  const tentative = source.match(tentativeBall)
+  const parsed = readConditions(tentative ? tentative[1] + '球保留' + tentative[2] : source)
+  const [old] = parsed.rules
+  const limit = next[1] === '蓝' ? 16 : 33
+  if (!parsed.complete || parsed.rules.length !== 1 || old.soft || old.values.length !== 1 ||
+      old.kind !== (next[1] === '蓝' ? 'keep_blue' : 'keep_red') || old.values[0] === Number(next[2]) ||
+      ![old.values[0], Number(next[2])].every(n => n >= 1 && n <= limit)) return
+  return { ...old, source }
+}
+
+function revisedGroup(before: Segment, after: Segment) {
+  if (!after.targets.every(i => before.targets.includes(i))) return
+  const prior = before.text.split(clauseEnd)
+  if (prior.pop() !== '' || prior.length !== 1 && !(prior.length === 2 && retraction.test(prior[1]))) return
+  return revisedBall(prior[0], after.text.split(clauseEnd, 1)[0])
 }
 
 // Compare effective coverage, not array order, number of clauses or quotes.
@@ -399,15 +469,28 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
     facts.push({ kind: 'keep_blue', target: 0, soft: false, values, source },
       { kind: 'distinct_blue', target: 0, soft: false, values: [], source })
   }
-  let complete = true
-  for (const { text, targets } of scope.segments) {
+  let complete = true, blueTopic = false
+  for (const [index, segment] of scope.segments.entries()) {
+    const { text, targets } = segment
+    const inheritBlue = blueTopic && scope.named.has(targets)
+    if (reviewed) blueTopic = nextBlueTopic(text, index === 0, blueTopic)
+    const next = scope.segments[index + 1]
+    if (reviewed && next && scope.named.has(targets) && scope.named.has(next.targets)) {
+      const old = revisedGroup(segment, next)
+      if (old) {
+        if (spec.rules.some(r => r.kind === old.kind && r.values.includes(old.values[0]) &&
+            (!r.target || next.targets.includes(r.target)))) return colors
+        for (const target of targets) if (!next.targets.includes(target)) facts.push({ ...old, target })
+        continue
+      }
+    }
     // A newly stated collective requirement ends the preceding ticket's scope.
     let shared = text.search(/[,;。!！?\n](?:[红蓝](?:色球?|球|号)?|[2-5两二三四五]个|所有号码)(?:全都|统统|全部|都)/)
     // In the source-backed path a sentence ends a ticket's scope. A
     // condition in the next sentence needs its own subject to inherit it.
     const end = reviewed ? text.search(/[;。!?\n]/) : -1
     if (end >= 0 && (shared < 0 || end < shared)) shared = end
-    const individual = readConditions(shared < 0 ? text : text.slice(0, shared))
+    const individual = readConditions(shared < 0 ? text : text.slice(0, shared), inheritBlue)
     for (const rule of individual.rules) {
       for (const target of relation(rule) ? all : targets) facts.push({ ...rule, target })
     }

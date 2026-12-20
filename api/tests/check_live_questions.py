@@ -106,7 +106,7 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     correction = "feedback" in user
     assert set(user) - {"planning"} == ({"clauses", "feedback"} if correction else {"clauses"})
     if "planning" in user:
-        assert set(user["planning"]) == {"count", "periods", "known", "remaining"}
+        assert set(user["planning"]) - {"checks"} == {"count", "periods", "known", "remaining"}
     clauses = user["clauses"]
     assert list(clauses) == [str(i) for i in range(1, len(clauses) + 1)]
     question = "".join(clauses.values())
@@ -116,7 +116,15 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     wrong_color = "来两注，第一注必须保留红球09，第二注尽量排除蓝球07。"
     lost = "来两注，蓝球不同，红色的奇偶给我平分一下。"
     again = "来两注，蓝球不同，红色的奇偶帮忙对半分。"
-    if correction and question in (lost, again):
+    repaired = "来三注，前两注保留红球05，最后一注排除红球05，每注红球的奇偶请对半分，蓝球各不相同。"
+    regressed = repaired.replace("05", "16")
+    if correction and question in (repaired, regressed):
+        assert user["feedback"]["missing"] == [4]
+        assert user["feedback"]["reason"] == "evidence"
+        assert user["feedback"]["verified_rules"] == user["planning"]["known"]
+        assert user["feedback"]["keep_known"] == [1, 2, 3] and user["feedback"]["fix_known"] == []
+        assert user["feedback"]["recheck"] == user["planning"]["checks"]
+    elif correction and question in (lost, again):
         assert user["feedback"]["missing"] == [3]
         assert user["feedback"]["reason"] == "evidence"
     elif correction:
@@ -139,6 +147,23 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     elif question in (lost, again):
         rules = [rule("odd", 0, [3], 3)] if correction and question == lost else []
         proposal = dict(status="ready", count=2, rules=rules, periods=None, use="all")
+    elif question in (repaired, regressed):
+        ball = 5 if question == repaired else 16
+        assert user["planning"]["known"] == [rule("keep_red", 1, [ball], 2) | dict(targets=[1, 2]),
+                                               rule("avoid_red", 3, [ball], 3), rule("distinct_blue", 0, [], 5)]
+        assert user["planning"]["checks"] == [dict(source=4, kinds=["odd"], targets=[0], values=[3], soft=False)]
+        # Both corrections restore parity. The second loses a requirement
+        # for the third ticket, so its final gap must change to clause 3.
+        use = [1, 3] if correction and question == regressed else "all"
+        rules = [rule("odd", 0, [3], 4)] if correction else []
+        proposal = dict(status="ready", count=3, periods=None, rules=rules, use=use)
+    elif question == "按最近12期帮我挑三注，前两注保留红球01，最后一注排除红球01，每注至少两个红球出现至少6次，蓝球各不相同。":
+        assert user["planning"]["periods"] == 12
+        proposal = dict(status="ready", count=3, periods=12, rules=[], use="all")
+    elif question == "来四注，前两注蓝球固定08，第二注蓝球改为13，后两注蓝球固定06。":
+        assert user["planning"]["known"] == [rule("keep_blue", 1, [8], 2), rule("keep_blue", 2, [13], 3),
+                                               rule("keep_blue", 3, [6], 4) | dict(targets=[3, 4])]
+        proposal = dict(status="ready", count=4, periods=None, rules=[], use="all")
     elif question == "来两注，第三注保留红球12。":
         # No safe index exists. An old-format clarification still receives
         # the locally diagnosed need without a second call.
@@ -368,7 +393,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–19 interpretation, omissions and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–20 interpretation, omissions and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -436,9 +461,10 @@ def main():
                 # list), 1 immediate success, 2 repaired and 2 failed pairs,
                 # 2 successful clarifications, 1 five-step plan, and two
                 # omission pairs (one repaired and one still incomplete).
-                assert budget["attempts"] == 46 and budget["success"] == 22
-                assert budget["failed"] == 24 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 46 * (880 * 2 + 120 * 8)
+                # AI20 adds 2 immediate successes and 2 pairs (1 recovery).
+                assert budget["attempts"] == 58 and budget["success"] == 28
+                assert budget["failed"] == 30 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 58 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

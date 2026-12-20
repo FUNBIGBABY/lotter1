@@ -48,7 +48,7 @@ async function exercise(mobile) {
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
   const half = '来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。'
   const different = '来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。'
-  const screenshot = 'test-results/ai19-' + engine + (mobile ? '-mobile' : '-desktop')
+  const screenshot = 'test-results/ai20-' + engine + (mobile ? '-mobile' : '-desktop')
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
@@ -152,7 +152,7 @@ async function exercise(mobile) {
 
   async function checkOrder(tickets, index = -1) {
     const rows = chat.locator('.chat-reply').nth(index).locator('.batch-ticket')
-    await expect(rows.locator('.batch-index')).toHaveText(['01', '02'])
+    await expect(rows.locator('.batch-index')).toHaveText(tickets.map((_, i) => String(i + 1).padStart(2, '0')))
     for (const [i, ticket] of tickets.entries()) {
       const digits = [...ticket.reds, ticket.blue].map(n => String(n).padStart(2, '0'))
       await expect(rows.nth(i).locator('.ball')).toHaveText(digits)
@@ -160,8 +160,14 @@ async function exercise(mobile) {
   }
 
   try {
-    const landing = await page.goto(origin)
+    const [drawReply, landing] = await Promise.all([
+      page.waitForResponse(r => r.url().startsWith(origin + '/api/v1/draws?')),
+      page.goto(origin),
+    ])
     expect(await landing.headerValue('X-Shicai-Offline')).toBe(marker)
+    const { draws } = await drawReply.json()
+    const verified = draws.filter(d => d.result_state === 'verified')
+    expect(verified).toHaveLength(100)
     ready = true
     await expect(page.locator('.assistant-summary')).toContainText('今日余 ¥')
     await button(page, '选号助手').click()
@@ -468,30 +474,101 @@ async function exercise(mobile) {
     await field.fill('来一注')
     await expect(notice.getByTestId('plan-gap')).toHaveCount(0)
 
+    // Compare the actual tickets to the question, with counts recomputed
+    // from the draw list fetched by the page before the first question.
+    const sampled = '按最近12期帮我挑三注，前两注保留红球01，最后一注排除红球01，每注至少两个红球出现至少6次，蓝球各不相同。'
+    const repaired = '来三注，前两注保留红球05，最后一注排除红球05，每注红球的奇偶请对半分，蓝球各不相同。'
+    const regressed = repaired.replaceAll('05', '16')
+    const revised = '来四注，前两注蓝球固定08，第二注蓝球改为13，后两注蓝球固定06。'
+    const groups = []
+    for (const [text, ball, size] of [[sampled, 1, 12], [repaired, 5, 10]]) {
+      const answer = await confirm(text, true)
+      const firstTry = text === sampled
+      expect(answer).toMatchObject({
+        status: 'ready', requests: firstTry ? 1 : 2, repair_reason: firstTry ? null : 'evidence',
+        periods: firstTry ? 12 : null, spec: { count: 3 },
+      })
+      await checkWorkflow(answer, firstTry ? ['sample', 'frequency', 'solve', 'verify'] : ['solve', 'verify'])
+      const expected = [
+        { kind: 'keep_red', values: [ball], target: 1, soft: false },
+        { kind: 'keep_red', values: [ball], target: 2, soft: false },
+        { kind: 'avoid_red', values: [ball], target: 3, soft: false },
+        { kind: 'distinct_blue', values: [], target: 0, soft: false },
+        { kind: firstTry ? 'frequency' : 'odd', values: firstTry ? [2, 6] : [3], target: 0, soft: false },
+      ]
+      expect(answer.spec.rules).toHaveLength(expected.length)
+      expect(answer.spec.rules).toEqual(expect.arrayContaining(expected))
+      await byTicket.locator('summary').click()
+      const n = String(ball).padStart(2, '0')
+      const shared = firstTry ? '至少 2 个红球各开出至少 6 次' : '红球 3 奇 3 偶'
+      await expect(rows.locator('dd')).toHaveText([
+        ...['保留', '保留', '排除'].map(action => '必须' + action + '红球 ' + n + '，必须' + shared),
+        '必须蓝球各不相同',
+      ])
+      await expect(lines.getByTestId('plan-focus')).toHaveCount(firstTry ? 0 : 1)
+      expect(runs).toHaveLength(5 + groups.length)
+      const { result } = await generate(answer.spec)
+      const sample = verified.slice(-size)
+      const reds = Array(33).fill(0), blues = Array(16).fill(0)
+      for (const draw of sample) {
+        for (const red of draw.reds) reds[red - 1]++
+        blues[draw.blue - 1]++
+      }
+      expect(result).toMatchObject({
+        from_issue: sample[0].code, to_issue: sample.at(-1).code,
+        statistics: { sample_size: size, red_counts: reds, blue_counts: blues },
+      })
+      expect(new Set(result.candidates.map(t => t.blue)).size).toBe(3)
+      for (const [i, t] of result.candidates.entries()) {
+        expect(t.reds.includes(ball)).toBe(i < 2)
+        if (firstTry) expect(t.reds.filter(r => reds[r - 1] >= 6).length).toBeGreaterThanOrEqual(2)
+        else expect(t.reds.filter(r => r % 2)).toHaveLength(3)
+      }
+      await checkOrder(result.candidates)
+      await expect(checked).toContainText('3 个不同蓝球')
+      groups.push(result)
+    }
+    await clarify(regressed, 'conditions', '纠错后仍有遗漏', 7, 'evidence')
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「最后一注排除红球16」')
+    await page.screenshot({ path: screenshot + '-regressed.png' })
+
+    const changed = await confirm(revised, true)
+    expect(changed).toMatchObject({ status: 'ready', requests: 1, repair_reason: null, spec: { count: 4 } })
+    const choices = [8, 13, 6, 6]
+    const revisedRules = choices.map((blue, i) => ({ kind: 'keep_blue', values: [blue], target: i + 1, soft: false }))
+    expect(changed.spec.rules).toEqual(revisedRules)
+    await checkReview(changed, revisedRules, ['前两注蓝球固定08', '第二注蓝球改为13', '后两注蓝球固定06', '后两注蓝球固定06'])
+    expect(runs).toHaveLength(7)
+    const { result: amended } = await generate(changed.spec)
+    expect(amended.candidates.map(t => t.blue)).toEqual(choices)
+    await checkOrder(amended.candidates)
+    await expect(chat.getByTestId('solve-evidence')).toHaveCount(8)
+
     await button(chat, '会话历史').click()
     const [updated] = await Promise.all([
       page.waitForResponse(r => r.url() === origin + path + conversation.id),
       button(dialog(page, '会话历史'), '继续对话第1项').click(),
     ])
     const history = await updated.json()
-    expect(history.turns).toHaveLength(5)
-    for (const [index, reply] of [localResult, chosen, batch].entries()) {
+    expect(history.turns).toHaveLength(8)
+    for (const [index, reply] of [localResult, chosen, batch, ...groups, amended].entries()) {
       const turn = history.turns[index + 2]
       expect(turn.result.solve_result.spec).toEqual(reply.solve_result.spec)
       expect(turn.result.candidates).toEqual(reply.candidates)
+      expect(turn.result.statistics).toEqual(reply.statistics)
       expect(turn.suggestion.message).toBe('')
       await checkOrder(reply.candidates, index + 2)
     }
-    expect(history.turns.at(-1).result.statistics).toEqual(batch.statistics)
     for (const text of [corrected, unresolved, ...proposal.evidence, reversedAction, ...original, wrongColor,
       '第一注必须保留红球09', '第二注尽量排除蓝球07', 'repair_reason', 'repair_consent', 'verified_rules',
       ...missing.map(([text]) => text), task, ...sources, 'workflow', 'planning', half, different,
       ...plan.evidence, ...single.evidence, '"review":', '"include_review":', '"quote":', '"facts":', '"focus":',
-      lost, again, '红色的奇偶帮忙对半分', '"include_gaps":', '"gaps":']) {
+      lost, again, '红色的奇偶帮忙对半分', '"include_gaps":', '"gaps":', sampled, repaired, regressed,
+      revised, ...changed.evidence, '最后一注排除红球16', '"checks":']) {
       expect(JSON.stringify(history)).not.toContain(text)
     }
-    expect(plans).toHaveLength(17)
-    expect(runs).toHaveLength(5)
+    expect(plans).toHaveLength(21)
+    expect(runs).toHaveLength(8)
     expect(errors).toEqual([])
   } catch (error) {
     await page.screenshot({ path: screenshot + '-failure.png' })
@@ -504,7 +581,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13–19 consent, scope, correction, workflow, review, omissions, local solution, history and viewport passed')
+  console.log(engine + ' AI13–20 consent, scope, correction, workflow, review, omissions, groups, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }
