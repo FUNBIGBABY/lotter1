@@ -7,7 +7,7 @@ manual review; it must not erase a known obligation in another clause.
 import re
 from dataclasses import dataclass, field
 
-from .plan_sources import (_EDGE, _MEASURES, _NUM, _REMAINING, _TICKET, _TOTAL, _UNIT, _number,
+from .plan_sources import (_EDGE, _LIST, _MEASURES, _NUM, _REMAINING, _TICKET, _TOTAL, _UNIT, _number,
                            _text, clauses, ordered_blues, scope, staged_targets)
 from .solve_models import SolveRule, SolveSpec
 from .ticket_facts import red_partitions
@@ -104,7 +104,7 @@ _ELLIPSIS = re.compile(rf"(?:都|均)?(?:(?:{_SOFT.pattern}|{_MUST.pattern})?{_A
 _SAME_VALUES = re.compile(rf"([红蓝])(?:的|球|号|色)?(?:这|那)?({_AMOUNT})[颗个枚](?:号|球)?(?:我)?(?:都|也)?({_ACTION})")
 _SINGLE_VALUE = re.compile(rf"(?:这|那)(?:[一1])?[颗个枚]([红蓝])(?:球|号)(?:都|也)?({_ACTION})")
 _POINTED_VALUE = re.compile(rf"(?P<colour>[红蓝])[球号色]?(?P<action>{_ACTION})(?:这|那)(?:[一1])?[颗个枚](?:球|号|数字|号码)")
-_TOPIC = re.compile(r"(?:再|先|然后|接着)?(?:说|看|管|选|安排|关于|至于)?([红蓝])(?:的|球|号|色)(?:方面|先安排|部分|如下|先选|:)?")
+_TOPIC = re.compile(r"(?:再|先|然后|接着)?(?:说到?|看|管|选|安排|关于|至于)?([红蓝])(?:的|球|号|色)(?:方面|先安排|部分|如下|先选|:)?")
 _POINT_BACK = (rf"(?:前面|刚才|刚刚|之前|刚)(?:说|提到|给出)的"
                rf"(?:(?:这|那)?(?P<size>{_AMOUNT})|这|那)[个颗枚]")
 _REUSE = re.compile(rf"(?P<colour>[红蓝])(?:球|号|色)?(?:就)?(?P<action>{_ACTION}){_POINT_BACK}(?:球|号)?")
@@ -187,10 +187,24 @@ class SourceFacts:
     certified: set[str] = field(default_factory=set)
     local_references: set[int] = field(default_factory=set)
     withdrawn: dict[int, Requirement] = field(default_factory=dict)
+    # An amendment or a qualification can depend on other clauses. The
+    # model must actually cite the linked evidence, not just span it.
+    dependencies: dict[int, tuple[int, ...]] = field(default_factory=dict)
     # Untranslated fragments keep their own subject and colour. They can
     # prompt a check but must never be executed or listed as verified.
     pending: dict[int, list[tuple[str, tuple[int, ...]]]] = field(default_factory=dict, repr=False)
     ambiguous_ball: bool = False
+
+    def required_sources(self, requirement: Requirement) -> tuple[int, ...]:
+        """Require a link only on the predicate it qualifies.
+
+        A later self-contained predicate may share the subject of a
+        revision. It does not inherit the revision's value or dependencies.
+        """
+        end = requirement.sources[-1]
+        if end in self.dependencies or self.dependencies.get(end - 1) == (end,):
+            return requirement.sources
+        return (end,)
 
     def spec(self, count: int) -> SolveSpec | None:
         rules = [SolveRule(target=t, kind=r.fact.kind, values=list(r.fact.values), soft=r.fact.soft)
@@ -278,49 +292,110 @@ _TENTATIVE = re.compile(
     r"([红蓝])(?:色|球|号)?(?:本来?想|原[本来]?想|原[本来]?打算|原计划)(?:定|固定|选|用|留)(?:为|在)?(\d{1,2})号?"
 )
 _RETRACT = re.compile(r"算了|等等|不对|作废|撤回|我改主意了")
-_REPLACEMENT = re.compile(r"([红蓝])(?:色|球|号)?(?:改|换)(?:为|成|定|选|用)(\d{1,2})号?")
+_REPLACEMENT = re.compile(
+    r"(?:只[有是]?|仅|就|则|再)?(?:把|将)?的?(?:(?P<colour>[红蓝])(?:色|球|号)?(?:里的?|的)?|它)?"
+    r"(?:其中的?|原来[的用]?|原先的?|原本的?|从)?(?:(?P<old>\d{1,2})号?)?"
+    r"(?:改|换)(?:为|成|定|选|用)(?P<new>\d{1,2})号?(?:,(?P<retain>\d{1,2})(?:还要|不变|保留|照旧))?"
+)
+_RETIRED_VALUE = re.compile(r"(?:(?:刚才|刚刚|前面|之前)(?:说|提到|写)的)?(?:那个|那颗)?(\d{1,2})号?"
+                            r"(?:说错|写错|填错|搞错|不要|作废)了?")
+_RELAX = re.compile(r"(?:这(?:条|个|点|项|一条|个要求)?|上面这条|实在|但|只是|的|我|都|也)*"
+                    r"(?:(?:做不到|达不到|办不到|不满足|满足不了|留不了|选不了|不行|没法满足)"
+                    r"(?:这(?:点|个|条|项|个要求))?(?:我|也|都|就)*(?:可以|行|没关系|接受|能接受|算了)"
+                    r"|不强求|不是(?:硬性?要求|必须的?)|可(?:以)?放宽|(?:只)?是偏好|能满足最好)")
+
+
+def _modifier(parts: dict[str, str], n: int, count: int, targets: tuple[int, ...]) -> bool:
+    if n >= len(parts):
+        return False
+    following = scope(parts[str(n + 1)], count)
+    return (not following.targets or following.targets == set(targets)) and bool(
+        _RELAX.fullmatch(following.rest.strip(_EDGE + " ")))
 
 
 def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int, Requirement]:
-    """Split a local, explicit revision into surviving and retired targets.
-
-    Only a single fixed ball can be replaced. Never pick a member of a
-    list, promote a preference, or infer which unaddressed tickets changed.
-    """
+    """Apply a change only to a unique live binding of the named slots/value."""
+    if not any(re.search("改|换", part) for part in parts.values()):
+        return {}
     changes = {}
-    for n in range(2, len(parts) + 1):
-        current = _text(parts[str(n)]).strip(_EDGE)
-        if not _REPLACEMENT.search(current):
+    active: dict[int, tuple[Fact, frozenset[int]]] = {}
+    all_slots = frozenset(range(1, count + 1))
+    previous_targets = frozenset()
+    for key, part in parts.items():
+        n = int(key)
+        current = _text(part).strip(_EDGE)
+        clause = scope(current, count)
+        text = clause.rest.replace(" ", "").removeprefix("的")
+        inherited = previous_targets if n > 1 and parts[str(n - 1)].rstrip().endswith(("，", ",")) else frozenset()
+        previous_targets = clause.targets or (frozenset() if _ALL_SLOTS.search(current) else inherited)
+        if _REMAINING.search(current):
             continue
-        previous = n - 1
-        if previous > 1 and _RETRACT.fullmatch(_text(parts[str(previous)]).strip(_EDGE)):
-            previous -= 1
-        prior_text = _text(parts[str(previous)]).strip(_EDGE)
-        if _REMAINING.search(prior_text) or _REMAINING.search(current):
-            continue
-        before = scope(prior_text, count)
-        after = scope(current, count)
-        if not after.targets <= before.targets or (not after.targets and (count > 1 or before.targets)):
-            continue
-        new = _REPLACEMENT.fullmatch(after.rest.strip().removeprefix("的"))
+        new = _REPLACEMENT.fullmatch(text)
         if not new:
+            # Only literal hard selections can be removed. A mere mention,
+            # exclusion, preference or blue pool is not a prior selection.
+            original = _ALL_SLOTS.sub("", text).removeprefix("的")
+            original = re.sub(r"(?<=[红蓝色球号])先|^先", "", re.sub("都|均", "", original))
+            original = re.sub(r"(?<=[红蓝色球号])定(?=\d)", "定为", original)
+            if prior := _TENTATIVE.fullmatch(original):
+                original = prior[1] + prior[2]
+            old = _read(original)
+            if (old and not old.soft and old.kind in ("keep_red", "keep_blue")
+                    and (old.kind == "keep_red" or len(old.values) == 1)
+                    and not (inherited and not clause.targets and not _ALL_SLOTS.search(current))
+                    and not _modifier(parts, n, count, tuple(clause.targets))):
+                active[n] = (old, clause.targets or all_slots)
             continue
-        original = before.rest.strip().removeprefix("的")
-        if prior := _TENTATIVE.fullmatch(original):
-            original = prior[1] + prior[2]
-        old = _read(original)
-        kind = "keep_red" if new[1] == "红" else "keep_blue"
-        if not old or old.kind != kind or old.soft or len(old.values) != 1:
+
+        if n == 1 or (not clause.targets and count > 1):
             continue
-        value = int(new[2])
-        limit = 33 if new[1] == "红" else 16
-        if value == old.values[0] or not (1 <= old.values[0] <= limit and 1 <= value <= limit):
+        cue = _text(parts[str(n - 1)]).strip(_EDGE)
+        named = _RETIRED_VALUE.fullmatch(cue)
+        adjacent = n - 2 if named or _RETRACT.fullmatch(cue) else n - 1
+        if named and new["old"] and int(named[1]) != int(new["old"]):
             continue
-        targets = tuple(sorted(after.targets)) or (0,)
-        source.withdrawn[previous] = Requirement(old, targets, (previous,))
-        if remaining := before.targets - after.targets:
+        literal = new["old"] or (named[1] if named else None)
+        changed = clause.targets or all_slots
+        candidates = []
+        for i, (old, group) in active.items():
+            if i != adjacent and not clause.targets and not literal:
+                continue
+            if not changed <= group or (new["colour"] and (new["colour"] == "蓝") != (old.kind == "keep_blue")):
+                continue
+            if literal and int(literal) not in old.values:
+                continue
+            candidates.append(i)
+        if len(candidates) != 1:
+            continue
+        previous, = candidates
+        old, group = active[previous]
+        # Removing a member of a multi-value selection from only some
+        # tickets would require two separate residual groups.
+        if len(old.values) > 1 and (not literal or group != changed):
+            continue
+        value = int(new["new"])
+        limit = 33 if old.kind == "keep_red" else 16
+        removed = int(literal) if literal else old.values[0]
+        if value in old.values or not all(1 <= ball <= limit for ball in (*old.values, value)):
+            continue
+        retained = tuple(v for v in old.values if v != removed)
+        if new["retain"] and int(new["retain"]) not in retained:
+            continue
+        targets = tuple(sorted(clause.targets)) or (0,)
+        source.withdrawn[previous] = Requirement(Fact(old.kind, (removed,), False), targets, (previous,))
+        active.pop(previous)
+        changes.pop(previous, None)
+        if retained:
+            changes[previous] = Requirement(Fact(old.kind, retained, False), targets, (previous,))
+        elif remaining := group - changed:
+            active[previous] = old, remaining
             changes[previous] = Requirement(old, tuple(sorted(remaining)), (previous,))
-        changes[n] = Requirement(Fact(kind, (value,), False), targets, (n,))
+        if named:
+            source.local_references.add(n - 1)
+        sources = (previous, n - 1, n) if named else ((previous, n) if not new["colour"] or literal else (n,))
+        if len(sources) > 1:
+            source.dependencies[n] = sources[:-1]
+        changes[n] = Requirement(Fact(old.kind, (value,), False), targets, sources)
     return changes
 
 
@@ -354,10 +429,11 @@ def source_facts(question: str, count: int) -> SourceFacts:
         if replacement := changes.get(number):
             result.rules.append(replacement)
             result.certified.add(part.strip().strip(_EDGE).strip())
-            owner = (replacement.targets, number)
+            owner = (replacement.targets, number) if replacement.targets != (0,) else None
             seen.update(t for t in replacement.targets if t)
             context.topic = None
             context.remember(replacement.fact, number)
+            antecedent = replacement.fact
             continue
         if topic := _TOPIC.fullmatch(text):
             context.topic = (topic[1], number)
@@ -418,11 +494,17 @@ def source_facts(question: str, count: int) -> SourceFacts:
                 for i, value in enumerate(vector, 1):
                     fact = Fact("keep_blue", (value,), bool(_SOFT.search(text)))
                     result.rules.append(Requirement(fact, (i,), (number,)))
-                # A vector may be embedded in a longer instruction.
+                # The list is already bound by position. Do not turn it
+                # back into a shared choice, but check any other predicates.
+                remainder = _LIST.sub("", line, count=1)
+                result.pending[number] = [(remainder, (0,))]
                 context.uncertain(line)
                 result.complete = False
                 continue
             pieces = _SPLIT.split(line)
+            qualified = len(pieces) == 1 and _modifier(parts, number, count, owner[0] if owner else (0,))
+            if qualified and not _MUST.search(line) and not _SOFT.search(line) and not _CONDITIONAL.search(line):
+                result.dependencies[number] = (number + 1,)
             for piece in pieces:
                 blue_topic = context.topic and context.topic[0] == "蓝" and positions and not re.search("[红蓝]", piece)
                 fact = _read(piece)
@@ -452,7 +534,12 @@ def source_facts(question: str, count: int) -> SourceFacts:
                     if _POINTED_VALUE.fullmatch(piece):
                         result.ambiguous_ball = True
                     targets = owner[0] if owner else (0,)
-                    pending = ("蓝球" if blue_topic else "") + piece
+                    # Conjoined predicates can have a single explicit
+                    # colour. Bind it only when there is no competitor.
+                    colours = set(re.findall("[红蓝]", line))
+                    inherited = next(iter(colours)) if len(colours) == 1 and len(pieces) > 1 else ""
+                    topic = "蓝" if blue_topic else inherited
+                    pending = (topic + "球" if topic and not re.search("[红蓝]", piece) else "") + piece
                     result.pending.setdefault(number, []).append((pending, targets))
                     context.uncertain(piece)
                     known = False
@@ -463,7 +550,9 @@ def source_facts(question: str, count: int) -> SourceFacts:
                     result.complete = known = False
                     continue
                 targets, subject = owner if owner and fact.kind not in ("distinct_blue", "overlap") else ((0,), number)
-                sources = tuple(sorted({subject, source, number}))
+                if number in result.dependencies:
+                    fact = Fact(fact.kind, fact.values, True)
+                sources = tuple(sorted({subject, source, number, *result.dependencies.get(number, ())}))
                 result.rules.append(Requirement(fact, targets, sources))
                 context.remember(fact, number)
                 if (source == number and len(pieces) == 1

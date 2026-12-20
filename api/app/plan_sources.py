@@ -22,7 +22,7 @@ _INDEX = re.compile(rf"第({_POS}(?:(?:、|,|和|与|及|到|至|-|~)第?{_POS})
 _EDGE_INDEX = re.compile(
     rf"((?:最开头|最后|前|后|头|中间|头尾|首尾)(?:面)?的?{_POS}|(?:头尾|首尾|首|头|末|最后|中间)(?:那?[一1]|那)?){_TICKET}"
 )
-_REMAINING = re.compile(rf"(?:其余|其[他它]|剩下|剩余|还剩|另(?=[一1]))(?:未点名|没有点名)?[的那]?({_POS})?{_TICKET}")
+_REMAINING = re.compile(rf"(?:其余|其[他它]|剩下|剩余|还剩|另(?={_POS}))(?:未点名|没有点名)?[的那]?({_POS})?{_TICKET}")
 _EXCEPTION = re.compile(
     rf"(?P<prefix>除[了去]?)?(?P<subject>{_INDEX.pattern}|{_EDGE_INDEX.pattern})(?(prefix)[以之]?|[以之除])外"
 )
@@ -144,22 +144,34 @@ def undecided(question: str) -> bool:
     return bool(_PENDING.search(_text(question)))
 
 
-_STAGE = re.compile(rf"^(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?({_POS}){_TICKET}")
+_STAGE = re.compile(rf"^(?:请|麻烦|帮我)?(先|然后|接着|接下来|再|随后)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?({_POS}){_TICKET}")
 _TOTAL = re.compile(rf"^(?:一共|共计|总共|合计|总计|共|加起来)(?:这)?({_POS}){_TICKET}(?=$|的|都|均|每|各|全|[红蓝])")
 _PER_PERSON = re.compile(rf"(?:每人|每位|每个人|各自?)(?:都)?(?:要|来|选|配|做|给|拿)?({_POS}){_TICKET}")
 
 
+def _totals(text: str):
+    for match in _UNIT.finditer(text):
+        if match[2] != "期" and not text[:match.start()].rstrip().endswith(
+                ("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
+            yield _number(match[1])
+
+
 def staged_targets(parts: dict[str, str]) -> dict[int, tuple[int, ...]]:
-    """Explicitly summed groups are additive, not alternative total counts."""
-    if len(parts) < 3:
+    """Add successive batches, checking totals on either side of the groups."""
+    if len(parts) < 2:
         return {}
-    total = _TOTAL.match(_text(parts[str(len(parts))]).strip(_EDGE))
-    if not total:
-        return {}
+    totals = set()
     groups = {}
     used = 0
     for key, part in parts.items():
-        if not (marker := _STAGE.match(_text(part).strip(_EDGE))):
+        text = _text(part).strip(_EDGE)
+        if not (marker := _STAGE.match(text)):
+            if total := _TOTAL.match(text):
+                totals.add(_number(total[1]))
+            elif not groups:
+                # A preceding independent total must agree with the sum.
+                rest = _REMAINING.sub(" ", _EDGE_INDEX.sub(" ", _INDEX.sub(" ", text)))
+                totals.update(_totals(_PER_PERSON.sub("", rest)))
             continue
         if (marker[1] == "先") != (not groups):
             return {}
@@ -170,7 +182,7 @@ def staged_targets(parts: dict[str, str]) -> dict[int, tuple[int, ...]]:
         used += size
     if len(groups) < 2:
         return {}
-    if used != _number(total[1]):
+    if totals and totals != {used}:
         raise ValueError("inconsistent total")
     return groups
 
@@ -187,7 +199,7 @@ def stages_match(question: str, spec: SolveSpec, evidence: list[str]) -> bool:
     for key, part in parts.items():
         if int(key) in groups:
             current = groups[int(key)]
-        elif _TOTAL.match(_text(part).strip(_EDGE)):
+        elif _TOTAL.match(_text(part).strip(_EDGE)) or re.search(rf"(?:每[一1]?|各|所有){_TICKET}", part):
             current = ()
         end += len(part)
         if current:
@@ -222,11 +234,7 @@ def stated_count(rest: str) -> int | None:
         if any(not 1 <= _number(n) <= total for n in shares):
             raise ValueError("invalid per-person quantity")
         rest = _PER_PERSON.sub(" ", rest)
-    for match in _UNIT.finditer(rest):
-        if match[2] != "期" and not rest[:match.start()].rstrip().endswith(
-                ("第", "每", "任", "任意", "任何", "任选", "另", "其中")):
-            return _number(match[1])
-    return None
+    return next(_totals(rest), None)
 
 
 def explicit_count(question: str) -> int | None:
@@ -299,7 +307,7 @@ _ORDERED = re.compile(r"依次|分别|按序|顺序|顺次|按次序|按.{1,48}(
 _LIST = re.compile(rf"(?:{_NUM})(?:(?:、|,|和|及|跟|与)(?:{_NUM})){{1,5}}(?!\d|[个注份组张次期])")
 _MEASURES = {
     "span": re.compile(r"跨度|极差|最大.{0,12}最小.{0,8}差|最小.{0,12}最大.{0,8}差|最远.{0,8}差|首尾差"),
-    "sum": re.compile(r"和值|总和|加起来|之和"),
+    "sum": re.compile(r"和值|总和|加起来|之和|红[球号色]的和(?=在|应|需|要|落|为|是|别|不|介|\d)"),
 }
 _BOUNDS = re.compile(r"(?<!\d)(\d{1,3})(?:到|至|[-~—–])(\d{1,3})(?!\d|期)")
 _RELATION = re.compile(
@@ -311,7 +319,8 @@ _RELATION = re.compile(
     rf"|第{_POS}{_TICKET}[^,;。!?]{{0,12}}(?:加上|减去|乘以|除以|[+×÷])第{_POS}{_TICKET}"
 )
 _FREE_ORDER = re.compile(rf"(?:先后|次序|顺序|注序)(?:都)?(?:随意|随便|不拘|不限|无所谓|不讲究|不重要)"
-                         rf"|不分(?:先后|顺序)|(?:随便|随意|任意)哪{_TICKET}(?:用|放|配|选)哪")
+                         rf"|不分(?:先后|顺序)|(?:随便|随意|任意)哪{_TICKET}(?:用|放|配|选)哪"
+                         rf"|哪{_TICKET}(?:用|放|配|选)哪.{{0,5}}(?:随意|随便|不限|都行)")
 _ONE_EACH = re.compile(rf"[一1]{_TICKET}(?:用|放|配|选)({_NUM})")
 _BLUE_MATH = re.compile(
     r"蓝(?:球|号|色)?(?:号码)?(?:的|之间|彼此|相互|互相|两两|都|各|要|必须|至少|分别){0,6}"
@@ -422,10 +431,11 @@ def measures_match(spec: SolveSpec, question: str, blues: list[int] | None) -> b
     return True
 
 
-def targets_match(spec: SolveSpec, evidence: list[str], required: frozenset[int], blues: list[int] | None) -> bool:
+def targets_match(spec: SolveSpec, evidence: list[str], required: frozenset[int], blues: list[int] | None,
+                  *, verified: set[int] | None = None) -> bool:
     """An explicit index must survive, and stay paired with its own source."""
     addressed = set()
-    for rule, quote in zip(spec.rules, evidence):
+    for i, (rule, quote) in enumerate(zip(spec.rules, evidence)):
         fragment = scope(quote, spec.count)
         positions = fragment.targets
         if rule.kind in _PAIR:
@@ -441,6 +451,10 @@ def targets_match(spec: SolveSpec, evidence: list[str], required: frozenset[int]
         if rule.target:
             addressed.add(rule.target)
             if rule.target not in positions and required:
+                if verified and i in verified:
+                    # A quote may also contain the ordinal being changed.
+                    # Use surviving targets proved by per-ticket comparison.
+                    continue
                 if blues and rule.kind == "keep_blue" and rule.values == [blues[rule.target - 1]]:
                     continue
                 # Equivalent spellings of a shared rule may enumerate all
@@ -456,7 +470,10 @@ def targets_match(spec: SolveSpec, evidence: list[str], required: frozenset[int]
                     return False
                 if peers != expected:
                     return False
-        elif positions and not _SHARED.search(fragment.rest) and len(positions) != spec.count:
-            return False
+        elif positions:
+            if len(positions) == spec.count and verified and i in verified:
+                addressed.update(positions)
+            elif len(positions) != spec.count and not _SHARED.search(fragment.rest):
+                return False
 
     return required.issubset(addressed)

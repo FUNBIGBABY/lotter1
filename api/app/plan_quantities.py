@@ -10,8 +10,41 @@ _LENGTH = re.compile(rf"({_NUM})[个颗枚]?连")
 _HALF = re.compile(r"平分|均分|对半|一半|半数|各半|半壁")
 _UPPER = re.compile(r"最多|至多|不超过|不多于|不得超过|不能超过|不要超过|上限|以内|以下")
 _LOWER = re.compile(r"至少|最少|不低于|不少于|下限|以上|及以上")
-_NONE = re.compile(r"不能|不准|不得|不许|不要|(?<!分)别|没|禁止|避免|不重|不撞|无")
+_NONE = re.compile(r"不能|不准|不得|不许|不要|(?<!分)别|没(?!事|关系|问题)|禁止|避免|不重|不撞|无|不行|不出|不出现")
 _UNCLEAR = re.compile(r"不必|不用|不是|无需|不能不|不一定|不要求|或者|除外")
+_RATIO = re.compile(r"(?<!\d)([0-6零一二两三四五六])[:比/]([0-6零一二两三四五六])[:比/]([0-6零一二两三四五六])(?!\d)")
+_ZONE = re.compile(r"^(?:红[球号色]的?)?(?:(头|首|前|第?[一1])|(中间?|第?[二2])|(后|末|最后[一1]?|第?[三3]))区")
+_COUNTS = re.compile(r"(?<!\d)([0-6零一二两三四五六])[个枚颗]?(?:、|,|:|比|/)([0-6零一二两三四五六])"
+                     r"[个枚颗]?(?:、|,|:|比|/)([0-6零一二两三四五六])[个枚颗]?(?!\d)")
+
+
+def distribution_values(text: str) -> tuple[int, ...]:
+    """Only the three counts, never endpoints or an incidental ball list."""
+    if re.search(r"蓝|球号|保留|排除|号段|范围|[至到~-]", text):
+        return ()
+    sequences = _COUNTS.findall(text)
+    if len(sequences) == 1:
+        amounts = tuple(_number(n) for n in sequences[0])
+        if sum(amounts) == 6:
+            return amounts
+    units = _AMOUNT.findall(text)
+    if len(units) == 3 and all(len(n) == 1 for n in units):
+        amounts = tuple(_number(n) for n in units)
+        if sum(amounts) == 6:
+            return amounts
+    return ()
+
+
+def zone_counts(parts: list[str]) -> tuple[int, ...]:
+    """Match a distribution by named region, independently of mention order."""
+    amounts = {}
+    for part in parts:
+        tag = _ZONE.match(part)
+        amount = _single(_AMOUNT, part)
+        if not tag or amount is None or _LOWER.search(part) or _UPPER.search(part):
+            return ()
+        amounts[tag.lastindex] = amount
+    return tuple(amounts[i] for i in (1, 2, 3)) if len(amounts) == 3 else ()
 
 
 def _single(pattern: re.Pattern, text: str) -> int | None:
@@ -50,9 +83,16 @@ def parameters(text: str, kind: str) -> tuple[int, ...]:
         return ()
     if kind in ("sum", "span"):
         return _interval(text, kind)
-    amount = _single(_AMOUNT, text)
+    # Six red balls is a population, not an additional requested subset.
+    amounts = _AMOUNT.findall(text)
+    if kind in ("small", "odd", "frequency") and len(amounts) == 2 and amounts.count("六") + amounts.count("6") == 1:
+        amount = _number(next(n for n in amounts if n not in ("六", "6")))
+    else:
+        amount = _single(_AMOUNT, text)
     if kind == "frequency":
         hits = _single(_HITS, text)
+        if amount is None and _HALF.search(text) and "红" in text:
+            amount = 3
         if amount is None and re.search(r"每[个颗枚]红|红[色球号]?(?:全部|全都)", text):
             amount = 6
         if hits and amount and _LOWER.search(text) and not _UPPER.search(text):
@@ -68,12 +108,18 @@ def parameters(text: str, kind: str) -> tuple[int, ...]:
         length = _single(_LENGTH, text)
         if length is None and ("连续" in text or "超过" in text):
             length = amount
+        if length and "以上" in text and "不行" in text:
+            return (length - 1,)
         if length and not _LOWER.search(text):
             return (length if _UPPER.search(text) or "超过" in text else length - 1,)
         if (amount == 1 or not re.search(_NUM, text)) and "连号" in text:
             return (1,)
     if _NONE.search(text) or _LOWER.search(text) or _UPPER.search(text):
         return ()
+    if kind == "zones" and (ratio := _RATIO.search(text)):
+        return tuple(_number(n) for n in ratio.groups())
+    if kind == "zones" and (values := distribution_values(text)):
+        return values
     if kind == "zones" and re.search("各|每个?区|平均|平分|均分", text):
         # Six balls in three equally sized groups.
         if (amount == 2 or re.search("平均|平分|均分|[一1]对", text)) and not re.search(r"[:比/]", text):

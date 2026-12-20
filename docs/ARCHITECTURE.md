@@ -2,6 +2,8 @@
 
 2026-12-13 · 工程设计基线 v0.1　[产品需求](./PRD.md) · [发布计划](./RELEASE_PLAN.md) · [数据库设计](./DATABASE.md) · [开发任务](./DEVELOPMENT_PLAN.md)
 
+**2026-12-20 · [AI22 上下文理解与证据核对](./AI_UPGRADE.md#ai22)**　模型用原话分句号说明每项要求的依据。[上下文核对](../api/app/plan_context.py)在本次输入内建立能独立验证的指代、分配和数量关系。[逐项比对](../api/app/plan_coverage.py)检查提案引用是否真的覆盖这些依据，并核对每一注。只在各注均有依据时接受合并。网页保留独立入口、授权和[作用范围检查](../web/src/domain/planScope.ts)。
+
 **2026-12-20 · [AI21 模型输出与结构校验](./AI_UPGRADE.md#ai21)**　[服务端](../api/app/intent_plan.py)按本次实际提供的已核实条件选择一个输出示例。等价简写先展开，再走同一套严格校验、原话核对与逐注比对。[纠错控制](../api/app/deepseek_transport.py)区分首答错因、能否纠错、跳过原因和最后一次校验结果。[网页](../web/src/domain/conditionPlan.ts)只依据约定的状态和本地文案解释失败，不接收模型原始输出。
 
 **2026-12-20 · [AI20 逐项拆解与纠错](./AI_UPGRADE.md#ai20)**　[本题解析](../api/app/plan_workflow.py)按总注数复用完整条件与待核对项。[数值核对](../api/app/plan_quantities.py)区分球号、数量、上下界和出现次数。[逐注比对](../api/app/plan_coverage.py)按原句与适用对象检查双向覆盖，再比较修订前后含义。原文核对模式不再强制保留首答中的分句号。网页独立复核注序和局部改口。仍使用同一服务、超时和请求预算。

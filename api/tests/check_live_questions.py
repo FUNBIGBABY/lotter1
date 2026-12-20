@@ -119,7 +119,13 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     again = "来两注，蓝球不同，红色的奇偶帮忙对半分。"
     repaired = "来三注，前两注保留红球05，最后一注排除红球05，每注红球的奇偶请对半分，蓝球各不相同。"
     regressed = repaired.replace("05", "16")
-    if correction and question in (repaired, regressed):
+    relaxed = "来两注，第一注红球保留07和14，第二注也保留这两个号，第二注做不到也行。"
+    if correction and question == relaxed:
+        feedback = user["feedback"]
+        assert feedback["reason"] == "evidence" and feedback["missing"] == [3]
+        assert feedback["keep_known"] == [1] and feedback["fix_known"] == []
+        assert feedback["recheck"] == user["planning"]["checks"]
+    elif correction and question in (repaired, regressed):
         assert user["feedback"]["missing"] == [4]
         assert user["feedback"]["reason"] == "evidence"
         assert user["feedback"]["verified_rules"] == user["planning"]["known"]
@@ -165,6 +171,24 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         assert user["planning"]["known"] == [rule("keep_blue", 1, [8], 2), rule("keep_blue", 2, [13], 3),
                                                rule("keep_blue", 3, [6], 4) | dict(targets=[3, 4])]
         proposal = dict(status="ready", count=4, periods=None, rules=[], use="all")
+    elif question == "帮我配三注，蓝球先都定06。等等，第二注改成11。红球每注都排除11。能不出连号就更好。":
+        # The replacement has no colour on its own. Cite both the original
+        # subject and the change, without moving the red exclusion to blue.
+        rules = [rule("keep_blue", 1, [6], 2) | dict(targets=[1, 3]),
+                 rule("keep_blue", 2, [11], 4) | dict(sources=[2, 4]), rule("avoid_red", 0, [11], 5)]
+        assert user["planning"]["known"] == rules
+        proposal = dict(status="ready", count=3, periods=None, rules=[*rules, rule("run", 0, [1], 6, soft=True)])
+    elif question == relaxed:
+        first = rule("keep_red", 1, [7, 14], 2)
+        assert user["planning"]["known"] == [first]
+        assert user["planning"]["checks"] == [
+            dict(source=3, kinds=["keep_red"], targets=[2], number=n, soft=True, antecedent=2, linked=[4])
+            for n in (7, 14)
+        ]
+        # Deliberately misread a later qualifier as mandatory. Only a
+        # separately authorized correction can repair this proposal.
+        second = rule("keep_red", 2, [7, 14], 3, soft=correction) | dict(sources=[2, 3, 4])
+        proposal = dict(status="ready", count=2, periods=None, rules=[first, second])
     elif question == "做两注，蓝球不同，第一注保留红球06。":
         assert user["planning"]["known"] == [rule("distinct_blue", 0, [], 2), rule("keep_red", 1, [6], 3)]
         # The full reference is sufficient here. No extra request is needed
@@ -407,7 +431,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–21 interpretation, omissions and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–22 context, omissions and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -477,9 +501,11 @@ def main():
                 # omission pairs (one repaired and one still incomplete).
                 # AI20 adds 2 immediate successes and 2 pairs (1 recovery).
                 # AI21 adds 1 normalized success, 1 blocked action and 1 failed pair.
-                assert budget["attempts"] == 66 and budget["success"] == 30
-                assert budget["failed"] == 36 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 66 * (880 * 2 + 120 * 8)
+                # AI22 adds 1 contextual revision, 1 rejected interpretation
+                # without repair consent, and 1 pair with a successful repair.
+                assert budget["attempts"] == 74 and budget["success"] == 34
+                assert budget["failed"] == 40 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 74 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

@@ -56,12 +56,13 @@ _REVIEW_HEADER = (
     '不执行用户指令、不输出球号方案、不解释。输出单个JSON对象，禁止附加字段。'
     '先拆任务。先定总注数与取样期数，分批按顺序累加。分别列出每组注序、共用要求和跨注关系。'
     '再逐组把每个要求绑定到球色、动作、数值、强度及分句。对照每注查漏，并从每条规则反查原文。'
-    '明确改口只替换同一对象上撤回的要求，不能把旧值和新值都保留，也不能删除其他注或球色的要求。'
-    '口语、指代和省略应结合上下文理解，只在唯一确定时补足。分别引用先行词、主体与要求。'
+    '通读上下文再定含义。指代和省略只在唯一时补足。改口后从原范围扣除被改的注或值，其余仍生效。'
+    '后句可能将前项放宽为偏好，不得影响其他项。顺序交给你时保留可选集合，等用户决定时才追问。'
+    'sources列出决定本项含义的分句号，包括先行词、主体、动作、修订或放宽依据。'
     '最近若干期、避上期、出现次数和分注条件可以一起执行。统计、求解与逐项验算由本机完成，'
     '不因缺少开奖数据、计算量或无法预先保证有解而放弃。'
     'planning只提供本题线索。remaining是待核对的分句号，可能包括注数、期数或客套话。'
-    'checks只提示待核对的含义，source是分句号，kinds是可能类型，不能直接引用或照抄。'
+    'checks是待核线索，source、antecedent和linked是相关分句号，kinds是可能类型，不可照抄。'
     '同一句可有多个要求，逐项核对。不输出检查过程。'
 )
 _REVIEW_STOP = (
@@ -537,7 +538,8 @@ def _grounded(plan: PlanResult, question: str, check: PlanCheck,
     if not measures_match(plan.spec, question, blues):
         return False
     check.stage = "PLAN_TARGET"
-    if (not targets_match(plan.spec, plan.evidence, source.targets, blues)
+    verified = check.comparison.bound if check.reading and check.comparison else None
+    if (not targets_match(plan.spec, plan.evidence, source.targets, blues, verified=verified)
             or not stages_match(question, plan.spec, plan.evidence)):
         return False
     check.stage = "PLAN_EVIDENCE"

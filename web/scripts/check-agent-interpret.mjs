@@ -48,7 +48,7 @@ async function exercise(mobile) {
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
   const half = '来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。'
   const different = '来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。'
-  const screenshot = 'test-results/ai21-' + engine + (mobile ? '-mobile' : '-desktop')
+  const screenshot = 'test-results/ai22-' + engine + (mobile ? '-mobile' : '-desktop')
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
@@ -584,14 +584,82 @@ async function exercise(mobile) {
     await checkOrder(resolved.candidates)
     await expect(chat.getByTestId('solve-evidence')).toHaveCount(9)
 
+    // Only the second blue changes. The same numeric value is forbidden
+    // among reds, and avoiding consecutive reds remains a preference.
+    const contextual = '帮我配三注，蓝球先都定06。等等，第二注改成11。红球每注都排除11。能不出连号就更好。'
+    const revision = await confirm(contextual, true)
+    const byPosition = [6, 11, 6]
+    const revisionSpec = { count: 3, rules: [
+      ...[1, 3, 2].map(target => ({ kind: 'keep_blue', target, values: [byPosition[target - 1]], soft: false })),
+      { kind: 'avoid_red', target: 0, values: [11], soft: false },
+      { kind: 'run', target: 0, values: [1], soft: true },
+    ] }
+    expect(revision).toMatchObject({ status: 'ready', requests: 1, repair_reason: null, spec: revisionSpec, periods: null })
+    await checkWorkflow(revision, ['solve', 'verify'])
+    await checkReview(revision, revisionSpec.rules, [
+      '蓝球先都定06', '蓝球先都定06', '蓝球先都定06。等等，第二注改成11', '红球每注都排除11', '能不出连号就更好',
+    ], 4)
+    await byTicket.locator('summary').click()
+    await expect(rows.locator('dd')).toHaveText(byPosition.map(n =>
+      '必须蓝球取 ' + String(n).padStart(2, '0') + '，必须排除红球 11，尽量红球不连号'))
+    await page.screenshot({ path: screenshot + '-context.png' })
+    expect(runs).toHaveLength(9)
+    const { result: contextualResult } = await generate(revisionSpec)
+    expect(contextualResult.candidates.map(t => t.blue)).toEqual(byPosition)
+    for (const t of contextualResult.candidates) expect(t.reds).not.toContain(11)
+    const noRun = contextualResult.candidates.every(t => t.reds.every(n => !t.reds.includes(n + 1)))
+    expect(contextualResult.solve_result.met).toEqual([true, true, true, true, noRun])
+    await checkOrder(contextualResult.candidates)
+    await expect(chat.getByTestId('solve-evidence')).toHaveCount(10)
+
+    // The antecedent supplies both values, and a later clause relaxes only
+    // the second ticket. First refuse the incorrect strength without a retry.
+    const relaxed = '来两注，第一注红球保留07和14，第二注也保留这两个号，第二注做不到也行。'
+    const rejected = await confirm(relaxed)
+    expect(rejected).toMatchObject({
+      status: 'clarify', spec: null, failure: 'verification', gaps: ['第二注也保留这两个号'],
+    })
+    expect(rejected).not.toHaveProperty('requests')
+    expect(rejected).not.toHaveProperty('repair_reason')
+    await expect(notice).toContainText('DeepSeek 1 次')
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「第二注也保留这两个号」')
+    await expect(field).toHaveValue(relaxed)
+    await expect(review).not.toBeVisible()
+    expect(runs).toHaveLength(10)
+
+    const recovered = await confirm(relaxed, true)
+    const relaxedSpec = { count: 2, rules: [
+      { kind: 'keep_red', target: 1, values: [7, 14], soft: false },
+      { kind: 'keep_red', target: 2, values: [7, 14], soft: true },
+    ] }
+    expect(recovered).toMatchObject({
+      status: 'ready', requests: 2, repair_reason: 'evidence', spec: relaxedSpec, periods: null,
+    })
+    await checkWorkflow(recovered, ['solve', 'verify'])
+    await checkReview(recovered, relaxedSpec.rules, [
+      '第一注红球保留07和14', '第一注红球保留07和14，第二注也保留这两个号，第二注做不到也行',
+    ], 1)
+    await expect(review).toContainText('DeepSeek 2 次')
+    await expect(review).toContainText('已纠错')
+    await byTicket.locator('summary').click()
+    await expect(rows.locator('dd')).toHaveText(['必须保留红球 07、14', '尽量保留红球 07、14'])
+    expect(runs).toHaveLength(10)
+    const { result: relaxedResult } = await generate(relaxedSpec)
+    expect(relaxedResult.candidates[0].reds).toEqual(expect.arrayContaining([7, 14]))
+    const retained = [7, 14].every(n => relaxedResult.candidates[1].reds.includes(n))
+    expect(relaxedResult.solve_result.met).toEqual([true, retained])
+    await checkOrder(relaxedResult.candidates)
+    await expect(chat.getByTestId('solve-evidence')).toHaveCount(11)
+
     await button(chat, '会话历史').click()
     const [updated] = await Promise.all([
       page.waitForResponse(r => r.url() === origin + path + conversation.id),
       button(dialog(page, '会话历史'), '继续对话第1项').click(),
     ])
     const history = await updated.json()
-    expect(history.turns).toHaveLength(9)
-    for (const [index, reply] of [localResult, chosen, batch, ...groups, amended, resolved].entries()) {
+    expect(history.turns).toHaveLength(11)
+    const savedResults = [localResult, chosen, batch, ...groups, amended, resolved, contextualResult, relaxedResult]
+    for (const [index, reply] of savedResults.entries()) {
       const turn = history.turns[index + 2]
       expect(turn.result.solve_result.spec).toEqual(reply.solve_result.spec)
       expect(turn.result.candidates).toEqual(reply.candidates)
@@ -605,11 +673,12 @@ async function exercise(mobile) {
       ...plan.evidence, ...single.evidence, '"review":', '"include_review":', '"quote":', '"facts":', '"focus":',
       lost, again, '红色的奇偶帮忙对半分', '"include_gaps":', '"gaps":', sampled, repaired, regressed,
       revised, ...changed.evidence, '最后一注排除红球16', '"checks":', blocked, malformed, compact,
-      'NEVER_DISPLAY', '"include_failure":', '"failure":']) {
+      'NEVER_DISPLAY', '"include_failure":', '"failure":', contextual, relaxed, ...revision.evidence,
+      ...recovered.evidence, ...rejected.gaps, '"linked":', '"antecedent":']) {
       expect(JSON.stringify(history)).not.toContain(text)
     }
-    expect(plans).toHaveLength(24)
-    expect(runs).toHaveLength(9)
+    expect(plans).toHaveLength(27)
+    expect(runs).toHaveLength(11)
     expect(errors).toEqual([])
   } catch (error) {
     await page.screenshot({ path: screenshot + '-failure.png' })
@@ -622,7 +691,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13–21 consent, scope, correction, workflow, review, omissions, groups, format, local solution, history and viewport passed')
+  console.log(engine + ' AI13–22 consent, scope, correction, workflow, review, omissions, groups, format, context, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }

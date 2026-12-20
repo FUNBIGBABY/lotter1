@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from .models import Model
-from .plan_coverage import Item, questions_to_check
+from .plan_coverage import Item, contradictory, questions_to_check
 from .plan_facts import SourceFacts, source_facts
 from .plan_sources import (_EDGE, _UNIT, _number, _text, clauses, excerpt, explicit_count, scope, undecided,
                            unsupported_relation)
@@ -96,7 +96,7 @@ class Reading:
             # Match the anchor used by mismatch(). The proposal may include
             # a longer quotation to show the subject and its antecedent.
             try:
-                quote = excerpt(parts, [requirement.sources[-1]])
+                quote = excerpt(parts, list(source.required_sources(requirement)))
             except ValueError:
                 complete = False
                 continue
@@ -236,7 +236,10 @@ def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | N
             if facts.ambiguous_ball:
                 return None, "ball"
             if reading:
-                checks = tuple(item.hint() for item in reading.items(count)[:40])
+                items = reading.items(count)
+                if items and contradictory(facts, items, count):
+                    return None, "conflict"
+                checks = tuple(item.hint() for item in items[:40])
             if spec := facts.spec(count):
                 check_static_constraints(spec)
                 if impossible_window(spec, periods):
