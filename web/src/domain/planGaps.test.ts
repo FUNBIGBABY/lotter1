@@ -30,11 +30,11 @@ it.each([
   expect(result).not.toHaveProperty('instruction')
 })
 
-it('出现漏项原文时保留费用次数和修改提示，不重复通用的核对说明', () => {
+it('出现未核实的原文时保留费用次数和输入，不假定用户漏写了条件', () => {
   const corrected = reviewPlan(message, { ...reply, requests: 2, repair_reason: 'evidence',
     workflow: { steps: [], need: 'conditions' } }, ctx, true)
   expect(corrected).toEqual({
-    summary: '已请求 DeepSeek 2 次。纠错后仍有遗漏，未生成号码。请补齐每条要求的具体条件和数值。', gaps: originals,
+    summary: '已请求 DeepSeek 2 次。纠错后仍有条件未能核实，未生成号码。输入已保留。', gaps: originals,
   })
 })
 
@@ -107,10 +107,37 @@ it.each([false, true])('核验失败仍只在对话内列出未核实的原话�
   if (typeof result === 'string' || !('gaps' in result)) throw Error('未显示原话')
   expect(result.gaps).toEqual(originals)
   expect(result.gaps).not.toBe(originals)
-  expect(result.summary).toContain(repair ? 'DeepSeek 2 次。纠错后仍有遗漏' : 'DeepSeek 1 次。未能核实')
-  expect(result.summary).not.toContain('请补齐')
+  expect(result.summary).toContain(repair ? 'DeepSeek 2 次。纠错后仍有条件未能核实' : 'DeepSeek 1 次。未能核实')
+  expect(result.summary).not.toMatch(/请补齐|有遗漏|首次/)
   for (const quote of originals) expect(result.summary).not.toContain(quote)
   expect(reviewPlan(message, { ...problem, gaps: ['意外内容'] }, current, repair)).toBe(invalidPlan)
+})
+
+it('局部纠错后仍需澄清时只引用最后待核实的原文，保留真正的澄清原因', () => {
+  const result = reviewPlan(message, { ...reply, failure: null, repair_reason: 'measure', requests: 2,
+    gaps: [originals[0]], workflow: { steps: [], need: 'subject' } }, current, true)
+  if (typeof result === 'string' || !('gaps' in result)) throw Error('未显示原话')
+  expect(result.gaps).toEqual([originals[0]])
+  expect(result.summary).toContain('适用于哪几注')
+  expect(result.summary).not.toMatch(/首次|形态|奇偶|已纠错|遗漏/)
+  expect(result).not.toHaveProperty('instruction')
+})
+
+it('纠错回执不得引入额外操作，也不能用首次失败原因替代网页的最终检查', () => {
+  const rule = { kind: 'keep_red' as const, values: [12], soft: false, target: 0 }
+  const text = '两注，' + originals[0]
+  const proposal: Reply = { ...reply, status: 'ready', requests: 2, repair_reason: 'measure',
+    evidence: [originals[0]], spec: { count: 2, rules: [rule] }, failure: null, gaps: [],
+    workflow: { steps: ['solve', 'verify'], need: null }, review: { complete: true, facts: [{ rule, quote: originals[0] }] } }
+  const check = (change: object) => reviewPlan(text, { ...proposal, ...change }, current, true)
+  expect(check({})).toMatchObject({ instruction: { localOnly: true } })
+  for (const update of [{ tasks: [1] }, { edits: [] }, { requests: 3 }, { gaps: [originals[0]] }]) {
+    expect(check(update)).toBe(invalidPlan)
+  }
+  const rejected = check({ workflow: { steps: ['sample', 'solve', 'verify'], need: null } })
+  expect(rejected).toContain('DeepSeek 2 次')
+  expect(rejected).toContain('本机执行计划与选号条件不一致。输入已保留。')
+  expect(rejected).not.toMatch(/首次|形态|请补齐|已纠错/)
 })
 
 it('失败字段必须按请求出现，澄清原因和旧版回执保持独立', () => {

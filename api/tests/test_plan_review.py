@@ -10,7 +10,7 @@ from app.plan_facts import source_facts
 from app.plan_workflow import Reading, prepare
 from tests.test_conversations import body, error
 from tests.test_deepseek_trial import anyio_backend, offline
-from tests.test_plan_http import INPUT, PLAN, PROPOSAL, reply, site
+from tests.test_plan_http import INPUT, PLAN, PROPOSAL, patch_replies, reply, site
 
 ASK = INPUT | dict(include_workflow=True, include_review=True)
 BLUES = dict(status="ready", count=2, periods=None, use=[1], rules=[])
@@ -148,7 +148,7 @@ async def test_only_a_strict_opt_in_can_request_review(site, offline, extra):
 async def test_same_requirements_from_input_through_repair_to_review(site, offline):
     question = "做两注，蓝球不同，第一注尽量保留红球06。"
     request = ASK | dict(message=question, repair_consent=True)
-    offline.side_effect = [reply(BLUES), reply(BLUES | dict(use=[2, 1]))]
+    offline.side_effect = patch_replies(BLUES, dict(id=2, op="add", use=2))
     with patch("app.plan_workflow.source_facts", wraps=source_facts) as parse:
         response = body(await site.http.post(PLAN, json=request))
         parse.assert_called_once_with(question, 2)
@@ -156,7 +156,7 @@ async def test_same_requirements_from_input_through_repair_to_review(site, offli
     assert response["review"] == dict(complete=True, facts=[
         dict(quote="蓝球不同", rule=dict(target=0, kind="distinct_blue", values=[], soft=False)),
         dict(quote="第一注尽量保留红球06", rule=dict(target=1, kind="keep_red", values=[6], soft=True))])
-    assert [r["target"] for r in response["spec"]["rules"]] == [1, 0]
+    assert [r["target"] for r in response["spec"]["rules"]] == [0, 1]
     a, b = [json.loads(call.args[0].content) for call in offline.call_args_list]
     assert "tools" not in a and "tools" not in b
     first, second = [json.loads(payload["messages"][1]["content"]) for payload in (a, b)]

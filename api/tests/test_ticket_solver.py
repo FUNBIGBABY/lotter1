@@ -137,6 +137,33 @@ def test_exhausting_optional_search_preserves_the_already_verified_solution():
     assert verify_solution(spec, ctx, None, picks) == [True, False]
 
 
+@pytest.mark.parametrize("kind", ["keep_blue", "avoid_blue", "blue_odd", "distinct_blue"])
+def test_blue_preferences_can_reuse_verified_reds_with_one_search_step_left(kind):
+    # Three unrestricted tickets use one setup step and five seven-node paths
+    # (two feasibility checks and three selections). No second red search fits.
+    required = rule("run", 6) if kind == "distinct_blue" else rule("distinct_blue")
+    base = solve(group(3, required), CTX, None, seed=1)
+    first, second, last = (p.blue for p in base)
+    values = {"keep_blue": [second], "avoid_blue": [first], "blue_odd": [1 - first % 2], "distinct_blue": []}
+    preference = rule(kind, *values[kind], at=0 if kind == "distinct_blue" else 1, soft=True)
+    spec = group(3, required, rule("keep_blue", last, at=3, soft=True), preference)
+    assert verify_solution(spec, CTX, None, base) == [True, True, False]
+    picks = solve(spec, CTX, None, seed=1, max_nodes=37)
+    assert [p.reds for p in picks] == [p.reds for p in base]
+    assert verify_solution(spec, CTX, None, picks) == [True, True, True]
+
+
+def test_shared_blue_can_require_different_reds_to_avoid_a_duplicate_ticket():
+    ctx = replace(CTX, excluded_reds=tuple(range(8, 34)))
+    required = rule("run", 6)
+    base = solve(group(2, required), ctx, None, seed=2)
+    assert base[0].reds == base[1].reds and base[0].blue != base[1].blue
+    spec = group(2, required, rule("keep_blue", 8, soft=True))
+    picks = solve(spec, ctx, None, seed=2)
+    assert picks[0].reds != picks[1].reds and picks[0].blue == picks[1].blue == 8
+    assert verify_solution(spec, ctx, None, picks) == [True, True]
+
+
 @pytest.mark.parametrize("soft", [False, True])
 def test_avoidance_requires_a_verified_previous_ticket_even_if_preferred(soft):
     spec = group(1, rule("avoid_previous", soft=soft))

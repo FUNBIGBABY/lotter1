@@ -8,7 +8,7 @@ from app.intent_plan import PlanCheck, checked_plan, compile_plan
 from app.plan_workflow import Reading, prepare
 from tests.test_conversations import body
 from tests.test_deepseek_trial import anyio_backend, offline
-from tests.test_plan_http import INPUT, PLAN, reply, site
+from tests.test_plan_http import INPUT, PLAN, patch_replies, site
 
 
 def rule(kind, values, *sources, targets=(0,), soft=False):
@@ -217,8 +217,8 @@ async def test_linked_evidence_is_rechecked_on_correction_without_exposing_a_fai
     text = "来两注，第一注红球选08，第二注也要这个号，做不到也可以。"
     accept = rule("keep_red", [8], 2, 3, 4, targets=(2,), soft=True)
     proposal = dict(status="ready", count=2, periods=None, use="all")
-    offline.side_effect = [reply(proposal | dict(rules=[accept | dict(soft=False)])),
-                           reply(proposal | dict(rules=[accept]))]
+    offline.side_effect = patch_replies(proposal | dict(rules=[accept | dict(soft=False)]),
+                                        dict(id=2, op="replace", rule=accept))
     response = await site.http.post(PLAN, json=INPUT | dict(message=text, include_workflow=True,
                                     include_review=True, include_gaps=True, repair_consent=True))
     result = body(response)

@@ -11,11 +11,12 @@ from .agent_modes import AgentMode
 from .assistant_text import validate_question
 from .models import Model
 from .plan_coverage import Comparison, compare
-from .plan_facts import mismatch, redundant_targets, source_facts
+from .plan_facts import Fact, Requirement, mismatch, redundant_targets, source_facts
 from .plan_workflow import Need, Planning, Reading, impossible_window
 from .plan_sources import (ball_values, bound_excerpt, clauses, explicit_count, matching_units, measures_match,
                            ordered_blues, scope, stages_match, targets_match, undecided, unsupported_relation)
-from .solve_models import RuleKind, SolveRule, SolveSpec
+from .plan_tasks import Directive as _Directive, Task, task_list
+from .solve_models import SolveRule, SolveSpec
 from .ticket_solver import SolveError, check_static_constraints
 
 
@@ -190,6 +191,10 @@ class PlanCheck:
     missing: tuple[int, ...] = field(default=(), repr=False)
     comparison: Comparison | None = field(default=None, repr=False)
     previous: Comparison | None = field(default=None, repr=False)
+    # Typed rows for request-local alignment only. Never replay a failed
+    # provider message, or retain a row from an unparseable first answer.
+    draft: tuple[Requirement, ...] = field(default=(), repr=False)
+    tasks: tuple[Task, ...] = field(default=(), repr=False)
     cited: frozenset[int] = field(default_factory=frozenset, repr=False)
 
 
@@ -245,16 +250,6 @@ def _needs_history(question: str, line: str, check: PlanCheck) -> bool:
                    for key, part in clauses(question).items())
     except ValueError:
         return True
-
-
-class _Directive(Model):
-    """One requirement owns both its addressees and its evidence."""
-
-    targets: list[Annotated[int, Field(ge=0, le=5)]] = Field(min_length=1, max_length=5)
-    kind: RuleKind
-    values: list[int] = Field(max_length=33)
-    soft: bool
-    sources: list[int] = Field(min_length=1, max_length=40)
 
 
 class _Proposal(Model):
@@ -359,6 +354,8 @@ def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources
     """Expand a whole proposal or reject it. No dropped targets or partial results."""
     check.stage = "PLAN_SCHEMA"
     check.missing = ()
+    check.draft = ()
+    check.tasks = ()
     if retain_sources and check.requests == 2:
         check.previous = check.comparison
     check.comparison = None
@@ -433,7 +430,26 @@ def compile_plan(raw: object, question: str, check: PlanCheck, *, retain_sources
                     check.cited |= frozenset(item.sources)
         spec = SolveSpec(count=proposal.count, rules=rules)
         result = PlanResult(status="ready", spec=spec, periods=proposal.periods, evidence=quotes)
-        if not _grounded(result, question, check, citations):
+        grounded = _grounded(result, question, check, citations)
+        # A value absent from its quotation can stop grounding before
+        # comparison. Recover the *local* edit scope only when the original
+        # reading independently accounts for every clause. No failed value
+        # can then become part of the retained draft.
+        if (not grounded and retain_sources and check.requests == 1 and check.correctable
+                and check.reading and planning and check.comparison is None
+                and check.stage in ("PLAN_BALL", "PLAN_MEASURE")):
+            facts = check.reading.facts(spec.count)
+            if facts.complete and not facts.ambiguous_ball:
+                check.comparison = compare(question, facts, (), spec, quotes, citations)
+                check.missing = check.comparison.missing
+        if check.reading and check.comparison:
+            rows = tuple(Requirement(Fact(r.kind, tuple(r.values), r.soft), (r.target,), tuple(sorted(refs)))
+                         for r, refs in zip(rules, citations))
+            check.tasks = task_list(check.reading, spec.count, check.comparison, rows)
+            if (not grounded and retain_sources and check.requests == 1 and check.correctable
+                    and planning and spec.count == planning.count and proposal.periods == planning.periods):
+                check.draft = rows
+        if not grounded:
             if check.reading and check.need in ("periods", "conflict") and not check.correctable:
                 return _decision("clarify", check)
             return None

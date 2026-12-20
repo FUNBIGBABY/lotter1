@@ -10,7 +10,7 @@ from app.plan_repair import feedback
 from app.plan_workflow import Reading, prepare
 from tests.test_conversations import body
 from tests.test_deepseek_trial import anyio_backend, offline
-from tests.test_plan_http import INPUT, PLAN, reply, site
+from tests.test_plan_http import INPUT, PLAN, patch_replies, reply, site
 
 
 def row(kind, values, source, targets=(0,), soft=False):
@@ -177,8 +177,7 @@ def payloads(offline, question):
 @pytest.mark.parametrize("repair", [True, False])
 async def test_source_derived_checks_guide_one_call_or_one_permitted_repair(site, offline, repair):
     bad = candidate(count=3, use=[2])
-    good = candidate(PAIR, count=3)
-    offline.side_effect = [reply(bad), reply(good)]
+    offline.side_effect = patch_replies(bad, dict(id=3, op="add", rule=PAIR), dict(id=1, op="add", use=1))
     result = body(await site.http.post(PLAN, json=ASK | dict(message=GROUPS, repair_consent=repair)))
     first, *rest = payloads(offline, GROUPS)
     planned = first["planning"]
@@ -223,8 +222,8 @@ async def test_trimming_duplicate_verified_rules_cannot_disable_revalidation(sit
     # past the byte budget even when the first proposal uses that example.
     size = 16
     text = "来两注，" + "".join(f"排除红球{i:02}，" for i in range(1, size)) + "蓝号不同。"
-    offline.side_effect = [reply(candidate(use=list(range(1, size)))),
-                           reply(candidate(use=list(range(2, size + 1))))]
+    offline.side_effect = patch_replies(candidate(use=list(range(1, size))), dict(id=size, op="add", use=size),
+                                        dict(id=1, op="remove"))
     result = body(await site.http.post(PLAN, json=ASK | dict(message=text)))
     one, two = payloads(offline, text)
     assert one["planning"] == two["planning"] and len(one["planning"]["known"]) == size

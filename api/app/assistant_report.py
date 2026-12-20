@@ -56,6 +56,7 @@ _DUPLICATE_CODES = {code for code, _ in DUPLICATES.values()}
 _PLAN_LABELS = {
     "eligible", "ineligible", "skip.envelope", "skip.consent", "skip.user", "skip.invalid",
     "skip.limit", "skip.stopped", "skip.budget", "second.invalid",
+    "repair.patch", "repair.rebuild",
     "result.ready", "result.clarify", "result.unsupported", "result.format", "result.verification",
     "result.limit", "result.budget",
 }

@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 
 from .plan_context import Context
-from .plan_facts import Fact, SourceFacts, _ALL_SLOTS, _CONDITIONAL, _MUST, _NO_REPEAT, _SOFT, _coverage
+from .plan_facts import Fact, SourceFacts, _CONDITIONAL, _MUST, _NO_REPEAT, _SOFT, _coverage, shared_scope
 from .plan_quantities import parameters
 from .plan_sources import (_BOUNDS, _EDGE, _FREE_ORDER, _MEASURES, _NUM, _ONE_EACH, _TOTAL, _UNIT,
                            _text, clauses, scope)
@@ -253,7 +253,7 @@ def questions_to_check(question: str, facts: SourceFacts, count: int) -> tuple[I
                 group = targets
                 if set(clue.kinds) <= _GLOBAL:
                     group = (0,)
-                elif (assigned and targets == (0,) and not _ALL_SLOTS.search(_text(original))
+                elif (assigned and targets == (0,) and not shared_scope(_text(original), count)
                       and context.neighbour(index, -1)):
                     # An unbound fragment can name an alias, refer to a group
                     # or introduce a shared property. Do not guess which one.
@@ -297,10 +297,14 @@ class Comparison:
     missing: tuple[int, ...]
     matched: tuple[int, ...]
     retry: tuple[int, ...]
-    extra: bool
+    unsupported: frozenset[int]
     recheck: tuple[Item, ...]
     interpretations: dict[Item, frozenset[tuple[Fact, int]]]
     bound: set[int]
+
+    @property
+    def extra(self) -> bool:
+        return bool(self.unsupported)
 
     def changed(self, previous: "Comparison") -> set[int]:
         return {item.source for item, meaning in previous.interpretations.items()
@@ -326,7 +330,7 @@ def compare(question: str, facts: SourceFacts, items: tuple[Item, ...], spec: So
     observed = set()
     present = set()
     supported = [set() for _ in items]
-    extra = False
+    unsupported = set()
     bound = set()
     for i, (rule, quote) in enumerate(zip(spec.rules, evidence)):
         refs = citations[i] if citations is not None else {
@@ -353,7 +357,7 @@ def compare(question: str, facts: SourceFacts, items: tuple[Item, ...], spec: So
                 found = bool("蓝" in quote and _FREE_ORDER.search(quote)
                              and len(_ONE_EACH.findall(_text(quote))) == count)
             if not found:
-                extra = True
+                unsupported.add(i)
         if anchored:
             bound.add(i)
     matched, retry, missing = [], [], set()
@@ -377,4 +381,5 @@ def compare(question: str, facts: SourceFacts, items: tuple[Item, ...], spec: So
             recheck.append(item)
         else:
             interpretations[item] = frozenset(meaning)
-    return Comparison(tuple(sorted(missing)), tuple(matched), tuple(retry), extra, tuple(recheck), interpretations, bound)
+    return Comparison(tuple(sorted(missing)), tuple(matched), tuple(retry), frozenset(unsupported),
+                      tuple(recheck), interpretations, bound)

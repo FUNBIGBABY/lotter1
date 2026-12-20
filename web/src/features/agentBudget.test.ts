@@ -118,9 +118,46 @@ it('本机计划按已确认的步骤和有效样本展示，不添加新的付�
         steps: ['sample', 'previous', 'frequency', 'solve', 'verify'] } } },
     range: draw.code, verified: 20, ordinary: true, mode: 'smart', onConfirm: vi.fn(), onCancel: vi.fn(),
   }))
-  expect(html).toMatch(/本机执行计划.*取样 20 期.*避开上期.*查红球频次.*生成 2 注.*逐项核验/)
+  expect(html).toMatch(/本机执行计划 · 确认后开始.*取样 20 期.*避开上期.*按样本查红球频次.*生成 2 注.*逐项核验（共 2 项）/)
+  expect(html).not.toMatch(/已取样|已核验|开奖统计不参与筛选/)
   expect(html).toContain('本机生成')
   expect(html).not.toContain('checkbox')
+})
+
+it('纠错后只执行最终条件需要的步骤，没有历史要求时区分已有开奖统计和选号依据', () => {
+  const html = renderToStaticMarkup(createElement(SolveConsent, {
+    instruction: { action: 'ask', label: '两注，蓝球不同', draft: ctx.draft, localOnly: true, solve: {
+      spec: { count: 2, rules: [{ target: 0, kind: 'distinct_blue', values: [], soft: false }] },
+      interpretation: { corrected: 'scope', evidence: ['蓝球不同'], periods: null, steps: ['solve', 'verify'] },
+    } },
+    range: draw.code, verified: 1, ordinary: true, mode: 'smart', onConfirm: vi.fn(), onCancel: vi.fn(),
+  }))
+  expect(html).toMatch(/确认后开始.*生成 2 注.*逐项核验（共 1 项）/)
+  expect(html).toContain('开奖统计不参与筛选')
+  expect(html).not.toMatch(/已核验|取样|避开上期|查红球频次|使用当前走势图范围|checkbox/)
+})
+
+it.each([
+  ['SOLVE_LIMIT', '无法同时满足', /达到上限.*可按原条件再试/],
+  ['ASSISTANT_TIMEOUT', '必须条件有冲突', /响应超时.*结果待核实/],
+  ['SOLVE_CONFLICT', '第 2 注没有可用蓝球。', /必须条件有冲突.*第 2 注没有可用蓝球/],
+  ['SOLVE_CONFLICT', undefined, /必须条件有冲突.*每注和整组/],
+] as const)('本机求解遇到 %s 时按原因停止，保留条件且不自动重试', async (code, message, hint) => {
+  const id = crypto.randomUUID()
+  fetchMock.mockResolvedValueOnce(Response.json({ request_id: id, error: { code, message } },
+    { status: code === 'ASSISTANT_TIMEOUT' ? 504 : 409, headers: { 'X-Request-ID': id, 'Cache-Control': 'no-store' } }))
+  const spec = { count: 2, rules: [{ kind: 'distinct_blue' as const, target: 0, values: [], soft: false }] }
+  const solve = { spec, interpretation: { periods: null, evidence: ['两注蓝球不同'], corrected: 'target' as const } }
+  const call = requestSuggestion(ctx, 1, 'ask', { quota, count: 2, solve }, 0, [draw], controller.signal,
+    (input, signal) => sendTurn(csrf, { temporary: true, current: null }, input, signal))
+  await expect(call).rejects.toThrow(hint)
+  await expect(call).rejects.toThrow('这一步未调用模型')
+  if (code !== 'SOLVE_CONFLICT') await expect(call).rejects.not.toThrow(/冲突|无法同时满足|无解/)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const { pick, locked, excluded } = ctx.draft
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).suggestion).toEqual({
+    ...request, draft: { pick, locked, excluded }, message: '', variant: 0, count: 2, solve_spec: spec,
+  })
 })
 
 it('缺少两次预算、快速模式、非布尔授权和已停止均不启动纠错任务', async () => {

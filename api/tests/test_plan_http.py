@@ -38,6 +38,16 @@ def reply(result=PROPOSAL):
         choices=[dict(finish_reason="stop", message=dict(role="assistant", content=json.dumps(result)))]))
 
 
+def patch_replies(first, *edits):
+    """Respond only with the expected edits. Echo the per-request revision, never derive the answer."""
+    async def respond(request):
+        user = json.loads(json.loads(request.content)["messages"][1]["content"])
+        if "feedback" not in user:
+            return reply(first)
+        return reply(dict(status="patch", revision=user["feedback"]["patch"]["revision"], edits=list(edits)))
+    return respond
+
+
 @pytest.fixture
 async def site(offline, tmp_path, monkeypatch):
     sessions = {}

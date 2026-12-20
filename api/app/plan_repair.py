@@ -1,6 +1,6 @@
 """Server-selected feedback for one explicitly consented plan correction."""
 
-from .intent_plan import PlanCheck, PlanResult, RepairReason
+from .intent_plan import PlanCheck, PlanResult, RepairReason, _REVIEW_HEADER, _REVIEW_STOP
 from .plan_facts import source_facts
 from .plan_sources import clauses, explicit_count, explicit_positions
 from .ticket_solver import SolveError, check_static_constraints
@@ -28,6 +28,18 @@ CORRECTION_PROMPT = (
     "根据clauses重建完整方案，保留其他条件、软硬程度和原话依据。不要为了通过检查删除条件。"
     "没把握时返回clarify，不能执行时返回unsupported，不要输出修改说明。"
 )
+
+PATCH_PROMPT = _REVIEW_HEADER + (
+    "这是唯一一次纠错。仅修正feedback.patch.tasks列出的项，其余本机保留。"
+    "任务id与分句号独立。known或check分别指planning.known或planning.checks从1起的序号。"
+    "对照原话，每个任务恰好回复一次，逐字复制revision、id和op。add是补漏，replace是改错，"
+    "两者都只写该项的正确条件。known项核实后用use引用对应known序号。"
+    "check项用rule写这一个条件，sources列出source及相关antecedent和linked。"
+    "remove仅撤回本机已查明没有依据的附加限制，只回id和op。"
+    "不重写整案、不改总注数或期数。返回结构示意，按实际任务选用："
+    '{"status":"patch","revision":"原样复制","edits":[{"id":1,"op":"replace","use":1},'
+    '{"id":3,"op":"add","rule":{"kind":"odd","values":[3],"targets":[0],"soft":false,"sources":[2]}}]}。'
+) + _REVIEW_STOP
 
 _DIFFERENCES = {
     "reference": "use为数组时只填本题planning.known的顺序编号，从1开始，不能重复。原文分句编号仅用于sources。也可不用引用，完整列出rules。",

@@ -8,6 +8,7 @@ import secrets
 import socket
 import subprocess
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -99,7 +100,7 @@ def interpretation_draws():
                  for source in synthetic_pages())
 
 
-def interpretation_response(request: httpx.Request) -> httpx.Response:
+def interpretation_response(request: httpx.Request, *, replay: list[dict]) -> httpx.Response:
     payload = json.loads(request.content)
     assert [m["role"] for m in payload["messages"]] == ["system", "user"] and "tools" not in payload
     user = json.loads(payload["messages"][1]["content"])
@@ -142,6 +143,15 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     def rule(kind, target, values, source, soft=False):
         return dict(kind=kind, targets=[target], values=values, soft=soft, sources=[source])
 
+    def patch(*tasks):
+        # Verify the write scope independently. Nothing from the locked
+        # portion should have to be echoed in a successful correction.
+        plan = user["feedback"]["patch"]
+        assert set(plan) == {"revision", "tasks"} and plan["tasks"] == list(tasks)
+        assert isinstance(plan["revision"], str) and plan["revision"]
+        assert "patch" in payload["messages"][0]["content"]
+        return dict(status="patch", revision=plan["revision"], edits=[])
+
     if question in ("来两注，按近18期看，红球每注三个奇数，蓝球别撞车。",
                     "来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。",
                     "来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。"):
@@ -152,18 +162,33 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         assert user["planning"]["known"] == known
         proposal = dict(status="ready", count=2, rules=rules, periods=18)
     elif question in (lost, again):
-        rules = [rule("odd", 0, [3], 3)] if correction and question == lost else []
-        proposal = dict(status="ready", count=2, rules=rules, periods=None, use="all")
+        proposal = dict(status="ready", count=2, rules=[], periods=None, use="all")
+        if correction:
+            proposal = patch(dict(id=2, op="add", check=1))
+            value = 3 if question == lost else 2
+            proposal["edits"].append(dict(id=2, op="add", rule=rule("odd", 0, [value], 3)))
+            # Reopen the exact same question after cancelling a correct
+            # preview. Replay the original patch, including its old revision.
+            if question == lost:
+                if replay:
+                    prior = replay.pop()
+                    assert prior["edits"] == proposal["edits"] and prior["revision"] != proposal["revision"]
+                    proposal = prior
+                else:
+                    replay.append(proposal)
     elif question in (repaired, regressed):
         ball = 5 if question == repaired else 16
         assert user["planning"]["known"] == [rule("keep_red", 1, [ball], 2) | dict(targets=[1, 2]),
                                                rule("avoid_red", 3, [ball], 3), rule("distinct_blue", 0, [], 5)]
         assert user["planning"]["checks"] == [dict(source=4, kinds=["odd"], targets=[0], values=[3], soft=False)]
-        # Both corrections restore parity. The second loses a requirement
-        # for the third ticket, so its final gap must change to clause 3.
-        use = [1, 3] if correction and question == regressed else "all"
-        rules = [rule("odd", 0, [3], 4)] if correction else []
-        proposal = dict(status="ready", count=3, periods=None, rules=rules, use=use)
+        proposal = dict(status="ready", count=3, periods=None, rules=[], use="all")
+        if correction:
+            proposal = patch(dict(id=4, op="add", check=1))
+            proposal["edits"].append(dict(id=4, op="add", rule=rule("odd", 0, [3], 4)))
+            if question == regressed:
+                # Even after restoring parity, a write to the locked third
+                # ticket must block the whole plan and identify that clause.
+                proposal["edits"].append(dict(id=2, op="remove"))
     elif question == "按最近12期帮我挑三注，前两注保留红球01，最后一注排除红球01，每注至少两个红球出现至少6次，蓝球各不相同。":
         assert user["planning"]["periods"] == 12
         proposal = dict(status="ready", count=3, periods=12, rules=[], use="all")
@@ -187,8 +212,13 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         ]
         # Deliberately misread a later qualifier as mandatory. Only a
         # separately authorized correction can repair this proposal.
-        second = rule("keep_red", 2, [7, 14], 3, soft=correction) | dict(sources=[2, 3, 4])
-        proposal = dict(status="ready", count=2, periods=None, rules=[first, second])
+        second = rule("keep_red", 2, [7, 14], 3) | dict(sources=[2, 3, 4])
+        if correction:
+            proposal = patch(dict(id=2, op="replace", check=1), dict(id=3, op="replace", check=2))
+            for number, task in [(7, 2), (14, 3)]:
+                proposal["edits"].append(dict(id=task, op="replace", rule=second | dict(soft=True, values=[number])))
+        else:
+            proposal = dict(status="ready", count=2, periods=None, rules=[first, second])
     elif question == "做两注，蓝球不同，第一注保留红球06。":
         assert user["planning"]["known"] == [rule("distinct_blue", 0, [], 2), rule("keep_red", 1, [6], 3)]
         # The full reference is sufficient here. No extra request is needed
@@ -228,11 +258,12 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         second = rule("avoid_blue", 2, [blue], 3, soft=True)
         if correction:
             assert user["feedback"]["verified_rules"] == [first, second]
-            if question == wrong_color:
-                second = second | dict(soft=False)
+            proposal = patch(dict(id=2, op="replace", known=2))
+            update = dict(use=2) if question == reversed_action else dict(rule=second | dict(soft=False))
+            proposal["edits"].append(dict(id=2, op="replace", **update))
         else:
             second = second | dict(kind="keep_blue" if question == reversed_action else "avoid_red")
-        proposal = dict(status="ready", count=2, rules=[first, second], periods=None)
+            proposal = dict(status="ready", count=2, rules=[first, second], periods=None)
     elif question in ("请给我两注，第一注保留红球18，第二注排除红球18，两注蓝球不同。",
                       "请给我两注，第一注保留红球23，第二注排除红球23，两注蓝球不同。",
                       recoverable, unresolved, malformed):
@@ -247,7 +278,13 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
             # The scope is fixed, but the model omitted a required strength.
             # Report the final failure separately from the original problem.
             del rules[1]["soft"]
-        proposal = dict(status="ready", count=2, rules=rules, periods=None)
+        if correction:
+            proposal = patch(dict(id=1, op="replace", known=1), dict(id=2, op="replace", known=2))
+            # Send edits out of order to verify binding by ID. The original
+            # cross-ticket restriction must survive separately.
+            proposal["edits"] = [dict(id=i, op="replace", rule=rules[i - 1]) for i in (2, 1)]
+        else:
+            proposal = dict(status="ready", count=2, rules=rules, periods=None)
     else:
         assert question in ("给我搭一组，想匀一点", "一注，保证能中大奖")
         proposal = dict(status="clarify", count=None, periods=None, rules=[])
@@ -431,7 +468,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–22 context, omissions and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–23 scoped corrections and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -439,7 +476,8 @@ def main():
     work.mkdir(exist_ok=True)
     provider = plan_response if args.plans else tools_response if args.tools else agent_response if args.agent else respond
     if args.interpret:
-        provider = interpretation_response
+        replay = []
+        provider = partial(interpretation_response, replay=replay)
     if args.history:
         provider = history_response
     if args.solve:
@@ -487,6 +525,7 @@ def main():
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
                 if args.interpret:
+                    assert not replay
                     # A missing requirement now has a safe clarification
                     # receipt. Only malformed and swapped plans return 502.
                     reasons = api.state.assistant_report.snapshot()["http_process"]["reasons"]
@@ -503,9 +542,10 @@ def main():
                 # AI21 adds 1 normalized success, 1 blocked action and 1 failed pair.
                 # AI22 adds 1 contextual revision, 1 rejected interpretation
                 # without repair consent, and 1 pair with a successful repair.
-                assert budget["attempts"] == 74 and budget["success"] == 34
-                assert budget["failed"] == 40 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 74 * (880 * 2 + 120 * 8)
+                # AI23 adds a failed pair using an earlier request's patch.
+                assert budget["attempts"] == 78 and budget["success"] == 34
+                assert budget["failed"] == 44 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 78 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

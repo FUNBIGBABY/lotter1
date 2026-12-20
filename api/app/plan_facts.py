@@ -45,7 +45,7 @@ def _atoms(fact: Fact) -> tuple[Fact, ...]:
 
 
 _LEAD = re.compile(r"^(?:请|麻烦|帮忙|帮我|给我|想要|生成|挑|选|给|配|来|做|出|要(?!是)|一共|总共|按|看|参考|最近|近|过去|开奖|:)+")
-_ALL_SLOTS = re.compile(rf"(?:每[一1]?|所有|各){_TICKET}|共同|全部都")
+_ALL_SLOTS = re.compile(rf"(?:每[一1]?|所有的?|全部的?|各){_TICKET}|共同|全部都")
 _SCOPE = re.compile(rf"({_NUM}){_TICKET}(?:的?[红蓝][球号色]?)?(?:都|均|各|一律)")
 _SOFT = re.compile(r"尽量|尽可能|最好|优先|偏好|倾向于?|能的话")
 _CONDITIONAL = re.compile(r"(?:如果|要是|假如)(?:可以|能)?(?:做到|让)?(.+?)(?:就|会)?(?:更好|更理想|最好)")
@@ -313,6 +313,14 @@ def _modifier(parts: dict[str, str], n: int, count: int, targets: tuple[int, ...
         _RELAX.fullmatch(following.rest.strip(_EDGE + " ")))
 
 
+def shared_scope(text: str, count: int) -> bool:
+    """Use the same reset for live bindings, literal requirements and open checks."""
+    if _ALL_SLOTS.search(text):
+        return True
+    batch = _SCOPE.search(text)
+    return bool(batch and _number(batch[1]) == count)
+
+
 def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int, Requirement]:
     """Apply a change only to a unique live binding of the named slots/value."""
     if not any(re.search("改|换", part) for part in parts.values()):
@@ -327,7 +335,8 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
         clause = scope(current, count)
         text = clause.rest.replace(" ", "").removeprefix("的")
         inherited = previous_targets if n > 1 and parts[str(n - 1)].rstrip().endswith(("，", ",")) else frozenset()
-        previous_targets = clause.targets or (frozenset() if _ALL_SLOTS.search(current) else inherited)
+        shared = shared_scope(current, count)
+        previous_targets = clause.targets or (frozenset() if shared else inherited)
         if _REMAINING.search(current):
             continue
         new = _REPLACEMENT.fullmatch(text)
@@ -335,6 +344,8 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
             # Only literal hard selections can be removed. A mere mention,
             # exclusion, preference or blue pool is not a prior selection.
             original = _ALL_SLOTS.sub("", text).removeprefix("的")
+            if shared and not clause.targets:
+                original = _UNIT.sub(lambda m: "" if m[2] != "期" and _number(m[1]) == count else m[0], original)
             original = re.sub(r"(?<=[红蓝色球号])先|^先", "", re.sub("都|均", "", original))
             original = re.sub(r"(?<=[红蓝色球号])定(?=\d)", "定为", original)
             if prior := _TENTATIVE.fullmatch(original):
@@ -342,7 +353,7 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
             old = _read(original)
             if (old and not old.soft and old.kind in ("keep_red", "keep_blue")
                     and (old.kind == "keep_red" or len(old.values) == 1)
-                    and not (inherited and not clause.targets and not _ALL_SLOTS.search(current))
+                    and not (inherited and not clause.targets and not shared)
                     and not _modifier(parts, n, count, tuple(clause.targets))):
                 active[n] = (old, clause.targets or all_slots)
             continue
@@ -446,8 +457,7 @@ def source_facts(question: str, count: int) -> SourceFacts:
         positions = fragment.targets or frozenset(stages.get(number, ()))
         if axis and _MEASURES[axis].search(text):
             axis_source = number
-        batch = _SCOPE.search(text)
-        shared = (batch and _number(batch[1]) == count) or _ALL_SLOTS.search(text)
+        shared = shared_scope(text, count)
         remainder = _REMAINING.search(text)
         if remainder and not positions:
             if remainder[0].startswith("另") and not seen:

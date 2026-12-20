@@ -113,16 +113,22 @@ class Reading:
         return PlanReview(facts=facts, complete=complete and bool(facts))
 
 
+def prerequisites(kinds: tuple[str, ...]) -> tuple[Step, ...]:
+    """A condition never grants permission to execute its dependencies."""
+    if kinds == ("frequency",):
+        return ("sample", "frequency")
+    if kinds == ("avoid_previous",):
+        return ("previous",)
+    return ()
+
+
 def execution_steps(spec: SolveSpec, periods: int | None) -> list[Step]:
     """Only dependencies implied by the reviewed rules, in execution order."""
-    steps: list[Step] = []
-    frequency = any(r.kind == "frequency" for r in spec.rules)
-    if periods is not None or frequency:
-        steps.append("sample")
-    if spec.needs_previous():
-        steps.append("previous")
-    if frequency:
-        steps.append("frequency")
+    required = {step for rule in spec.rules for step in prerequisites((rule.kind,))}
+    if periods is not None:
+        required.add("sample")
+    order: tuple[Step, ...] = ("sample", "previous", "frequency")
+    steps = [step for step in order if step in required]
     steps.extend(("solve", "verify"))
     return steps
 

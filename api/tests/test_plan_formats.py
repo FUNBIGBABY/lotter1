@@ -9,7 +9,7 @@ from app.intent_plan import PlanCheck, _normalize_proposal, checked_plan, compil
 from app.plan_workflow import Reading, prepare
 from tests.test_conversations import body, error
 from tests.test_deepseek_trial import anyio_backend, offline
-from tests.test_plan_http import INPUT, PLAN, reply, site
+from tests.test_plan_http import INPUT, PLAN, patch_replies, reply, site
 
 KNOWN = "来两注，蓝球不同。"
 EMPTY = "来一注，红色球中单数和双数各占一半。"
@@ -171,8 +171,8 @@ async def test_omitted_list_with_unresolved_conditions_needs_consent_and_a_compl
 
 @pytest.mark.anyio
 async def test_initial_and_final_problem_are_distinct_and_never_authorize_a_third_call(site, offline):
-    offline.side_effect = [reply(SHORT | dict(rules=[])), reply(SHORT | dict(rules=[PARITY | dict(soft="private")])),
-                           reply(SHORT | dict(rules=[PARITY]))]
+    malformed = PARITY | dict(soft="private", sources=[3], targets=[0])
+    offline.side_effect = patch_replies(SHORT | dict(rules=[]), dict(id=2, op="add", rule=malformed))
     result = body(await site.http.post(PLAN, json=ASK | dict(message=MIXED)))
     assert result["requests"] == offline.call_count == 2
     assert result["repair_reason"] == "evidence" and result["failure"] == "format"

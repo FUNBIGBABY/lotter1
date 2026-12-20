@@ -8,7 +8,7 @@ from app.intent_plan import PlanCheck, checked_plan, compile_plan
 from app.plan_workflow import Reading, prepare
 from tests.test_conversations import body, error
 from tests.test_deepseek_trial import anyio_backend, offline
-from tests.test_plan_http import INPUT, PLAN, PROPOSAL, reply, site
+from tests.test_plan_http import INPUT, PLAN, PROPOSAL, patch_replies, reply, site
 
 ASK = INPUT | dict(include_workflow=True, include_review=True, include_gaps=True)
 ONLY_KNOWN = PROPOSAL | dict(use="all", rules=[])
@@ -94,8 +94,8 @@ def test_a_spanning_quote_cannot_certify_uncited_intermediate_requirements():
 async def test_one_consent_one_bounded_recheck_only_of_local_clues(site, offline, consent, repaired):
     extra = "红的奇偶各占半壁江山"
     question = PREFIX + extra + "。"
-    fixed = ONLY_KNOWN | dict(rules=[rule("odd", [3], 3)])
-    offline.side_effect = [reply(ONLY_KNOWN), reply(fixed if repaired else ONLY_KNOWN)]
+    correction = dict(rule=rule("odd", [3], 3)) if repaired else dict(use=1)
+    offline.side_effect = patch_replies(ONLY_KNOWN, dict(id=2, op="add", **correction))
     result = body(await site.http.post(PLAN, json=ASK | dict(message=question, repair_consent=consent)))
     assert offline.call_count == (2 if consent else 1)
     if consent:

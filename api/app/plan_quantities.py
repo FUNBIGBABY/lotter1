@@ -12,7 +12,15 @@ _UPPER = re.compile(r"最多|至多|不超过|不多于|不得超过|不能超�
 _LOWER = re.compile(r"至少|最少|不低于|不少于|下限|以上|及以上")
 _NONE = re.compile(r"不能|不准|不得|不许|不要|(?<!分)别|没(?!事|关系|问题)|禁止|避免|不重|不撞|无|不行|不出|不出现")
 _UNCLEAR = re.compile(r"不必|不用|不是|无需|不能不|不一定|不要求|或者|除外")
+_NEGATED = re.compile(r"不|(?<!分)别|禁止|避[免开]|排除|无[须需]")
 _RATIO = re.compile(r"(?<!\d)([0-6零一二两三四五六])[:比/]([0-6零一二两三四五六])[:比/]([0-6零一二两三四五六])(?!\d)")
+_PAIR = re.compile(r"(奇偶|偶奇|单双|双单|大小|小大)(?:比例|比率|比)?(?:必须|尽量|一定|要)?(?:按|为|是|等于|:)?"
+                   r"([0-6零一二两三四五六])[:比/]([0-6零一二两三四五六])(?:分配|安排)?$")
+_COMPARISON = re.compile(r"(?:和值|总和|跨度|极差)(?:必须|尽量|一定|得|要|需要)?"
+                         r"(?:(为|是|等于|正好|恰好|刚好|=)|(不(?:能|得|许|要)?)?(高于|大于|高过|超过|低于|小于|低过|少于|>|<))"
+                         r"(\d{1,3})$")
+_CAP = re.compile(r"连号(?:长度)?(?:最多|至多|不(?:能|得|要)?超过|上限为?)([二两三四五六2-6])[个颗枚]?$")
+_ADJACENT = re.compile(r"(?:不能|不许|不要|不得|别|禁止|避免)(?:有|出现)?([二两三四五六2-6])[个枚颗]紧?挨(?:着|在一起)$")
 _ZONE = re.compile(r"^(?:红[球号色]的?)?(?:(头|首|前|第?[一1])|(中间?|第?[二2])|(后|末|最后[一1]?|第?[三3]))区")
 _COUNTS = re.compile(r"(?<!\d)([0-6零一二两三四五六])[个枚颗]?(?:、|,|:|比|/)([0-6零一二两三四五六])"
                      r"[个枚颗]?(?:、|,|:|比|/)([0-6零一二两三四五六])[个枚颗]?(?!\d)")
@@ -70,6 +78,18 @@ def _interval(text: str, kind: str) -> tuple[int, ...]:
     values = re.findall(r"(?<!\d)\d{1,3}(?!\d|[个颗枚次回])", text)
     if len(values) == 1:
         n = int(values[0])
+        # The sum and span are integers. Negation reverses a strict
+        # comparison and includes its endpoint.
+        if m := _COMPARISON.search(text):
+            if _NEGATED.search(text[:m.start()]):
+                return ()
+            if m[1]:
+                return max(lo, n), min(hi, n)
+            above = m[3] in ("高于", "大于", "高过", "超过", ">")
+            step = 0 if m[2] else 1
+            if above != bool(m[2]):
+                return max(lo, n + step), hi
+            return lo, min(hi, n - step)
         if _UPPER.search(text) and not _LOWER.search(text):
             return lo, min(hi, n)
         if _LOWER.search(text) and not _UPPER.search(text):
@@ -102,7 +122,16 @@ def parameters(text: str, kind: str) -> tuple[int, ...]:
             return (amount,)
         if amount is None and _NONE.search(text) and not re.search(_NUM, text.replace("两两", "")):
             return (0,)
+    if kind == "run" and _UPPER.search(text) and not _LOWER.search(text):
+        if m := _CAP.search(text):
+            if _NEGATED.search(text[:m.start()]):
+                return ()
+            return (_number(m[1]),)
+        if not _NEGATED.search(text) and (length := _single(_LENGTH, text)):
+            return (length,)
     if kind == "run" and _NONE.search(text):
+        if m := _ADJACENT.search(text):
+            return (_number(m[1]) - 1,)
         # A forbidden run of N balls admits at most N-1. A stated cap
         # already describes the maximum permitted length.
         length = _single(_LENGTH, text)
@@ -125,6 +154,16 @@ def parameters(text: str, kind: str) -> tuple[int, ...]:
         if (amount == 2 or re.search("平均|平分|均分|[一1]对", text)) and not re.search(r"[:比/]", text):
             return (2, 2, 2)
     if kind in ("odd", "small", "blue_odd"):
+        if kind != "blue_odd" and (m := _PAIR.search(text)) and (kind == "small") == ("大" in m[1]):
+            if _NEGATED.search(text[:m.start()]):
+                return ()
+            # Keep the order of the named categories. Ratios such as 2:1
+            # refer to a partition of all six reds, not two chosen balls.
+            a, b = _number(m[2]), _number(m[3])
+            if a + b and 6 * a % (a + b) == 0:
+                n = 6 * a // (a + b)
+                return (n if m[1][0] in "奇单小" else 6 - n,)
+            return ()
         if kind != "blue_odd" and _HALF.search(text) and not re.search("超过|低于|多于|不到", text):
             return (3,)
         left, right = ("小", "大") if kind == "small" else ("奇单", "偶双")

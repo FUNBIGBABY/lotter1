@@ -95,8 +95,14 @@ export async function sendTurn(csrf: string, target: Destination, input: Api['Su
   }
   const turnError = (code?: string, _retry?: number, detail?: string) => {
     if (input.solve_spec && (code === 'SOLVE_CONFLICT' || code === 'SOLVE_LIMIT')) {
-      const hint = code === 'SOLVE_LIMIT' ? '本次搜索尚未找到完整方案，可按原条件再试。' : '这些条件无法同时满足，请核对后重试。'
-      return new AccountError((detail || hint) + ' 本次未调用模型。')
+      // A search bound says nothing about feasibility. Only a proven conflict
+      // can ask the user to reconsider a particular constraint.
+      const hint = code === 'SOLVE_LIMIT' ? '本机搜索达到上限，尚未找到完整方案。可按原条件再试。' :
+        '必须条件有冲突。' + (detail || '请核对每注和整组的要求。')
+      return new AccountError(hint + ' 本机生成这一步未调用模型。')
+    }
+    if (localSolve && code === 'ASSISTANT_TIMEOUT') {
+      return new AccountError('本机生成响应超时，结果待核实。这一步未调用模型，请先查看会话记录。')
     }
     if (code?.startsWith('MEMORY_') || (grant && (code === 'SESSION_CHANGED' || code === 'PREFERENCE_UNAVAILABLE'))) {
       return new MemoryError(code)

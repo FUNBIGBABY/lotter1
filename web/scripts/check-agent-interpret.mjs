@@ -48,7 +48,10 @@ async function exercise(mobile) {
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
   const half = '来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。'
   const different = '来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。'
-  const screenshot = 'test-results/ai22-' + engine + (mobile ? '-mobile' : '-desktop')
+  const screenshot = 'test-results/ai23-' + engine + (mobile ? '-mobile' : '-desktop')
+  // Saved ticket plans have their own numeric revision. Only the temporary
+  // repair revision is a string and must never leave the server.
+  const internal = /"(?:patch|tasks|edits|feedback|keep_known|fix_known|recheck)":|"revision":"/
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
@@ -63,6 +66,8 @@ async function exercise(mobile) {
       await repair.check()
       await expect(consent).toContainText('最多请求 2 次')
       await expect(consent).toContainText('¥0.065536')
+      await expect(consent).toContainText('能定位时只修正出错项')
+      await expect(consent).toContainText('再核对全部条件')
       expect(await consent.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     }
     const [response] = await Promise.all([
@@ -76,6 +81,7 @@ async function exercise(mobile) {
       ...(allowRepair && { repair_consent: true }),
     })
     const reply = await response.json()
+    expect(JSON.stringify(reply)).not.toMatch(internal)
     if (status === 200 && reply.status !== 'clarify') expect(reply).toMatchObject({ gaps: [], failure: null })
     if (status === 200 && reply.status !== 'ready') expect(reply.review).toBeNull()
     return reply
@@ -102,10 +108,12 @@ async function exercise(mobile) {
 
   async function checkWorkflow(plan, steps) {
     expect(plan.workflow).toEqual({ steps, need: null })
-    await expect(workflow).toContainText('本机执行计划')
+    await expect(workflow).toContainText('本机执行计划 · 确认后开始')
+    if (!steps.includes('sample') && !steps.includes('previous')) await expect(review).toContainText('开奖统计不参与筛选')
     const items = workflow.locator('ol > li')
     await expect(items).toHaveCount(steps.length)
     expect(await items.evaluateAll(nodes => nodes.map(node => node.dataset.step))).toEqual(steps)
+    await expect(items.last()).toHaveText('逐项核验（共 ' + plan.spec.rules.length + ' 项）')
     expect(await workflow.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   }
 
@@ -143,6 +151,7 @@ async function exercise(mobile) {
     const local = runs.at(-1).suggestion
     expect(local.solve_spec).toEqual(spec)
     expect(local.message).toBe('')
+    expect(JSON.stringify(runs.at(-1))).not.toMatch(internal)
     for (const key of ['provider_consent', 'agent_mode', 'plan_consent', 'repair_consent', 'repair_reason',
                        'evidence', 'interpretation', 'verified_rules', 'feedback', 'planning', 'include_workflow',
                        'workflow']) {
@@ -333,8 +342,9 @@ async function exercise(mobile) {
     // The second failed interpretation cannot lead to a third request,
     // partially applied rules, another local generation, or a saved turn.
     const unresolved = '配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。'
-    const unverified = '未能核实 AI 整理的条件'
+    const unverified = '纠错后仍有条件未能核实'
     await clarify(unresolved, 'conditions', unverified, 2, { requests: 2, reason: 'target', failure: 'verification' })
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「第二注排除红球13」')
     await page.screenshot({ path: screenshot + '-clarify.png' })
 
     const corrected = '配两注，第一注保留红球27，第二注排除红球27，蓝球各不相同。'
@@ -344,7 +354,10 @@ async function exercise(mobile) {
       { kind: 'avoid_red', target: 2, values: [27], soft: false },
       { kind: 'distinct_blue', target: 0, values: [], soft: false },
     ] }
-    expect(proposal).toMatchObject({ status: 'ready', requests: 2, repair_reason: 'target', spec: correctedSpec })
+    expect(proposal).toMatchObject({
+      status: 'ready', requests: 2, repair_reason: 'target', spec: correctedSpec,
+      evidence: ['第一注保留红球27', '第二注排除红球27', '蓝球各不相同'],
+    })
     await checkReview(proposal, correctedSpec.rules, ['第一注保留红球27', '第二注排除红球27', '蓝球各不相同'])
     for (const text of ['DeepSeek 2 次', '已纠错', '注序']) await expect(review).toContainText(text)
     await expect(lines).toContainText(['第 1 注 · 保留红球 27', '第 2 注 · 排除红球 27', '整组 · 蓝球各不相同'])
@@ -366,6 +379,7 @@ async function exercise(mobile) {
     // fixes the colour alone, and still must not turn "尽量" into "必须".
     const wrongColor = '来两注，第一注必须保留红球09，第二注尽量排除蓝球07。'
     await clarify(wrongColor, 'conditions', unverified, 3, { requests: 2, reason: 'ball', failure: 'verification' })
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「第二注尽量排除蓝球07」')
     await page.screenshot({ path: screenshot + '-strength.png' })
 
     const reversedAction = '来两注，第一注必须保留红球08，第二注尽量排除蓝球06。'
@@ -419,7 +433,9 @@ async function exercise(mobile) {
     const arranged = await confirm(task, true)
     expect(arranged).toMatchObject({ status: 'ready', requests: 1, repair_reason: null, periods: 20, spec: { count: 2 } })
     await checkWorkflow(arranged, ['sample', 'previous', 'frequency', 'solve', 'verify'])
-    await expect(workflow.locator('ol > li')).toContainText(['取样 20 期', '避开上期', '查红球频次', '生成 2 注', '逐项核验'])
+    await expect(workflow.locator('ol > li')).toContainText([
+      '取样 20 期', '核对避开上期的要求', '按样本查红球频次', '生成 2 注', '逐项核验',
+    ])
     const expected = [
       { kind: 'avoid_previous', target: 0, values: [], soft: false },
       { kind: 'frequency', target: 0, values: [2, 8], soft: false },
@@ -475,6 +491,11 @@ async function exercise(mobile) {
     await button(review, '取消').click()
     const again = '来两注，蓝球不同，红色的奇偶帮忙对半分。'
     const missed = { requests: 2, reason: 'evidence', failure: 'verification' }
+    // Same wording and edits, but a new request. Replaying the cancelled
+    // task's valid patch must not reproduce its ready preview.
+    await clarify(lost, 'conditions', unverified, 5, missed)
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「红色的奇偶给我平分一下」')
+    await page.screenshot({ path: screenshot + '-stale.png' })
     await clarify(again, 'conditions', '以下原话未能核实', 5, missed)
     await expect(notice.getByTestId('plan-gap')).toHaveText('「红色的奇偶帮忙对半分」')
     expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
@@ -536,7 +557,7 @@ async function exercise(mobile) {
       await expect(checked).toContainText('3 个不同蓝球')
       groups.push(result)
     }
-    await clarify(regressed, 'conditions', '纠错后仍有遗漏', 7, missed)
+    await clarify(regressed, 'conditions', unverified, 7, missed)
     await expect(notice.getByTestId('plan-gap')).toHaveText('「最后一注排除红球16」')
     await page.screenshot({ path: screenshot + '-regressed.png' })
 
@@ -628,6 +649,8 @@ async function exercise(mobile) {
     expect(runs).toHaveLength(10)
 
     const recovered = await confirm(relaxed, true)
+    // Both edits for this reference form a single preference, not two
+    // votes in the solver or two items in the user's checklist.
     const relaxedSpec = { count: 2, rules: [
       { kind: 'keep_red', target: 1, values: [7, 14], soft: false },
       { kind: 'keep_red', target: 2, values: [7, 14], soft: true },
@@ -657,6 +680,7 @@ async function exercise(mobile) {
       button(dialog(page, '会话历史'), '继续对话第1项').click(),
     ])
     const history = await updated.json()
+    expect(JSON.stringify(history)).not.toMatch(internal)
     expect(history.turns).toHaveLength(11)
     const savedResults = [localResult, chosen, batch, ...groups, amended, resolved, contextualResult, relaxedResult]
     for (const [index, reply] of savedResults.entries()) {
@@ -677,7 +701,7 @@ async function exercise(mobile) {
       ...recovered.evidence, ...rejected.gaps, '"linked":', '"antecedent":']) {
       expect(JSON.stringify(history)).not.toContain(text)
     }
-    expect(plans).toHaveLength(27)
+    expect(plans).toHaveLength(28)
     expect(runs).toHaveLength(11)
     expect(errors).toEqual([])
   } catch (error) {
@@ -691,7 +715,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13–22 consent, scope, correction, workflow, review, omissions, groups, format, context, local solution, history and viewport passed')
+  console.log(engine + ' AI13–23 consent, scope, local edits, stale patch, workflow, review, omissions, groups, format, context, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }

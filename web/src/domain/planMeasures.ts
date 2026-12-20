@@ -5,6 +5,9 @@ type Rule = SolveSpec['rules'][number]
 const amount = /(?<![零一二两三四五六七八九十百\d])([零一二两三四五六0-6])[个颗枚](?!区|方案|注|期|月)/g
 const unspecified = /(?:不必|不是|无需|至少|至多|不低于|不高于|以上|以下|最多|最少|超过|多于|少于|大于|小于|不限|或者)/
 const half = /对半|平分|均分|一半|各半|半数|半壁/
+const negated = /不|(?<!分)别|禁止|避[免开]|排除|无[须需]/
+const singleBound = /(?:和值|总和|跨度|极差)(?:必须|尽量|一定|得|要|需要)?(?:(为|是|等于|正好|恰好|刚好|=)|(不(?:能|得|许|要)?)?(高于|大于|高过|超过|低于|小于|低过|少于|>|<))(\d{1,3})$/
+const ratio = /(奇偶|偶奇|单双|双单|大小|小大)(?:比例|比率|比)?(?:必须|尽量|一定|要)?(?:按|为|是|等于|:)?([0-6零一二两三四五六])[:比/]([0-6零一二两三四五六])(?:分配|安排)?$/
 const equal = (a: number[], b: number[]) => a.length === b.length && a.every((n, i) => n === b[i])
 
 // Six reds are the population. Only the second quantity in "六个红球里有
@@ -39,8 +42,17 @@ export function quotedMeasure(rule: Rule, quote: string) {
     const intervals = new Set<string>()
     for (const part of parts) {
       const sum = /和值|总和|加起来/.test(part)
-      const span = /跨度|最大.{0,6}最小.{0,4}差/.test(part)
+      const span = /跨度|极差|最大.{0,6}最小.{0,4}差/.test(part)
       if (sum === span || sum !== (kind === 'sum')) continue
+      const bound = part.match(singleBound)
+      if (bound && !negated.test(part.slice(0, bound.index)) && !/或者/.test(part) && part.match(/\d+/g)?.length === 1) {
+        const [, exact, not, comparison, number] = bound
+        const above = /高于|大于|高过|超过|>/.test(comparison)
+        const step = not ? 0 : 1
+        const [a, b] = exact ? [+number, +number] : above !== !!not ? [+number + step, high] : [low, +number - step]
+        intervals.add([Math.max(low, a), Math.min(high, b)].join('/'))
+        continue
+      }
       const ranges = [...part.matchAll(/(?<!\d)(\d{1,3})(?:到|至|~|[-—–])(\d{1,3})(?!\d|期|次|回|个|颗|枚)/g)]
       if (ranges.length !== 1) continue
       const [, lower, upper] = ranges[0]
@@ -52,6 +64,11 @@ export function quotedMeasure(rule: Rule, quote: string) {
   const found = new Set<number>()
   for (const part of parts) {
     if (kind === 'run') {
+      if (/或者|不必|不要求|无需/.test(part)) continue
+      const cap = part.match(/连号(?:长度)?(?:最多|至多|不(?:能|得|要)?超过|上限为?)([二两三四五六2-6])[个颗枚]?$/)
+      if (cap && !negated.test(part.slice(0, cap.index))) found.add(periodCount(cap[1]))
+      const forbidden = part.match(/(?:不能|不许|不要|不得|别|禁止|避免)(?:有|出现)?([二两三四五六2-6])[个枚颗]紧?挨(?:着|在一起)$/)
+      if (forbidden) found.add(periodCount(forbidden[1]) - 1)
       const limit = part.match(/([二两三四五六2-6])(?:个|颗|枚)?连[号码]|连续([二两三四五六2-6])[个颗枚]/)
       if (!limit) continue
       const length = periodCount(limit[1] ?? limit[2])
@@ -60,6 +77,13 @@ export function quotedMeasure(rule: Rule, quote: string) {
       continue
     }
     if (unspecified.test(part) || /蓝/.test(part)) continue
+    const weights = part.match(ratio)
+    if (weights && !negated.test(part.slice(0, weights.index)) && (kind === 'small') === weights[1].includes('大')) {
+      const a = periodCount(weights[2]), b = periodCount(weights[3])
+      const n = 6 * a / (a + b)
+      if (Number.isInteger(n)) found.add(/[奇单小]/.test(weights[1][0]) ? n : 6 - n)
+      continue
+    }
     const positive = kind === 'small' ? /小[号数球]/ : /[奇单][号数球]/
     const negative = kind === 'small' ? /大[号数球]/ : /[偶双][号数球]/
     const pair = kind === 'small' ? /大小|小大/ : /奇偶|单双|偶奇|双单/

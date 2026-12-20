@@ -142,7 +142,9 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
     fields.push('failure')
   }
   if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
-  const { requests, repair_reason: reason, gaps, failure } = reply
+  const { requests, repair_reason: reason } = reply
+  const gaps = ctx.includeGaps ? reply.gaps : undefined
+  const failure = ctx.includeFailure ? reply.failure : null
   if (ctx.includeGaps && (!Array.isArray(gaps) || gaps.length > 3 || (gaps.length && reply.status !== 'clarify') ||
       new Set(gaps).size !== gaps.length || ![...gaps].every(quote => verbatim(message, quote)))) return invalidPlan
   if (repair && ((requests !== 1 && requests !== 2) ||
@@ -157,28 +159,31 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
   const result = checkProposal(message, reply, ctx, reason ?? undefined)
   if (typeof result !== 'string') return result
   const receipt = repair || ctx.includeWorkflow ? '已请求 DeepSeek ' + (requests ?? 1) + ' 次。' : ''
-  if (reply.status === 'ready' || result === invalidPlan) return receipt + (reason ? repairHints[reason] : '') + result
-  if (ctx.includeFailure && failure) {
-    const detail = requests === 2 && failure === 'verification' && gaps?.length
-      ? '纠错后仍有遗漏' : (requests === 2 ? '纠错后，' : '') + failures[failure]
-    const summary = receipt + detail + '，未生成号码。输入已保留。'
-    return gaps?.length ? { summary, gaps: [...gaps] } : summary
-  }
-  // The missing lines already identify what needs attention. Keep the
-  // generic reminder short on mobile, but retain any more specific need.
-  if (ctx.includeGaps && gaps?.length && reply.workflow?.need === 'conditions') {
-    const first = requests === 2 ? '纠错后仍有遗漏，' : ''
-    return { summary: receipt + first + '未生成号码。请补齐每条要求的具体条件和数值。', gaps: [...gaps] }
+  if (reply.status === 'ready' || result === invalidPlan) {
+    // The first failure is not evidence for why the final proposal failed locally.
+    if (ctx.includeFailure) return receipt + result + '输入已保留。'
+    return receipt + (reason ? repairHints[reason] : '') + result
   }
   let summary = receipt
-  if (reason) {
-    if (requests === 2) summary += '纠错后仍需你确认。'
-    if (!ctx.includeWorkflow) return summary + repairHints[reason] + '未生成号码。'
-    summary += '首次未能核实' + repairFocus[reason] + '。'
+  if (failure || (gaps?.length && reply.workflow?.need === 'conditions')) {
+    // A quoted item can be missing, mistranslated or outside the approved edit.
+    // A format or budget failure takes precedence over this more general notice.
+    if (requests === 2 && gaps?.length && (!failure || failure === 'verification')) {
+      summary += '纠错后仍有条件未能核实，'
+    } else if (failure) {
+      summary += (requests === 2 ? '纠错后，' : '') + failures[failure] + '，'
+    }
+    summary += '未生成号码。输入已保留。'
+  } else {
+    if (reason && !ctx.includeFailure) {
+      if (requests === 2) summary += '纠错后仍需你确认。'
+      if (!ctx.includeWorkflow) return summary + repairHints[reason] + '未生成号码。'
+      summary += '首次未能核实' + repairFocus[reason] + '。'
+    }
+    summary += result
   }
-  summary += result
   // Keep quotations separate from the summary shown outside the chat.
-  return ctx.includeGaps && gaps?.length ? { summary, gaps: [...gaps] } : summary
+  return gaps?.length ? { summary, gaps: [...gaps] } : summary
 }
 
 function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: RepairReason):

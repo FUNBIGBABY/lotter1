@@ -30,7 +30,7 @@ export function PlanConsent({ message, mode, spending, localAvailable, onCancel,
       <strong>第 1 步 · 整理新选号的要求</strong>
       <p className="provider-question">{message}</p>
       <p>拾彩会从本次原话整理能确定的要求，随原话一起交给 DeepSeek。不附带聊天记录、试选、偏好、号码单或开奖数据。请先移除隐私信息。</p>
-      <p>第 2 步会列出本机执行计划、条件和原话。如果发现遗漏，会停下并指出未核实的原话。你核对后，再由本机免费生成 1 至 5 注。</p>
+      <p>第 2 步会列出本机执行计划、条件和原话。如仍有疑问，会停下并尽量指出未核实的原话。你确认后，再由本机免费生成 1 至 5 注。</p>
       {localAvailable && <p className="provider-rules">本机也能识别这段要求。可取消后点发送键，免费预览条件。</p>}
       {mode !== 'quick' && <label className="provider-direct">
         <input type="checkbox" data-testid="plan-repair" checked={repair} disabled={!allowed}
@@ -38,7 +38,7 @@ export function PlanConsent({ message, mode, spending, localAvailable, onCancel,
         <span>允许自动纠错一次（仅本次，另计费）{!allowed && ' · 剩余预算不足两次预留'}</span>
       </label>}
       <p className="provider-cost" aria-live="polite"><strong>{preview(mode, repair)}</strong><br />
-        {repair ? '首次核验未通过且可以纠错时，会带上本机校验提示再发一次，检查遗漏或误解的要求。' : '不会自动重试。'}
+        {repair ? '需要纠错时，会带上原话和本机核对提示再发一次。能定位时只修正出错项，必要时重新整理整份方案，再核对全部条件。' : '不会自动重试。'}
         无法理解或超时也可能计费。本次理解不写入会话。</p>
     </div>
     <div className="provider-actions">

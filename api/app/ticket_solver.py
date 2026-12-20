@@ -281,9 +281,24 @@ def check_static_constraints(spec: SolveSpec) -> None:
 
 
 def _search(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous: Candidate | None,
-            rng: Random, budget: _Budget) -> list[Candidate]:
+            rng: Random, budget: _Budget, *, reuse_reds: Sequence[Candidate] | None = None) -> list[Candidate]:
     budget.step()
     slots, cap, distinct, disjoint = _domains(count, rules, ctx, previous, rng)
+
+    def complete(reds: dict[int, int]) -> list[Candidate] | None:
+        blues = _blues(slots, reds, distinct)
+        if blues is None:
+            return None
+        return [Candidate(reds=_numbers(reds[i]), blue=blues[i]) for i in range(count)]
+
+    if reuse_reds is not None:
+        # Only the blue constraints changed. Try matching the entire group in
+        # place, keeping original blues where possible. Identical red sets may
+        # need different reds to permit the same blue, so keep the full fallback.
+        for slot, pick in zip(slots, reuse_reds):
+            slot.blues.sort(key=lambda blue: blue != pick.blue)
+        if answer := complete({i: _mask(p.reds) for i, p in enumerate(reuse_reds)}):
+            return answer
 
     def size(slot: _Slot) -> int:
         return comb(slot.allowed.bit_count() - slot.locked.bit_count(), 6 - slot.locked.bit_count())
@@ -301,10 +316,7 @@ def _search(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous
 
     def place(used: int) -> list[Candidate] | None:
         if len(assigned) == count:
-            blues = _blues(slots, assigned, distinct)
-            if blues is not None:
-                return [Candidate(reds=_numbers(assigned[i]), blue=blues[i]) for i in range(count)]
-            return None
+            return complete(assigned)
         if disjoint and not _disjoint_possible(order[len(assigned):], used):
             return None
         slot = order[len(assigned)]
@@ -406,8 +418,10 @@ def solve(spec: SolveSpec, ctx: SuggestionContext, previous: Candidate | None, *
         if outcomes[i]:
             continue
         preferred = [r for r, ok in zip(spec.rules, outcomes) if ok] + [rule]
+        blue_only = rule.kind in ("keep_blue", "avoid_blue", "blue_odd", "distinct_blue")
         try:
-            proposed = _search(spec.count, preferred, ctx, previous, rng, budget)
+            proposed = _search(spec.count, preferred, ctx, previous, rng, budget,
+                               reuse_reds=result if blue_only else None)
         except SolveError as error:
             if error.code == "SOLVE_LIMIT":
                 break

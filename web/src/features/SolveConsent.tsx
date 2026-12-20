@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ListChecks } from 'lucide-react'
 import { constraints, type Instruction } from '../domain/assistantCommands'
 import { repairFocus, type Interpretation } from '../domain/conditionPlan'
-import { localSolveOnly } from '../domain/solveIntent'
+import { localSolveOnly, type SolveSpec } from '../domain/solveIntent'
 import { SolvePreview } from './SolveEvidence'
 import { preview, type AgentMode } from './agentBudget'
 
@@ -18,16 +18,16 @@ type Props = {
 }
 
 type Steps = NonNullable<Interpretation['steps']>
-function Workflow({ steps, verified, count }: { steps: Steps; verified: number; count: number }) {
+function Workflow({ steps, verified, spec }: { steps: Steps; verified: number; spec: SolveSpec }) {
   const labels: Record<Steps[number], string> = {
     sample: '取样 ' + verified + ' 期',
-    previous: '避开上期',
-    frequency: '查红球频次',
-    solve: '生成 ' + count + ' 注',
-    verify: '逐项核验',
+    previous: '核对避开上期的要求',
+    frequency: '按样本查红球频次',
+    solve: '按条件生成 ' + spec.count + ' 注',
+    verify: '逐项核验（共 ' + spec.rules.length + ' 项）',
   }
   return <section className="plan-workflow" data-testid="plan-workflow">
-    <strong>本机执行计划</strong>
+    <strong>本机执行计划 · 确认后开始</strong>
     <ol>{steps.map(step => <li key={step} data-step={step}>{labels[step]}</li>)}</ol>
   </section>
 }
@@ -39,6 +39,7 @@ export function SolveConsent({ instruction, focus, range, verified, ordinary, mo
   const { solve, label } = instruction
   const locks = constraints(instruction)
   const interpretation = solve?.interpretation
+  const steps = interpretation?.steps
   const local = !!interpretation || (instruction.localOnly ?? localSolveOnly(label))
   const canExplain = !local && !!mode && mode !== 'quick'
   const paid = explain && canExplain
@@ -59,12 +60,15 @@ export function SolveConsent({ instruction, focus, range, verified, ordinary, mo
       {interpretation && <p className="provider-rules">
         {interpretation.corrected ? '已请求 DeepSeek 2 次。已纠错，请重点核对' + repairFocus[interpretation.corrected] + '。'
           : '已请求 DeepSeek 1 次，请检查有无漏项或误解。'}
-        {interpretation.periods == null ? '使用当前走势图范围。' : '使用最近 ' + interpretation.periods + ' 期已核实开奖。'}
+        {interpretation.periods != null ? '将参考最近 ' + interpretation.periods + ' 期已核实开奖。' :
+          (!steps || steps.includes('sample')) && '使用当前走势图范围。'}
         {!interpretation.corrected && '如需修改，请取消并编辑原话。'}</p>}
-      {solve && interpretation?.steps && <Workflow steps={interpretation.steps} verified={verified} count={solve.spec.count} />}
+      {solve && steps && <Workflow steps={steps} verified={verified} spec={solve.spec} />}
       {solve && <SolvePreview {...solve} focus={focus} />}
       {locks && <p className="provider-rules">每注还会遵守图上的锁定和排除条件。{locks}。</p>}
-      <p>统计范围 {range}，已核实 {verified} 期。不使用长期偏好或未锁定的试选。
+      <p>统计范围 {range}，开奖已核实 {verified} 期。
+        {steps && !steps.includes('sample') && !steps.includes('previous') && '开奖统计不参与筛选。'}
+        不使用长期偏好或未锁定的试选。
         {ordinary ? '本机保存条件和结果，不存提问原文。' : '本次临时对话不存档。'}</p>
       {canExplain && <label className="provider-direct">
         <input type="checkbox" checked={explain} onChange={event => setExplain(event.target.checked)} />

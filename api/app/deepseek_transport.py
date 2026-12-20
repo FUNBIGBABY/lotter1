@@ -20,8 +20,9 @@ from .assistant_runtime import Declined
 from .assistant_text import validate_question
 from .deepseek_budget import MAX_COMPLETION_TOKENS, MAX_PROMPT_TOKENS, BudgetError, DeepSeekBudget
 from .intent_plan import PLAN_PROMPT, PlanContext, PlanResult, compile_plan, review_prompt, validate_plan_question
-from .plan_repair import CORRECTION_PROMPT, clarification, feedback
+from .plan_repair import CORRECTION_PROMPT, PATCH_PROMPT, clarification, feedback
 from .plan_sources import clauses
+from .plan_tasks import EditScope, edit_scope
 from .plan_workflow import PLANNING_PROMPT, Planning, prepare
 from .personal_budget import PersonalBudget
 from .service import ApiError
@@ -262,7 +263,8 @@ def _validated(ctx: SuggestionContext, response: dict) -> bytes | RejectedReply:
     return _encode(reply)
 
 
-def _plan_reply(response: dict, context: PlanContext, planning: Planning | None = None) -> PlanResult | None:
+def _plan_reply(response: dict, context: PlanContext, planning: Planning | None = None,
+                edits: EditScope | None = None) -> PlanResult | None:
     """Account for a malformed completion, but never expose it as a suggestion."""
     try:
         choice, = response["choices"]
@@ -274,7 +276,12 @@ def _plan_reply(response: dict, context: PlanContext, planning: Planning | None 
         text = msg["content"]
         if type(text) is not str or len(text.encode("utf-8")) > AGENT_REPLY_BYTES:
             return None
-        return compile_plan(json.loads(text, object_pairs_hook=_unique_object), context.message, context.check,
+        raw = json.loads(text, object_pairs_hook=_unique_object)
+        if edits and not (isinstance(raw, dict) and raw.get("status") in ("clarify", "unsupported")):
+            raw = edits.merge(raw, context.check)
+            if raw is None:
+                return None
+        return compile_plan(raw, context.message, context.check,
                             retain_sources=context.repair_consent, planning=planning)
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None
@@ -381,6 +388,8 @@ class DeepSeekTransport:
         except (KeyError, TypeError, ValueError, RecursionError):
             raise Declined(report_reason="INPUT_LIMIT") from None
 
+        edits = None
+
         def payload(hints: dict | None = None) -> bytes:
             content = dict(source)
             prompt = PLAN_PROMPT
@@ -390,7 +399,7 @@ class DeepSeekTransport:
                           else PLAN_PROMPT + PLANNING_PROMPT)
             if hints:
                 content["feedback"] = hints
-                prompt += CORRECTION_PROMPT
+                prompt = PATCH_PROMPT if edits else prompt + CORRECTION_PROMPT
             return _encode({
                 "model": MODEL, "thinking": {"type": "enabled" if config.thinking else "disabled"},
                 "max_tokens": config.output_tokens, "stream": False, "response_format": {"type": "json_object"},
@@ -404,7 +413,9 @@ class DeepSeekTransport:
             check.stage = "PLAN_ENVELOPE"
             check.correctable = False
             check.difference = None
-            proposal = _plan_reply(response, context, planning)
+            if check.requests == 2:
+                check.diagnostics.append("repair.patch" if edits else "repair.rebuild")
+            proposal = _plan_reply(response, context, planning, edits)
             which = "first" if check.requests == 1 else "second"
             check.diagnostics.append(f"{which}.{proposal.status if proposal else check.stage}")
             if not proposal:
@@ -455,6 +466,9 @@ class DeepSeekTransport:
         hints = feedback(question, check, known=planning.known if planning else ())
         if not hints:
             return failed("skip.user" if check.need or check.repair_reason == "conflict" else "skip.invalid")
+        edits = edit_scope(check, planning)
+        if edits:
+            hints["patch"] = edits.payload()
         second = payload(hints)
         # Prefer the original text and stable known IDs to redundant hints.
         # Always validate the full set, including checks omitted on the wire.
@@ -467,7 +481,9 @@ class DeepSeekTransport:
                 else:
                     del hints[key]
                 second = payload(hints)
-        if len(second) + 128 > config.prompt_tokens and planning and planning.checks:
+        # A patch index is meaningless without the exact table sent on
+        # step one. Never trim its targets, change scopes or pay to retry.
+        if len(second) + 128 > config.prompt_tokens and not edits and planning and planning.checks:
             planning = replace(planning, checks=())
             second = payload(hints)
         if len(second) + 128 > config.prompt_tokens:

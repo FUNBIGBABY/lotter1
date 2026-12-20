@@ -584,7 +584,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       setDirect(null)
       if (sender.current === controller && controller.signal.reason !== 'preference-revoked') {
         setNotice(controller.signal.reason === 'user-stop'
-          ? local ? '已停止等待本机结果。未调用 DeepSeek，请查看会话记录。'
+          ? local ? '已停止等待本机结果。这一步未调用 DeepSeek，请查看会话记录。'
             : '已停止等待。已发送的请求可能计费，请核实预算和会话记录，避免重复发送。'
           : error instanceof TrialError || error instanceof AccountError
           ? error.message : spending ? '本次结果待核实，请先查看预算详情。' : '本次结果待核实，请先查看剩余次数。')
