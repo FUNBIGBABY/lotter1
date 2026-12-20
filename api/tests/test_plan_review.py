@@ -69,13 +69,51 @@ def test_unclear_references_cannot_certify_an_invented_requirement(text):
         assert not planning.known
 
 
-def test_an_explicit_reference_keeps_its_own_verb_and_new_batch_targets():
-    text = "先选一注，红球尽量保留12和24，蓝球排除04。然后来两注，红球不要刚才说的这两个。共三注。"
+@pytest.mark.parametrize("cue", ["刚才", "刚刚", "之前", "前面"])
+def test_an_explicit_reference_keeps_its_own_verb_and_new_batch_targets(cue):
+    text = f"先选一注，红球尽量保留12和24，蓝球排除04。然后来两注，红球不要{cue}说的这两个。共三注。"
     planning, _ = prepare(text)
     first, other, last = planning.known
     assert first["soft"] and other["kind"] == "avoid_blue"
     assert last == dict(kind="avoid_red", values=[12, 24], soft=False, targets=[2, 3], sources=[2, 4, 5])
-    assert compile_plan(BLUES | dict(count=3, use=[1, 2, 3]), text, PlanCheck(reading=Reading(text)), planning=planning)
+    result = compile_plan(BLUES | dict(count=3, use=[1, 2, 3]), text, PlanCheck(reading=Reading(text)), planning=planning)
+    assert result.status == "ready" and result.spec.count == 3
+    assert [(r.target, r.kind, r.values, r.soft) for r in result.spec.rules] == [
+        (1, "keep_red", [12, 24], True), (1, "avoid_blue", [4], False),
+        (2, "avoid_red", [12, 24], False), (3, "avoid_red", [12, 24], False),
+    ]
+    assert all("12和24" in quote and cue in quote for quote in result.evidence[-2:])
+
+
+@pytest.mark.anyio
+async def test_current_question_can_supply_a_reference_but_never_history(site, offline):
+    first = "第一注蓝球固定06"
+    text = f"来两注，{first}。第二注排除刚刚说的那颗蓝球。"
+    offline.side_effect = [reply(BLUES | dict(use="all"))]
+    answer = body(await site.http.post(PLAN, json=ASK | dict(message=text, repair_consent=True)))
+    assert answer["requests"] == offline.call_count == 1 and answer["status"] == "ready"
+    assert answer["spec"]["rules"][-1] == dict(target=2, kind="avoid_blue", values=[6], soft=False)
+    assert first in answer["evidence"][-1] and "刚刚" in answer["evidence"][-1]
+    assert answer["review"]["complete"]
+    assert compile_plan(BLUES | dict(use=[1, 2]), text, PlanCheck(), planning=prepare(text)[0]) is None
+
+
+@pytest.mark.parametrize("text", [
+    "来两注，第一注排除刚才说的这个红球，第二注红球固定12。",
+    "来两注，第一注红球固定12，第二注蓝球排除刚才提到的一个。",
+    "来两注，第一注红球固定12，第二注红球排除之前提到的两个。",
+    "来三注，第一注红球固定12，第二注红球固定15，第三注红球排除刚才说的一个。",
+    "来三注，第一注红球固定12，第二注我想试试红球15，第三注红球排除刚才说的一个。",
+    "来两注，第一注红球固定12，第二注排除刚才说的这颗红球。蓝球沿用刚才的。",
+    "来两注，第一注红球固定12，第二注排除刚才说的这颗红球。蓝球照搬原方案。",
+])
+def test_every_reference_needs_its_own_unique_local_antecedent(text):
+    reading = Reading(text)
+    planning, need = prepare(text, reading)
+    check = PlanCheck(reading=reading, need=need)
+    result = compile_plan(BLUES | dict(count=planning.count, use="all"), text, check, planning=planning)
+    assert result.status == "unsupported" and result.spec is None
+    assert check.need == "task" and not check.correctable
 
 
 @pytest.mark.parametrize(("shape", "kind", "n"), [

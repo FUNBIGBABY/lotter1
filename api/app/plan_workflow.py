@@ -64,6 +64,21 @@ class Reading:
             self._facts[count] = source_facts(self.question, count)
         return self._facts[count]
 
+    def excerpts(self, indices: tuple[int, ...]) -> list[str]:
+        """Return only verbatim local text. Never display a supplier's explanation."""
+        parts = clauses(self.question)
+        quotes = []
+        for index in indices:
+            try:
+                quote = excerpt(parts, [index])
+            except ValueError:
+                continue
+            if quote not in quotes:
+                quotes.append(quote)
+            if len(quotes) == 3:
+                break
+        return quotes
+
     def review(self, count: int) -> PlanReview:
         source = self.facts(count)
         parts = clauses(self.question)
@@ -129,7 +144,7 @@ def _periods(rest: str) -> set[int]:
 
 
 _DEFER = r"(?:没[有想]?定|还没说|没想好|待定|稍后|晚点|回头|等我补|接下来发)"
-_FIELD = r"(?:号码|球号|颜色|球色|哪个[红蓝]球|次数|期数|注数)"
+_FIELD = r"(?:号码|球号|颜色|球色|哪个[红蓝]球|红[球色号]?(?:还是|或)蓝[球色号]?|蓝[球色号]?(?:还是|或)红[球色号]?|次数|期数|注数)"
 _MISSING = re.compile(
     rf"(?P<item>{_FIELD}).{{0,5}}{_DEFER}|{_DEFER}.{{0,5}}(?P<after>{_FIELD})"
 )
@@ -173,11 +188,16 @@ def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | N
     try:
         # A missing total cannot be used to assign relative positions.
         rest = scope(question, count or 5).rest
+    except ValueError:
+        return None, "count" if count else "subject"
+    try:
         windows = _periods(rest)
         if len(windows) > 1 or any(not 1 <= n <= 100 for n in windows):
             return None, "periods"
     except ValueError:
-        return None, "count" if count else "subject"
+        # Even a quantity the bounded number reader cannot represent
+        # belongs to its unit. A malformed window never changes ticket count.
+        return None, "periods"
     periods = next(iter(windows), None)
     parts = clauses(question)
     if len(parts) > 40:
@@ -195,6 +215,7 @@ def prepare(question: str, reading: Reading | None = None) -> tuple[Planning | N
                 # A subject or antecedent may be cited by another rule, yet
                 # still contain an unresolved requirement of its own.
                 covered = {int(k) for k, v in parts.items() if v.strip().strip(_EDGE).strip() in facts.certified}
+                covered.update(facts.withdrawn)
     except SolveError:
         return None, "conflict"
     except ValueError:

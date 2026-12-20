@@ -414,6 +414,10 @@ class DeepSeekTransport:
         result, _, ticket = await self._exchange(first, mode, task_id, config.output_tokens, validate, 1)
         if isinstance(result, PlanResult):
             return result
+        if not context.repair_consent and check.include_gaps and check.missing:
+            # Keep the failed receipt in the ledger. Only the user's own
+            # missing clauses can be returned, with no executable proposal.
+            return clarification()
         if not context.repair_consent or check.stage == "PLAN_ENVELOPE":
             return None
 
@@ -432,6 +436,7 @@ class DeepSeekTransport:
             return clarification()
         check.requests = 2
         check.stage = "PLAN_ENVELOPE"
+        check.missing = ()
         try:
             corrected, _, _ = await self._exchange(second, mode, task_id, config.output_tokens, validate, 2,
                                                     correction_after=ticket)

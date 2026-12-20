@@ -1308,6 +1308,8 @@ export interface components {
              * @enum {string}
              */
             agent_mode: "quick" | "smart" | "deep";
+            /** Include Gaps */
+            include_gaps?: boolean;
             /** Include Review */
             include_review?: boolean;
             /** Include Workflow */
@@ -1331,6 +1333,8 @@ export interface components {
         PlanReply: {
             /** Evidence */
             evidence: string[];
+            /** Gaps */
+            gaps?: string[];
             /** Periods */
             periods: number | null;
             /** Repair Reason */

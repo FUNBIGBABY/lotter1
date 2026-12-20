@@ -34,6 +34,8 @@ class PlanReply(PlanResult):
     repair_reason: RepairReason | None = None
     workflow: PlanWorkflow | None = None
     review: PlanReview | None = None
+    gaps: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
+        default_factory=list, max_length=3, repr=False)
 
 
 class StopSignals:
@@ -119,6 +121,9 @@ def add_conversation_routes(api: FastAPI, auth: AuthService | None, sheets: Shee
                                            check.need, check.repair_reason)
         if body.include_review:
             receipt["review"] = check.reading.review(preview.spec.count) if preview.spec and check.reading else None
+        if body.include_gaps:
+            receipt["gaps"] = (check.reading.excerpts(check.missing)
+                               if preview.status == "clarify" and check.reading else [])
         return PlanReply(request_id=request.state.request_id, **preview.model_dump(), **receipt)
 
     @router.post("/revise", operation_id="reviseBatch", summary="从当前普通会话的多注方案追加本机修改或恢复版本")

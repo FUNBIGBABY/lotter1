@@ -16,6 +16,7 @@ type RepairReason = NonNullable<Plan['repair_reason']>
 type Workflow = NonNullable<Plan['workflow']>
 type Review = NonNullable<Plan['review']>
 export type Interpretation = Pick<Plan, 'evidence' | 'periods'> & { corrected?: RepairReason; steps?: Workflow['steps'] }
+export type PlanGapNotice = { summary: string; gaps: readonly string[] }
 type Context = {
   history: readonly Draw[]
   all: readonly Draw[]
@@ -23,6 +24,7 @@ type Context = {
   previousCode: string | null
   includeWorkflow?: boolean
   includeReview?: boolean
+  includeGaps?: boolean
 }
 export const invalidPlan = '未能核实 AI 整理的条件，未生成号码。'
 
@@ -91,7 +93,8 @@ function exactKeys(value: object, keys: string[]) {
 }
 
 function verbatim(message: string, quote: string) {
-  return typeof quote === 'string' && !!quote.trim() && [...quote].length <= 160 && message.includes(quote)
+  return typeof quote === 'string' && !!quote.trim() && [...quote].length <= 160 &&
+    !/\p{Cs}/u.test(quote) && message.includes(quote)
 }
 
 function validReview(message: string, review: Plan['review'], count: number): review is Review {
@@ -108,6 +111,9 @@ export function planRows(periods: number | null, { all, history }: Pick<Context,
   return history.some(d => d.resultState === 'verified' && hasResult(d)) ? history : '当前范围暂无已核实的开奖，请先调整期数。'
 }
 
+type ReviewResult = ReturnType<typeof checkProposal>
+export function reviewPlan(message: string, reply: Plan, ctx: Context & { includeGaps?: false }, repair?: boolean): ReviewResult
+export function reviewPlan(message: string, reply: Plan, ctx: Context, repair?: boolean): ReviewResult | PlanGapNotice
 export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = false) {
   const problem = planProblem(message)
   if (problem) return problem
@@ -118,27 +124,38 @@ export function reviewPlan(message: string, reply: Plan, ctx: Context, repair = 
     if (!ctx.includeWorkflow) return invalidPlan
     fields.push('review')
   }
-  if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
-  if (!repair) {
-    const result = checkProposal(message, reply, ctx)
-    return ctx.includeWorkflow && typeof result === 'string' ? '已请求 DeepSeek 1 次。' + result : result
+  if (ctx.includeGaps) {
+    if (!ctx.includeReview) return invalidPlan
+    fields.push('gaps')
   }
-
-  const { requests, repair_reason: reason } = reply
-  if ((requests !== 1 && requests !== 2) ||
+  if (!reply || !exactKeys(reply, fields) || !Array.isArray(reply.evidence)) return invalidPlan
+  const { requests, repair_reason: reason, gaps } = reply
+  if (ctx.includeGaps && (!Array.isArray(gaps) || gaps.length > 3 || (gaps.length && reply.status !== 'clarify') ||
+      new Set(gaps).size !== gaps.length || ![...gaps].every(quote => verbatim(message, quote)))) return invalidPlan
+  if (repair && ((requests !== 1 && requests !== 2) ||
       (reason !== null && (typeof reason !== 'string' || !Object.hasOwn(repairHints, reason))) ||
       (requests === 2 && (!reason || reason === 'conflict')) ||
-      (requests === 1 && reason && reply.status !== 'clarify')) return invalidPlan
+      (requests === 1 && reason && reply.status !== 'clarify'))) return invalidPlan
 
   const result = checkProposal(message, reply, ctx, reason ?? undefined)
   if (typeof result !== 'string') return result
-  const receipt = '已请求 DeepSeek ' + requests + ' 次。'
-  if (reason && reply.status !== 'ready' && result !== invalidPlan) {
-    const intro = receipt + (requests === 2 ? '纠错后仍需你确认。' : '')
-    if (ctx.includeWorkflow) return intro + '首次未能核实' + repairFocus[reason] + '。' + result
-    return intro + repairHints[reason] + '未生成号码。'
+  const receipt = repair || ctx.includeWorkflow ? '已请求 DeepSeek ' + (requests ?? 1) + ' 次。' : ''
+  if (reply.status === 'ready' || result === invalidPlan) return receipt + (reason ? repairHints[reason] : '') + result
+  // The missing lines already identify what needs attention. Keep the
+  // generic reminder short on mobile, but retain any more specific need.
+  if (ctx.includeGaps && gaps?.length && reply.workflow?.need === 'conditions') {
+    const first = requests === 2 ? '纠错后仍有遗漏，' : ''
+    return { summary: receipt + first + '未生成号码。请补齐每条要求的具体条件和数值。', gaps: [...gaps] }
   }
-  return receipt + (reason ? repairHints[reason] : '') + result
+  let summary = receipt
+  if (reason) {
+    if (requests === 2) summary += '纠错后仍需你确认。'
+    if (!ctx.includeWorkflow) return summary + repairHints[reason] + '未生成号码。'
+    summary += '首次未能核实' + repairFocus[reason] + '。'
+  }
+  summary += result
+  // Keep quotations separate from the summary shown outside the chat.
+  return ctx.includeGaps && gaps?.length ? { summary, gaps: [...gaps] } : summary
 }
 
 function checkProposal(message: string, reply: Plan, ctx: Context, corrected?: RepairReason):

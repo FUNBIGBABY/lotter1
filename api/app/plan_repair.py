@@ -72,8 +72,13 @@ def feedback(question: str, check: PlanCheck) -> dict | None:
     except ValueError:
         # Ambiguous or non-literal positions cannot be used as hints.
         pass
-    return {"reason": reason, "instruction": instruction + _DIFFERENCES.get(check.difference, ""),
-            "explicit_targets": anchors, "verified_rules": verified}
+    result = {"reason": reason, "instruction": instruction + _DIFFERENCES.get(check.difference, ""),
+              "explicit_targets": anchors, "verified_rules": verified}
+    if check.missing:
+        result["missing"] = list(check.missing[:40])
+        result["instruction"] += ("missing列出未核实的原话分句号。重新读每一项，按实际语义补全对应规则和来源。"
+                                  "不能仅扩大引文或删除已有要求。无法完整表达就停止。")
+    return result
 
 
 def clarification() -> PlanResult:

@@ -1,4 +1,5 @@
 import type { components } from '../data/api.generated'
+import { isBallEdit } from './assistantFollow'
 import { livePeriodPattern, periodCount } from './assistantQuestion'
 import { ballClauses, normalizeBallChoices } from './ballClauses'
 import { parseSolveCondition, type SolveSpec } from './solveIntent'
@@ -54,9 +55,11 @@ function freeBlues(line: string) {
 // Only a complete, explicitly summed series can establish implicit
 // ordinals. The original text remains the source for all quotations.
 const stage = new RegExp('(^|[,;。!?\\n])(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?(' + number + ')' + unit, 'g')
-const statedTotal = '(?:一共|共计|总共|合计|总计|共)(' + number + ')' + unit
-const finalCount = new RegExp('[,;。!?\\n]' + statedTotal + '[,;。!?\\n]*$')
-const totals = new RegExp('(?:^|[,;。!?\\n])' + statedTotal + '(?=[,;。!?\\n]|$)', 'g')
+// A total may introduce a shared requirement in the final clause. Keep
+// the requirement intact so that it is checked against the whole group.
+const statedTotal = '(?:一共|共计|总共|合计|总计|共|加起来)(?:这)?(' + number + ')' + unit
+const finalCount = new RegExp('[,;。!?\\n]' + statedTotal + '(?:[的都均每各全红蓝][^,;。!?\\n]*)?[,;。!?\\n]*$')
+const totals = new RegExp('(?:^|[,;。!?\\n])' + statedTotal + '(?=[,;。!?\\n的都均每各全红蓝]|$)', 'g')
 const perPerson = new RegExp('(?:每人|每位|每个人|各自?)(?:都)?(?:要|来|选|配|做|给|拿)?(' + number + ')' + unit, 'g')
 
 // A per-person quantity is neither the total nor an unresolved choice of
@@ -166,6 +169,9 @@ function subjects(line: string, size: number, excerpt = false) {
       selected = new Set(tickets.slice(start, start + n))
     } else if (ends) {
       selected = new Set([1, size])
+    } else if (quantifier === '另' && subset && periodCount(subset) === 1 && assigned.size === size - 1 && size > 1) {
+      // “另一份” has a unique recipient only when exactly one remains.
+      selected = new Set(tickets.filter(i => !assigned.has(i)))
     } else if (rest && (assigned.size || (restCount && !excerpt))) {
       // A short excerpt may omit earlier assignments; only the whole
       // question can establish the complement in that case.
@@ -212,13 +218,25 @@ function subjects(line: string, size: number, excerpt = false) {
   return { segments, total }
 }
 
+// A replacement conditional on a future draw is an exclusion. Only
+// normalize a complete clause naming the colour, ball and trigger. Never
+// modify the text sent to the provider or used as a quotation.
+function conditionalExclusions(line: string) {
+  return line.replace(/(^|[,;。!?\n])(?:若|如果|一旦|要是)?(?:([红蓝])(?:球|号|色)?(?:遇到|碰到|选到|抽到)|(?:遇到|碰到|选到|抽到)([红蓝])(?:球|号|色)?)(\d{1,2})号?(?:就|则|时)换[一1]?[个颗枚](?=$|[,;。!?\n])/g,
+    '$1排除$2$3球$4')
+}
+
 export function scopedNewBatch(line: string) {
   const total = [...markers(line)].find(m => m[5])
-  if (!total || periodCount(total[5]) < 2 || /上次|刚才|刚刚|之前|原来|原有|原先|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(line)) return false
-  const parsed = subjects(line, periodCount(total[5]))
+  if (!total || /上次|刚才|刚刚|之前|原来|原有|原先|原注|旧号|现有|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(line)) return false
   const lead = line.slice(0, total.index)
-  return !!parsed?.segments.some(p => p.targets !== all) &&
-    /(?:给我|生成|做|出|来|推荐|选|配|凑|挑|想要|安排|弄|整|开)(?:出|一共|总计|全新|新的?|一下|双色球|号码)*(?:共)?$/.test(lead)
+  if (!/(?:给我|生成|做|出|来|推荐|选|配|凑|挑|想要|帮[忙我]想|安排|弄|整|开)(?:出|一共|总计|全新|新的?|一下|双色球|号码)*(?:共)?$/.test(lead)) return false
+  const count = periodCount(total[5])
+  const normalized = conditionalExclusions(line)
+  if (normalized !== line) {
+    return count >= 1 && count <= 5 && !/号码单|收藏|前一[注组份套张]|照旧|沿用|同上/.test(line) && !isBallEdit(normalized)
+  }
+  return count >= 2 && !!subjects(line, count)?.segments.some(p => p.targets !== all)
 }
 
 const relation = (rule: Rule) => ['distinct_blue', 'overlap', 'avoid_previous'].includes(rule.kind)
@@ -241,7 +259,7 @@ function readConditions(text: string) {
       complete = false
       continue
     }
-    const clean = normalizeBallChoices(clause).replace(preference, '').replace(mandatory, '')
+    const clean = normalizeBallChoices(conditionalExclusions(clause)).replace(preference, '').replace(mandatory, '')
       .replace(/^(?:[2-5两二三四五]个|所有号码)(?=全都|统统|全部|都)/, '')
       .replace(/([红蓝])(?:色的?|号)球?/g, '$1球')
       .replace(/^([红蓝]球?)(?:全都|统统|全部|都)(?=不要|保留|带|排除|不选|避开|别带|别选)/, '$1')

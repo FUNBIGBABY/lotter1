@@ -241,12 +241,43 @@ def _domains(count: int, rules: list[SolveRule], ctx: SuggestionContext, previou
     return slots, cap, distinct, disjoint
 
 
+def _sum_span_possible(slot: _Slot) -> bool:
+    """Exact for locks, exclusions, sum and span alone. Other rules can only narrow this set."""
+    if (slot.low, slot.high, slot.min_span, slot.max_span) == (21, 183, 5, 32):
+        return True
+    pool = _numbers(slot.allowed)
+    locked = set(_numbers(slot.locked))
+    first_lock, last_lock = min(locked, default=33), max(locked, default=0)
+    sums = (1 << (slot.high + 1)) - (1 << slot.low)
+    # Fix the smallest ball. Bit s of reachable[k] records whether k balls
+    # including all locks seen so far can sum to s. At most 33 pool entries
+    # and five small integer masks, independent of the solver search budget.
+    for i, first in enumerate(pool[:-5]):
+        if first > first_lock:
+            break
+        reachable = [0, 1 << first, 0, 0, 0, 0]
+        for n in pool[i + 1:]:
+            span = n - first
+            if span > slot.max_span:
+                break
+            if n >= last_lock and span >= slot.min_span and (reachable[5] << n) & sums:
+                return True
+            # Descending order uses n once. A lock forbids the skip branch.
+            for k in range(5, 0, -1):
+                take = reachable[k - 1] << n
+                reachable[k] = take if n in locked else reachable[k] | take
+    return False
+
+
 def check_static_constraints(spec: SolveSpec) -> None:
     """Check only contradictions provable without a draft, history or a search."""
     rules = [r for r in spec.rules if not r.soft and r.kind not in ("frequency", "avoid_previous")]
     empty = SuggestionContext(action="ask", variant=0, required_reds=(), required_blue=None,
                               excluded_reds=(), excluded_blues=(), sample_size=0, red_counts=(), blue_counts=())
-    _domains(spec.count, rules, empty, None, Random(0))
+    slots, *_ = _domains(spec.count, rules, empty, None, Random(0))
+    for slot in slots:
+        if not _sum_span_possible(slot):
+            raise SolveError(f"第 {slot.index + 1} 注的可用红球无法同时满足必留、和值和跨度要求，请核对条件。")
 
 
 def _search(count: int, rules: list[SolveRule], ctx: SuggestionContext, previous: Candidate | None,

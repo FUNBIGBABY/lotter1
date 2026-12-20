@@ -189,7 +189,8 @@ class AssistantService:
         async with self._metered(subject, key) as attempt:
             await check()
             context = PlanContext(message=data.message, agent_mode=data.agent_mode, task_id=idempotency_key,
-                                  check=PlanCheck(reading=Reading(data.message) if data.include_review else None),
+                                  check=PlanCheck(reading=Reading(data.message) if data.include_review else None,
+                                                  include_gaps=data.include_gaps),
                                   repair_consent=data.repair_consent, include_workflow=data.include_workflow)
             token = disconnected.set(stopped)
             try:

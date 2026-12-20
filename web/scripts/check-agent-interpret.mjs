@@ -48,7 +48,7 @@ async function exercise(mobile) {
   const prompt = '来两注，按近18期看，红球每注三个奇数，蓝球别撞车。'
   const half = '来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。'
   const different = '来两注，按近18期看，红球每注三个奇数，蓝球别挑到相同的。'
-  const screenshot = 'test-results/ai18-' + engine + (mobile ? '-mobile' : '-desktop')
+  const screenshot = 'test-results/ai19-' + engine + (mobile ? '-mobile' : '-desktop')
   const open = async text => {
     await field.fill(text)
     await button(chat, 'AI 理解条件').click()
@@ -72,10 +72,11 @@ async function exercise(mobile) {
     expect(response.status()).toBe(status)
     expect(plans.at(-1)).toEqual({
       message: text, provider_consent: 'deepseek', plan_consent: true, agent_mode: 'smart',
-      include_workflow: true, include_review: true,
+      include_workflow: true, include_review: true, include_gaps: true,
       ...(allowRepair && { repair_consent: true }),
     })
     const reply = await response.json()
+    if (status === 200 && reply.status !== 'clarify') expect(reply.gaps).toEqual([])
     if (status === 200 && reply.status !== 'ready') expect(reply.review).toBeNull()
     return reply
   }
@@ -143,7 +144,7 @@ async function exercise(mobile) {
                        'workflow']) {
       expect(local).not.toHaveProperty(key)
     }
-    expect(JSON.stringify(runs.at(-1))).not.toMatch(/"(?:include_review|review|quote|facts|focus)":/)
+    expect(JSON.stringify(runs.at(-1))).not.toMatch(/"(?:include_gaps|gaps|include_review|review|quote|facts|focus)":/)
     expect(reply.result.solve_result).toMatchObject({ spec, requests: 0 })
     expect(reply.result.candidates).toHaveLength(spec.count)
     return reply
@@ -190,7 +191,11 @@ async function exercise(mobile) {
     expect((await confirm('给我搭一组，想匀一点')).status).toBe('clarify')
     await expect(notice).toContainText('未生成号码')
     await reject('一注，保证能中大奖')
-    await reject('帮我选一注，保留红球08和17，蓝球随意')
+    const partial = '帮我选一注，保留红球08和17，蓝球随意'
+    expect(await confirm(partial)).toMatchObject({ status: 'clarify', spec: null, gaps: ['保留红球08和17'] })
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「保留红球08和17」')
+    await expect(field).toHaveValue(partial)
+    await expect(review).not.toBeVisible()
     // Identical plans do not imply identical evidence. The literal version
     // is fully checked. Its two paraphrases each need attention on one row.
     const common = { count: 2, rules: [
@@ -448,6 +453,21 @@ async function exercise(mobile) {
     await frequency.scrollIntoViewIfNeeded()
     await page.screenshot({ path: screenshot + '-frequency.png' })
 
+    // A valid rule set for part of the question must not hide an uncited request.
+    const lost = '来两注，蓝球不同，红色的奇偶给我平分一下。'
+    const completed = await confirm(lost, true)
+    expect(completed).toMatchObject({ status: 'ready', requests: 2, repair_reason: 'evidence', gaps: [] })
+    expect(completed.spec.rules).toEqual(expect.arrayContaining(common.rules))
+    await expect(review.getByTestId('plan-focus')).toHaveCount(1)
+    await button(review, '取消').click()
+    const again = '来两注，蓝球不同，红色的奇偶帮忙对半分。'
+    await clarify(again, 'conditions', '以下原话未能核实', 5, 'evidence')
+    await expect(notice.getByTestId('plan-gap')).toHaveText('「红色的奇偶帮忙对半分」')
+    expect(await chat.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await page.screenshot({ path: screenshot + '-gap.png' })
+    await field.fill('来一注')
+    await expect(notice.getByTestId('plan-gap')).toHaveCount(0)
+
     await button(chat, '会话历史').click()
     const [updated] = await Promise.all([
       page.waitForResponse(r => r.url() === origin + path + conversation.id),
@@ -466,10 +486,11 @@ async function exercise(mobile) {
     for (const text of [corrected, unresolved, ...proposal.evidence, reversedAction, ...original, wrongColor,
       '第一注必须保留红球09', '第二注尽量排除蓝球07', 'repair_reason', 'repair_consent', 'verified_rules',
       ...missing.map(([text]) => text), task, ...sources, 'workflow', 'planning', half, different,
-      ...plan.evidence, ...single.evidence, '"review":', '"include_review":', '"quote":', '"facts":', '"focus":']) {
+      ...plan.evidence, ...single.evidence, '"review":', '"include_review":', '"quote":', '"facts":', '"focus":',
+      lost, again, '红色的奇偶帮忙对半分', '"include_gaps":', '"gaps":']) {
       expect(JSON.stringify(history)).not.toContain(text)
     }
-    expect(plans).toHaveLength(15)
+    expect(plans).toHaveLength(17)
     expect(runs).toHaveLength(5)
     expect(errors).toEqual([])
   } catch (error) {
@@ -483,7 +504,7 @@ async function exercise(mobile) {
 try {
   await exercise(false)
   await exercise(true)
-  console.log(engine + ' AI13–18 consent, scope, correction, workflow, review, clarification, local solution, history and viewport passed')
+  console.log(engine + ' AI13–19 consent, scope, correction, workflow, review, omissions, local solution, history and viewport passed')
 } finally {
   await browser.close()
 }

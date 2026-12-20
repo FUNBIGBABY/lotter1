@@ -72,6 +72,7 @@ it.each(['quick', 'smart', 'deep'] as const)('理解条件 · %s 首次只授权
   expect(html).toContain(preview(mode))
   expect(html).toContain('随原话一起交给 DeepSeek')
   expect(html).toContain('不附带聊天记录、试选、偏好、号码单或开奖数据')
+  expect(html).toContain('指出未核实的原话')
   expect(html.includes('data-testid="plan-repair"')).toBe(mode !== 'quick')
   expect(html).not.toContain('checked')
   if (mode !== 'quick') {
@@ -92,7 +93,7 @@ it.each([true, false])('纠错开关 %s 只改变当次理解授权，网页只�
   expect(path).toBe('/api/v1/me/conversations/plan')
   expect(JSON.parse(String(options?.body))).toEqual({
     message, agent_mode: 'smart', provider_consent: 'deepseek', plan_consent: true,
-    include_workflow: true, include_review: true,
+    include_workflow: true, include_review: true, include_gaps: true,
     ...(repair && { repair_consent: true }),
   })
 })

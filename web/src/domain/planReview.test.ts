@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { components } from '../data/api.generated'
 import { previewHistory } from '../data/preview'
-import { invalidPlan, reviewPlan } from './conditionPlan'
+import { invalidPlan, planProblem, reviewPlan } from './conditionPlan'
 import { createHistory } from './picker'
 import { solveIntent } from './solveIntent'
 
@@ -188,4 +188,58 @@ it.each([false, true])('历史频次超出显式窗口时只阻止硬性要求 �
   expect(inspect(5)).toMatchObject({ rows: all.slice(-5) })
   if (soft) expect(inspect(6)).toMatchObject({ rows: all.slice(-5) })
   else expect(inspect(6)).toContain('出现次数')
+})
+
+const uncertain = { facts: [], complete: false }
+it.each([
+  ['帮忙想一张', '蓝色碰到07就换一个', 'avoid_blue', 7],
+  ['请配一注', '如果抽到红号22就换一颗', 'avoid_red', 22],
+  ['给我一组', '若红球选到08则换个', 'avoid_red', 8],
+] as const)('新选号中遇到某个号就换，相当于排除 · %s %s', (lead, phrase, kind, number) => {
+  const text = lead + '，' + phrase + '。'
+  const inspect = (candidate: Rule) => reviewPlan(text, { ...ready, spec: { count: 1, rules: [candidate] },
+    evidence: [phrase], review: uncertain }, ctx)
+  expect(planProblem(text)).toBe('')
+  expect(inspect(rule(kind, [number]))).toMatchObject({ instruction: { label: text,
+    solve: { interpretation: { evidence: [phrase] } } } })
+  expect(inspect(rule(kind === 'avoid_blue' ? 'keep_blue' : 'keep_red', [number]))).toContain(invalidPlan)
+  expect(inspect(rule(kind, [number + 1]))).toContain(invalidPlan)
+})
+
+it('明确的新选号与对现有号码的修改、仅本机处理仍要区分', () => {
+  const request = '帮忙想一张，红色先挑三个双数。蓝球遇到07就换一个。'
+  for (const prefix of ['刚才那注', '上一注', '照之前的要求', '按已存方案', '沿用收藏', '把红球22换成08']) {
+    expect(planProblem(prefix + '，' + request), prefix).toContain('改号')
+  }
+  for (const prefix of ['仅在本机', '请勿外传', '不要用AI']) {
+    expect(planProblem(prefix + '，' + request)).toContain('本机')
+  }
+  for (const edit of ['蓝球遇到07就换一个', '来一张，换一个蓝球', '配一注，红号遇到08就换成09']) {
+    expect(planProblem(edit), edit).toContain('改号')
+  }
+})
+
+it.each(['加起来这三注的蓝号全都得不一样', '合计三注蓝球不同', '一共三注都要蓝球不同'])(
+  '阶段总计可以带有整组要求 · %s', total => {
+    const first = '先给我一注，红球不要19', next = '再给两注，红色都留着19'
+    const text = first + '。' + next + '。' + total + '。'
+    const rules = [rule('avoid_red', [19], 1), rule('keep_red', [19], 2), rule('keep_red', [19], 3),
+      rule('distinct_blue', [])]
+    const inspect = (rs: Rule[], count = 3) => reviewPlan(text, { ...ready, spec: { count, rules: rs },
+      evidence: [first, next, next, total], review: uncertain }, ctx)
+    expect(inspect(rules)).toMatchObject({ rows: ctx.history })
+    expect(inspect(rules, 4)).toContain(invalidPlan)
+    expect(inspect([{ ...rules[0], target: 2 }, ...rules.slice(1)])).toContain(invalidPlan)
+    expect(planProblem(text.replace('三注', '四注'))).toContain('未发送')
+  })
+
+it('仅剩一份时，另一份可以引用前一份的号码并指定相反要求', () => {
+  const source = '第一份蓝球固定09', second = '另一份排除蓝球09'
+  const text = '帮忙做两份，' + source + '，' + second + '。'
+  const inspect = (target: number) => reviewPlan(text, { ...ready, spec: { count: 2,
+    rules: [rule('keep_blue', [9], 1), rule('avoid_blue', [9], target)] },
+    evidence: [source, source + '，' + second], review: uncertain }, ctx)
+  expect(inspect(2)).toMatchObject({ rows: ctx.history })
+  expect(inspect(1)).toContain(invalidPlan)
+  expect(inspect(0)).toContain(invalidPlan)
 })

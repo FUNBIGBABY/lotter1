@@ -20,7 +20,7 @@ export async function requestPlan(csrf: string, message: string, mode: AgentMode
   }
   const body: Api['PlanInput'] = {
     message, agent_mode: mode, provider_consent: 'deepseek', plan_consent: true,
-    include_workflow: true, include_review: true,
+    include_workflow: true, include_review: true, include_gaps: true,
     ...(repair && { repair_consent: true }),
   }
   return assistantPost<Api['PlanReply']>('plan', csrf, body, signal, code => new AccountError(

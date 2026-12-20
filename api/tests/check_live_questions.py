@@ -114,7 +114,12 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
     unresolved = "配两注，第一注保留红球13，第二注排除红球13，蓝球各不相同。"
     reversed_action = "来两注，第一注必须保留红球08，第二注尽量排除蓝球06。"
     wrong_color = "来两注，第一注必须保留红球09，第二注尽量排除蓝球07。"
-    if correction:
+    lost = "来两注，蓝球不同，红色的奇偶给我平分一下。"
+    again = "来两注，蓝球不同，红色的奇偶帮忙对半分。"
+    if correction and question in (lost, again):
+        assert user["feedback"]["missing"] == [3]
+        assert user["feedback"]["reason"] == "evidence"
+    elif correction:
         assert question in (recoverable, unresolved, reversed_action, wrong_color)
         expected = "target" if question in (recoverable, unresolved) else "ball"
         assert user["feedback"]["reason"] == expected
@@ -131,6 +136,9 @@ def interpretation_response(request: httpx.Request) -> httpx.Response:
         known = [item for item, text in zip(rules, ("红球每注三个奇数", "蓝球别撞车")) if text in question]
         assert user["planning"]["known"] == known
         proposal = dict(status="ready", count=2, rules=rules, periods=18)
+    elif question in (lost, again):
+        rules = [rule("odd", 0, [3], 3)] if correction and question == lost else []
+        proposal = dict(status="ready", count=2, rules=rules, periods=None, use="all")
     elif question == "来两注，第三注保留红球12。":
         # No safe index exists. An old-format clarification still receives
         # the locally diagnosed need without a second call.
@@ -360,7 +368,7 @@ def main():
     mode.add_argument("--revisions", action="store_true", help="Exercise AI09 free batch edits, undo and comparison")
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
-    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–18 interpretation, review and approved local execution")
+    mode.add_argument("--interpret", action="store_true", help="Exercise AI13–19 interpretation, omissions and approved local execution")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -416,20 +424,21 @@ def main():
                 subprocess.run(["node", script, args.browser, origin],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
                 if args.interpret:
-                    # These errors look identical to the browser. Distinguish
-                    # them in the aggregate diagnostics without logging the text.
+                    # A missing requirement now has a safe clarification
+                    # receipt. Only malformed and swapped plans return 502.
                     reasons = api.state.assistant_report.snapshot()["http_process"]["reasons"]
-                    assert reasons == {"PLAN_SCHEMA": 2, "PLAN_TARGET": 2, "PLAN_BALL": 2}, reasons
+                    assert reasons == {"PLAN_SCHEMA": 2, "PLAN_TARGET": 2}, reasons
             budget = assistant.deepseek_budget.snapshot()
             if args.revisions or args.journey:
                 assert budget["attempts"] == budget["success"] == 0
             elif args.interpret:
                 # Per viewport: 7 legacy calls (including the rejected partial
                 # list), 1 immediate success, 2 repaired and 2 failed pairs,
-                # 2 successful clarifications and 1 five-step plan.
-                assert budget["attempts"] == 38 and budget["success"] == 20
-                assert budget["failed"] == 18 and budget["pending"] == budget["held_micro_cny"] == 0
-                assert budget["spending"]["day_estimated"] == 38 * (880 * 2 + 120 * 8)
+                # 2 successful clarifications, 1 five-step plan, and two
+                # omission pairs (one repaired and one still incomplete).
+                assert budget["attempts"] == 46 and budget["success"] == 22
+                assert budget["failed"] == 24 and budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 46 * (880 * 2 + 120 * 8)
             elif args.replies:
                 assert budget["attempts"] == 10 and budget["success"] == 4
             elif args.solve:

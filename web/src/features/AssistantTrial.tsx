@@ -26,7 +26,7 @@ import type { TrendQuery } from '../domain/trendQuery'
 import { quotaBlock, quotaLabel, readQuota, requestSuggestion, TrialError, type Quota, type Suggest, type TrialContext } from './assistantTrialApi'
 import { live, personal } from '../trialModes'
 import { AssistantChat, type ChatEntry, type Turn } from './AssistantChat'
-import { planProblem, planRows, reviewPlan } from '../domain/conditionPlan'
+import { planProblem, planRows, reviewPlan, type PlanGapNotice } from '../domain/conditionPlan'
 import { PlanConsent } from './PlanConsent'
 import { requestPlan } from './planApi'
 import { SolveConsent } from './SolveConsent'
@@ -98,7 +98,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
   const [quota, setQuota] = useState<Quota | null>(null)
   const [reading, setReading] = useState(true)
   const [guarded, setGuarded] = useState(false)
-  const [notice, setNotice] = useState(session?.notice ??
+  const [notice, setNotice] = useState<string | PlanGapNotice>(session?.notice ??
     (props.changed ? '期次或开奖版本已变化，已清除旧对话和临时候选。' : ''))
   const [open, setOpen] = useState(!!session?.startOpen)
   const [text, setText] = useState('')
@@ -352,7 +352,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
     try {
       const reply = await requestPlan(props.csrf, message, mode, controller.signal, repair, approval.quota.spending)
       proposal = reviewPlan(message, reply, {
-        history, all: props.allHistory, draft, previousCode: props.previousCode, includeWorkflow: true, includeReview: true,
+        history, all: props.allHistory, draft, previousCode: props.previousCode,
+        includeWorkflow: true, includeReview: true, includeGaps: true,
       }, repair)
     } catch (error) {
       proposal = controller.signal.aborted ? '已停止理解条件。已发出的请求可能计费，未生成号码。' :
@@ -369,6 +370,8 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
           else if (typeof proposal === 'string') setNotice(proposal)
           else if (!proposal || !status?.enabled || version !== revision.current) {
             setNotice('助手、开奖或试选状态已变化，未生成号码。请核对费用和条件。')
+          } else if ('gaps' in proposal) {
+            setNotice(proposal)
           } else {
             const { rows, instruction, focus } = proposal
             setConfirmation({ quota: status, instruction, focus, version, rows, typed: true, guestHint: '',
@@ -604,7 +607,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
 
   const remaining = quota ? quotaLabel(quota) : reading ? '核实中…' : live ? '额度待核实' : '次数待核实'
   const stop = () => (sender.current ?? planning.current)?.abort('user-stop')
-  const status = <>{notice && <strong>{notice} </strong>}
+  const status = <>{notice && <strong>{typeof notice === 'string' ? notice : notice.summary} </strong>}
     {spending ? budgetWarning(spending) : !!quota?.pending && '有 ' + quota.pending + ' 次待核实。'}
     {hint}</>
   const reload = <button type="button" aria-label="刷新额度" title="刷新额度" disabled={sending || reading}
@@ -697,6 +700,7 @@ export function AssistantTrial(props: TrialProps & { conversation?: Session }) {
       onClose={() => {
         planning.current?.abort('user-stop')
         planning.current = null
+        if (typeof notice !== 'string') setNotice(notice.summary)
         changes.dismiss(); review.dismiss(); strategies.dismiss(); setOpen(false); setManagement(null)
       }}
       again={turn => {

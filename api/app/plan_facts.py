@@ -46,11 +46,11 @@ def _atoms(fact: Fact) -> tuple[Fact, ...]:
 
 _LEAD = re.compile(r"^(?:请|麻烦|帮忙|帮我|给我|想要|生成|挑|选|给|配|来|做|出|要|一共|总共|按|看|参考|最近|近|过去|开奖|:)+")
 _ALL_SLOTS = re.compile(rf"(?:每[一1]?|所有|各){_TICKET}|共同|全部都")
-_SCOPE = re.compile(rf"(?:{_NUM}){_TICKET}(?:都|均|各)")
+_SCOPE = re.compile(rf"({_NUM}){_TICKET}(?:的?[红蓝][球号色]?)?(?:都|均|各|一律)")
 _SOFT = re.compile(r"尽量|尽可能|最好|优先|偏好|倾向于?|能的话")
 _CONDITIONAL = re.compile(r"(?:如果|要是|假如)(?:可以|能)?(?:做到|让)?(.+?)(?:就|会)?(?:更好|更理想|最好)")
 _MUST = re.compile(r"必须|务必|一定|绝对|强制")
-_KEEP = r"保留|留下?|锁(?:定|住)?|固定|统一|保住|必选|必带|得带|要有|有|含有?|带上?|选[用择]?|只用|用|定为|是|要"
+_KEEP = r"保留|留下?|锁(?:定|住)?|固定用?|统一|保住|必选|必带|得带|要有|有个?|含有?|带上?|选[用择]?|只用|用|定为|是|要"
 _AVOID = (r"排除|剔除|去掉|避开|不要|不用|不选|不留|不带|不含|不许(?:选|用|带)?|不能(?:有|选|带|用|出现)?"
           r"|(?:可)?别(?:要|选|带|留|用|挑|出现)?|不能要|禁止(?:选|用)?")
 _ACTION = rf"(?:{_AVOID}|{_KEEP})"
@@ -69,11 +69,11 @@ _SPLIT = re.compile(rf"(?:并且|而且|同时|并|再|还|以及|和|且|、)(?
 _JOIN = re.compile(r"(?<= )(?:与|和|及|、|,)(?= )")
 _DISTINCT = re.compile(r"蓝(?:号|球|色)?(?:要|需)?(?:各|互|互相|两两|彼此|相互)?"
                        r"(?:不(?:同|一样|相同|重复|重样?)|互异|(?:不能|别|不要|不得)(?:撞车?|重样?|重复|一样|相同))")
-_INTERVAL = re.compile(r"(?:红(?:号|球|色)?的?)?(和值|总和|跨度|极差)(?:要|需)?(?:控制|保持)?(?:在|为|从|是|:)?"
+_INTERVAL = re.compile(r"(?:红(?:号|球|色)?的?)?(和值|总和|跨度|极差)(?:要|需|得)?(?:控制|保持|落)?(?:在|为|从|是|:)?"
                        r"(\d{1,3})(?:到|至|-|~|—|–)(\d{1,3})(?:之间)?")
-_BLUE_AXIS = re.compile(r"蓝(?:号|球|色)?(?:要|是|选|用|只用|为)?([奇偶单双])[数号]?")
+_BLUE_AXIS = re.compile(r"蓝(?:号|球|色)?(?:要|是|选|用|只用|为)?([奇偶单双])[数号]?(?:[里中]任[意选][一1]个)?")
 _AMOUNT = r"[0-6零一二两三四五六]"
-_COUNT = re.compile(rf"(?:红[球号色])?(?:各|要有|有|只[选放留取用要]|要|刚好|恰好)?({_AMOUNT})[个颗枚]([奇偶单双大小])[数号]?(?:红球)?")
+_COUNT = re.compile(rf"(?:红[球号色])?(?:各|要有|有|选|只[选放留取用要]|要|刚好|恰好)?({_AMOUNT})[个颗枚]([奇偶单双大小])[数号]?(?:红球)?")
 _COUNT_FIRST = re.compile(rf"红[球号色]的?([奇偶单双大小])(?:数|号)(?:得有|要有|有|为|是)({_AMOUNT})[个颗枚]")
 _ZONES = re.compile(rf"(?:红球)?(?:三|3)区(?:比|比例)?(?:为|是|:)?({_AMOUNT})[:比/]({_AMOUNT})[:比/]({_AMOUNT})")
 _LIMIT = re.compile(rf"(?:红球)?(?:不要|不许|不能|别|禁止|不准|无|没)(?:出现|有)?({_AMOUNT})?连号?")
@@ -101,10 +101,14 @@ _RED_FILTER = re.compile(
 _ELLIPSIS = re.compile(rf"(?:都|均)?(?:(?:{_SOFT.pattern}|{_MUST.pattern})?{_ACTION})(?:为|是)?(?:{_NUM})")
 _SAME_VALUES = re.compile(rf"([红蓝])(?:的|球|号|色)?(?:这|那)?({_AMOUNT})[颗个枚](?:号|球)?(?:我)?(?:都|也)?({_ACTION})")
 _SINGLE_VALUE = re.compile(rf"(?:这|那)(?:[一1])?[颗个枚]([红蓝])(?:球|号)(?:都|也)?({_ACTION})")
-_TOPIC = re.compile(r"(?:再|先|然后|接着)?(?:说|看|管|选|安排|关于)?([红蓝])(?:的|球|号|色)(?:方面|先安排|部分|如下|先选|:)?")
-_REUSE = re.compile(rf"(?P<colour>[红蓝])(?:球|号|色)?(?:就)?(?P<action>{_ACTION})"
-                    rf"(?:前面|刚才|之前|刚)(?:说|提到|给出)的(?:这|那)?(?P<size>{_AMOUNT})[个颗枚](?:球|号)?")
-_TOPIC_LIST = re.compile(rf"(?:一律|都|均)?(?P<action>{_ACTION})(?:这|那)(?P<size>{_AMOUNT})[个颗枚](?:球|号)?")
+_TOPIC = re.compile(r"(?:再|先|然后|接着)?(?:说|看|管|选|安排|关于|至于)?([红蓝])(?:的|球|号|色)(?:方面|先安排|部分|如下|先选|:)?")
+_POINT_BACK = (rf"(?:前面|刚才|刚刚|之前|刚)(?:说|提到|给出)的"
+               rf"(?:(?:这|那)?(?P<size>{_AMOUNT})|这|那)[个颗枚]")
+_REUSE = re.compile(rf"(?P<colour>[红蓝])(?:球|号|色)?(?:就)?(?P<action>{_ACTION}){_POINT_BACK}(?:球|号)?")
+_REUSE_AFTER = re.compile(rf"(?P<action>{_ACTION}){_POINT_BACK}(?P<colour>[红蓝])(?:球|号|色)")
+_VALUES = rf"(?:这|那)(?P<size>{_AMOUNT})[个颗枚](?:球|号|数字|号码)?"
+_LIST_BEFORE = re.compile(rf"(?P<colour>[红蓝][球号色]?)?(?:一律|都|均)?(?P<action>{_ACTION}){_VALUES}")
+_LIST_AFTER = re.compile(rf"{_VALUES}(?:一律|都|均)?(?P<action>{_ACTION})")
 _PAIR = re.compile(r"(?:红球)?(?:全(?:部)?(?:要|是|选|为|取)?[奇偶单双大小][数号]?|"
                    r"[一1][个颗枚][奇偶单双大小][数号]?(?:也|都)不(?:要|留|选|取|用|带)|"
                    r"[0-6零一二两三四五六][个颗枚]?[奇偶单双大小][数号]?(?:和|配|、)?[0-6零一二两三四五六][个颗枚]?[奇偶单双大小][数号]?)")
@@ -118,7 +122,10 @@ def _read(line: str) -> Fact | None:
     soft = bool(optional or _SOFT.search(line))
     if soft and _MUST.search(line):
         return None
-    line = _MUST.sub("", _SOFT.sub("", line)).strip("的")
+    line = _SOFT.sub("", line)
+    if soft:
+        line = line.removeprefix("让")
+    line = _MUST.sub("", line).strip("的")
     line = re.sub(r"(?<![个颗枚])都|均", "", line)
     if (m := _ALTERNATIVES.fullmatch(line)) and (m["choice"] == "要么") == (m["join"] == "要么"):
         return Fact("keep_blue", (int(m[2]), int(m[4])), soft)
@@ -175,6 +182,8 @@ class SourceFacts:
     rules: list[Requirement]
     complete: bool
     certified: set[str] = field(default_factory=set)
+    local_references: set[int] = field(default_factory=set)
+    withdrawn: dict[int, Requirement] = field(default_factory=dict)
 
     def spec(self, count: int) -> SolveSpec | None:
         rules = [SolveRule(target=t, kind=r.fact.kind, values=list(r.fact.values), soft=r.fact.soft)
@@ -187,44 +196,111 @@ class _BallContext:
     """Resolve topic, recipients and ball values independently of one another."""
 
     topic: tuple[str, int] | None = None
+    sentence: int = 1
     mentions: list[tuple[str, tuple[int, ...], int]] = field(default_factory=list)
+    ambiguous: set[str] = field(default_factory=set)
+
+    def uncertain(self, line: str) -> None:
+        # An unparsed number can compete with a known antecedent. A later
+        # reference must not skip it to find a more convenient match.
+        if re.search(_NUM, line):
+            self.ambiguous.update(re.findall("[红蓝]", line) or "红蓝")
 
     def remember(self, fact: Fact, number: int) -> None:
         if fact.kind in ("keep_red", "avoid_red", "keep_blue", "avoid_blue"):
             colour = "蓝" if fact.kind.endswith("_blue") else "红"
             self.mentions.append((colour, fact.values, number))
 
-    def resolve(self, line: str, positioned: bool) -> tuple[Fact, int] | None:
+    def resolve(self, line: str, positioned: bool, number: int) -> tuple[Fact, int] | None:
         # The new clause must supply its own action and strength. A
         # topic can supply a colour, never a ticket index or a ball value.
-        if self.topic and positioned and _ELLIPSIS.fullmatch(line):
+        if self.topic and positioned:
             colour, source = self.topic
-            if fact := _read(colour + line):
+            coloured = colour + line
+            pool = _BALL.fullmatch(coloured) if colour == "蓝" else None
+            if (_ELLIPSIS.fullmatch(line) or _BLUE_AXIS.fullmatch(coloured) or (pool and pool["choice"])) and (
+                    fact := _read(coloured)):
                 return fact, source
-        if m := _REUSE.fullmatch(line):
+        if m := _REUSE.fullmatch(line) or _REUSE_AFTER.fullmatch(line):
             colour = m["colour"]
             choices = [(values, i) for c, values, i in self.mentions if colour == c]
-            if len(choices) != 1:
+            if colour in self.ambiguous or len(choices) != 1:
                 return None
             values, source = choices[0]
-        elif self.topic and (m := _TOPIC_LIST.fullmatch(line)):
-            colour, source = self.topic
-            if not self.mentions or any(c == colour or i >= source for c, _, i in self.mentions):
+        elif (m := _LIST_BEFORE.fullmatch(line)) or (m := _LIST_AFTER.fullmatch(line)):
+            # A new colour may reuse an entire, consecutive group of explicit
+            # values. Do not select a subset or borrow the previous verb.
+            explicit = m.groupdict().get("colour")
+            if not self.mentions or not (explicit or self.topic):
                 return None
-            source = self.mentions[0][2]
-            values = tuple(dict.fromkeys(n for _, group, _ in self.mentions for n in group))
+            colour = explicit[0] if explicit else self.topic[0]
+            recent = [entry for entry in self.mentions if entry[2] >= self.sentence]
+            if recent:
+                source = recent[0][2]
+                if (any(c != recent[0][0] for c, _, _ in recent)
+                        or [i for _, _, i in recent] != list(range(source, number))):
+                    return None
+                if not explicit:
+                    source = min(source, self.topic[1])
+            elif self.topic and not explicit and all(c != colour and i < self.topic[1] for c, _, i in self.mentions):
+                # A separate colour heading can refer to the previous block.
+                recent = self.mentions
+                source = recent[0][2]
+            else:
+                return None
+            if recent[0][0] in self.ambiguous:
+                return None
+            values = tuple(dict.fromkeys(n for _, group, _ in recent for n in group))
         else:
             return None
-        if len(values) != _number(m["size"]):
+        if len(values) != _number(m["size"] or "一"):
             return None
         fact = _read(colour + m["action"] + "、".join(map(str, values)))
         return (fact, source) if fact else None
+
+
+_TENTATIVE = re.compile(
+    r"([红蓝])(?:色|球|号)?(?:本来?想|原[本来]?想|原[本来]?打算|原计划)(?:定|固定|选|用|留)(?:为|在)?(\d{1,2})号?"
+)
+_RETRACT = re.compile(r"算了|等等|不对|作废|撤回|我改主意了")
+_REPLACEMENT = re.compile(r"([红蓝])(?:色|球|号)?(?:改|换)(?:为|成|定|选|用)(\d{1,2})号?")
+
+
+def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int, Requirement]:
+    """Retire a tentative choice only on a local, unambiguous replacement.
+
+    Match the entire subject, colour and action. Never erase another
+    ticket's requirement or treat a later mention as an implicit override.
+    """
+    changes = {}
+    for n in range(2, len(parts) + 1):
+        current = _text(parts[str(n)]).strip(_EDGE)
+        if not _REPLACEMENT.search(current):
+            continue
+        previous = n - 1
+        if previous > 1 and _RETRACT.fullmatch(_text(parts[str(previous)]).strip(_EDGE)):
+            previous -= 1
+        before = scope(_text(parts[str(previous)]).strip(_EDGE), count)
+        after = scope(current, count)
+        if before.targets != after.targets or (count > 1 and not before.targets):
+            continue
+        old, new = _TENTATIVE.fullmatch(before.rest.strip()), _REPLACEMENT.fullmatch(after.rest.strip())
+        if not old or not new or old[1] != new[1] or int(old[2]) == int(new[2]):
+            continue
+        if not all(1 <= int(item[2]) <= (33 if item[1] == "红" else 16) for item in (old, new)):
+            continue
+        kind = "keep_red" if old[1] == "红" else "keep_blue"
+        targets = tuple(sorted(before.targets)) or (0,)
+        source.withdrawn[previous] = Requirement(Fact(kind, (int(old[2]),), False), targets, (previous,))
+        changes[n] = Requirement(Fact(kind, (int(new[2]),), False), targets, (n,))
+    return changes
 
 
 def source_facts(question: str, count: int) -> SourceFacts:
     parts = clauses(question)
     stages = staged_targets(parts)
     result = SourceFacts([], True)
+    changes = _changes(parts, count, result)
     all_slots = set(range(1, count + 1))
     seen: set[int] = set()
     owner = None
@@ -238,11 +314,23 @@ def source_facts(question: str, count: int) -> SourceFacts:
     sentence_start = True
     for key, part in parts.items():
         if sentence_start:
+            context.sentence = int(key)
             owner = antecedent = context.topic = None
         sentence_start = part.rstrip().endswith(("。", "!", "！", "?", "？", ";", "；", "\n"))
         prior, antecedent = antecedent, None
         number = int(key)
         text = _text(part).strip(_EDGE)
+        if number in result.withdrawn:
+            result.complete = False
+            continue
+        if replacement := changes.get(number):
+            result.rules.append(replacement)
+            result.certified.add(part.strip().strip(_EDGE).strip())
+            owner = (replacement.targets, number)
+            seen.update(t for t in replacement.targets if t)
+            context.topic = None
+            context.remember(replacement.fact, number)
+            continue
         if topic := _TOPIC.fullmatch(text):
             context.topic = (topic[1], number)
             owner = None
@@ -254,9 +342,16 @@ def source_facts(question: str, count: int) -> SourceFacts:
         positions = fragment.targets or frozenset(stages.get(number, ()))
         if axis and _MEASURES[axis].search(text):
             axis_source = number
-        shared = _SCOPE.search(text) or _ALL_SLOTS.search(text)
+        batch = _SCOPE.search(text)
+        shared = (batch and _number(batch[1]) == count) or _ALL_SLOTS.search(text)
         remainder = _REMAINING.search(text)
         if remainder and not positions:
+            if remainder[0].startswith("另") and not seen:
+                # “一注…另一注…” may be an unordered pair. A complement
+                # requires an independently identified ticket first.
+                context.uncertain(text)
+                result.complete = False
+                continue
             positions = all_slots - seen
             if not positions or (remainder[1] and _number(remainder[1]) != len(positions)):
                 raise ValueError("ambiguous remaining positions")
@@ -269,6 +364,7 @@ def source_facts(question: str, count: int) -> SourceFacts:
         if len(positions) > 1 and re.search(r" \S+ ", body):
             # Separate subjects linked to separate verbs cannot be merged.
             owner = None
+            context.uncertain(body)
             result.complete = False
             continue
         line = _ALL_SLOTS.sub("", body.replace(" ", ""))
@@ -293,14 +389,17 @@ def source_facts(question: str, count: int) -> SourceFacts:
                     fact = Fact("keep_blue", (value,), bool(_SOFT.search(text)))
                     result.rules.append(Requirement(fact, (i,), (number,)))
                 # A vector may be embedded in a longer instruction.
+                context.uncertain(line)
                 result.complete = False
                 continue
             pieces = _SPLIT.split(line)
             for piece in pieces:
                 fact = _read(piece)
                 source = number
-                if not fact and len(pieces) == 1 and (resolved := context.resolve(piece, bool(positions))):
+                if not fact and len(pieces) == 1 and (resolved := context.resolve(piece, bool(positions), number)):
                     fact, source = resolved
+                    if _REUSE.fullmatch(piece) or _REUSE_AFTER.fullmatch(piece):
+                        result.local_references.add(number)
                 # A single adjacent, explicit ball instruction may provide
                 # the missing colour OR values, never the action or strength.
                 if not fact and prior and len(pieces) == 1:
@@ -317,6 +416,7 @@ def source_facts(question: str, count: int) -> SourceFacts:
                     fact = _read(("跨度" if axis == "span" else "和值") + piece)
                     source = axis_source
                 if not fact:
+                    context.uncertain(piece)
                     known = False
                     result.complete = False
                     continue
@@ -355,7 +455,8 @@ def redundant_targets(spec: SolveSpec) -> set[int]:
             and common.issuperset(_atoms(Fact(rule.kind, tuple(rule.values), False)))}
 
 
-def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question: str) -> tuple[str, str] | None:
+def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question: str,
+             missing: set[int] | None = None) -> tuple[str, str] | None:
     """Return only a local stage and a fixed diagnostic, never a proposed value."""
     parts = clauses(question)
     expected: dict[tuple[Fact, int], set[int]] = {}
@@ -367,6 +468,10 @@ def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question
     actual = {}
     for rule, quote in zip(spec.rules, evidence):
         fact = Fact(rule.kind, tuple(rule.values), rule.soft)
+        for old in source.withdrawn.values():
+            if (fact.kind == old.fact.kind and old.fact.values[0] in fact.values
+                    and (rule.target == 0 or old.targets == (0,) or rule.target in old.targets)):
+                return "PLAN_BALL", "extra"
         for key in _coverage(fact, (rule.target,), spec.count):
             actual.setdefault(key, []).append(quote)
 
@@ -380,6 +485,13 @@ def mismatch(source: SourceFacts, spec: SolveSpec, evidence: list[str], question
                 return stage(fact), "strength"
             if any(other == fact for other, _ in actual):
                 return "PLAN_TARGET", "assignment"
+            if missing is not None:
+                # Keep all wholly absent clauses available for one repair,
+                # without relabelling a strength or target error as missing.
+                present = {(item.kind, item.values) for item, _ in actual}
+                for (item, _), anchors in expected.items():
+                    if (item.kind, item.values) not in present:
+                        missing.update(anchors)
             return stage(fact), "missing"
         references = [parts[str(i)].strip().strip(_EDGE).strip() for i in indices]
         if any(not any(ref in quote or quote in ref for ref in references) for quote in quotes):

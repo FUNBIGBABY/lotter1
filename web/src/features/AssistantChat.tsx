@@ -4,6 +4,7 @@ import type { components } from '../data/api.generated'
 import { live, personal } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import type { ConditionEvidence } from '../domain/assistantContext'
+import type { PlanGapNotice } from '../domain/conditionPlan'
 import { describeEdit, referenceCounts, type Reference } from '../domain/assistantFollow'
 import { agentTextLimit } from '../domain/assistantQuestion'
 import { historyContext } from '../domain/historyContext'
@@ -94,7 +95,7 @@ type Props = {
   agent?: ReactNode
   direct?: ReactNode
   reload: ReactNode
-  notice: string
+  notice: string | PlanGapNotice
   blocked: string
   paused: boolean
   disabled: boolean
@@ -362,7 +363,14 @@ export function AssistantChat(props: Props) {
         </div>
         {props.direct}
         {(props.notice || props.blocked || props.paused) && <div className="chat-notice" role="status">
-          {props.notice || props.blocked || '请先完成操作或核实当前期次。'}
+          {typeof props.notice === 'string' ? props.notice || props.blocked || '请先完成操作或核实当前期次。' : <>
+            {props.notice.summary}
+            <div className="plan-gaps">
+              <strong>以下原话未能核实</strong>
+              {props.notice.gaps.map(quote => <div key={quote} data-testid="plan-gap">「{quote}」</div>)}
+              请调整后再点「AI 理解条件」。
+            </div>
+          </>}
         </div>}
         <div className="chat-commands" data-planner={props.onPlan ? true : undefined} role="group" aria-label="快捷指令">
           {shortcuts.map(([action, Icon]) => <button type="button" key={action}

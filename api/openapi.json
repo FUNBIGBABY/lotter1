@@ -2266,6 +2266,10 @@
             "title": "Agent Mode",
             "type": "string"
           },
+          "include_gaps": {
+            "title": "Include Gaps",
+            "type": "boolean"
+          },
           "include_review": {
             "title": "Include Review",
             "type": "boolean"
@@ -2315,6 +2319,16 @@
             },
             "maxItems": 40,
             "title": "Evidence",
+            "type": "array"
+          },
+          "gaps": {
+            "items": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Gaps",
             "type": "array"
           },
           "periods": {

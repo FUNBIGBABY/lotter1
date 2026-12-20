@@ -22,7 +22,7 @@ _INDEX = re.compile(rf"第({_POS}(?:(?:、|,|和|与|及|到|至|-|~)第?{_POS})
 _EDGE_INDEX = re.compile(
     rf"((?:最开头|最后|前|后|头|中间|头尾|首尾)(?:面)?的?{_POS}|(?:头尾|首尾|首|头|末|最后|中间)(?:那?[一1]|那)?){_TICKET}"
 )
-_REMAINING = re.compile(rf"(?:其余|其[他它]|剩下|剩余|还剩)(?:未点名|没有点名)?[的那]?({_POS})?{_TICKET}")
+_REMAINING = re.compile(rf"(?:其余|其[他它]|剩下|剩余|还剩|另(?=[一1]))(?:未点名|没有点名)?[的那]?({_POS})?{_TICKET}")
 _EXCEPTION = re.compile(
     rf"(?P<prefix>除[了去]?)?(?P<subject>{_INDEX.pattern}|{_EDGE_INDEX.pattern})(?(prefix)[以之]?|[以之除])外"
 )
@@ -145,7 +145,7 @@ def undecided(question: str) -> bool:
 
 
 _STAGE = re.compile(rf"^(?:请|麻烦|帮我)?(先|然后|接着|再)(?:给我|帮我)?(?:来|选|配|做|挑|生成|给|加)?({_POS}){_TICKET}")
-_TOTAL = re.compile(rf"^(?:一共|共计|总共|合计|总计|共)({_POS}){_TICKET}$")
+_TOTAL = re.compile(rf"^(?:一共|共计|总共|合计|总计|共|加起来)(?:这)?({_POS}){_TICKET}(?=$|的|都|均|每|各|全|[红蓝])")
 _PER_PERSON = re.compile(rf"(?:每人|每位|每个人|各自?)(?:都)?(?:要|来|选|配|做|给|拿)?({_POS}){_TICKET}")
 
 
@@ -153,7 +153,7 @@ def staged_targets(parts: dict[str, str]) -> dict[int, tuple[int, ...]]:
     """Explicitly summed groups are additive, not alternative total counts."""
     if len(parts) < 3:
         return {}
-    total = _TOTAL.fullmatch(_text(parts[str(len(parts))]).strip(_EDGE))
+    total = _TOTAL.match(_text(parts[str(len(parts))]).strip(_EDGE))
     if not total:
         return {}
     groups = {}
@@ -187,6 +187,8 @@ def stages_match(question: str, spec: SolveSpec, evidence: list[str]) -> bool:
     for key, part in parts.items():
         if int(key) in groups:
             current = groups[int(key)]
+        elif _TOTAL.match(_text(part).strip(_EDGE)):
+            current = ()
         end += len(part)
         if current:
             spans.append((end - len(part), end, current))
@@ -212,7 +214,7 @@ def stated_count(rest: str) -> int | None:
     # A quantity per person describes a distribution. An explicit total
     # supplies the batch size. Never use the first person's share as it.
     totals = {_number(m[1]) for part in clauses(rest).values()
-              if (m := _TOTAL.fullmatch(part.strip().strip(_EDGE)))}
+              if (m := _TOTAL.match(part.strip().strip(_EDGE)))}
     if len(totals) > 1:
         raise ValueError("conflicting totals")
     if totals and (shares := _PER_PERSON.findall(rest)):
