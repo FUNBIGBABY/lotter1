@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-20 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI23 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-20 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI24 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI24 独立验收](../docs/AI24_ACCEPTANCE.md)**　产品接口和预算规则沿用 AI23。[离线计分](./tests/plan_acceptance.py)只接收脱敏判定。按首答证据确定可纠正失败，按网页最终交付确定是否挽回。复用 [AI11 逐步计分](./tests/agent_evaluation.py)校验历史任务，区分两次都用模型、都在本机处理和调用方式变化的任务。
 
 **[AI23 任务拆解与局部纠错](#ai23)**　经授权后在本题内限定能修改的条件，合并后重新核实全部提案。网页请求与回执字段不变。
 
