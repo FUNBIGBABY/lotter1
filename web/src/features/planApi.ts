@@ -2,7 +2,7 @@ import { AccountError } from '../data/accountRequest'
 import type { components } from '../data/api.generated'
 import { invalidPlan, planProblem } from '../domain/conditionPlan'
 import { live, personal } from '../trialModes'
-import { canRepairPlan, modes, type AgentMode, type Spending } from './agentBudget'
+import { available, canRepairPlan, modes, validSpending, type AgentMode, type Spending } from './agentBudget'
 import { providerError } from './assistantTrialApi'
 import { assistantPost } from './conversationApi'
 
@@ -14,7 +14,8 @@ export async function requestPlan(csrf: string, message: string, mode: AgentMode
   repair = false, spending?: Spending | null) {
   const problem = planProblem(message)
   if (problem) throw new AccountError(problem)
-  if (!live || !personal || !csrf || !Object.hasOwn(modes, mode) || message !== message.trim() ||
+  if (!live || !personal || !csrf || signal.aborted || !Object.hasOwn(modes, mode) || message !== message.trim() ||
+      !spending || !validSpending(spending) || available(spending) < modes[mode].reserve ||
       typeof repair !== 'boolean' || (repair && !canRepairPlan(mode, spending))) {
     throw new AccountError('助手状态已变化，请重新核实。')
   }

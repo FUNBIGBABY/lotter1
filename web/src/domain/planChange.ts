@@ -1,4 +1,5 @@
 import { agentTextLimit, periodCount, textProblem } from './assistantQuestion'
+import { unifiedEntry } from '../trialModes'
 
 export type PlanChange = {
   kind: 'edit' | 'undo' | 'compare'
@@ -59,7 +60,7 @@ function readEdit(query: PlanChange, words: string): PlanChange {
 
 // Read pure change requests only. A numbered ticket in a new batch, a recall
 // question and a single-ticket follow-up all have their own existing routes.
-export function parsePlanChange(text: string): PlanChange | undefined {
+export function parsePlanChange(text: string, unified = unifiedEntry): PlanChange | undefined {
   const line = text.normalize('NFKC').replace(/(\d)[\s,]+(?=\d)/g, '$1、').replace(/\s/g, '')
     .replace(/[,;。!?·]+$/, '').replace(/([红蓝])色球/g, '$1球')
   if (!line || /号码单|已(?:保)?存|草稿|偏好|策略|收藏|保存|上图/.test(line)) return
@@ -93,7 +94,10 @@ export function parsePlanChange(text: string): PlanChange | undefined {
     if (query.revision) return { kind, notice: '请只指定一个起始版本。' }
     query.revision = 1
   }
-  if (kind === 'edit') return readEdit(query, body.replace(first, ''))
+  if (kind === 'edit') {
+    const edit = body.replace(first, '')
+    return readEdit(query, unified ? edit.replace(/^([把将]?)(?:上次|刚才|刚刚)(?:你)?(?:推荐|生成|选出)(?=[红蓝])/, '$1') : edit)
+  }
   if (query.position) return { kind, notice: '撤销或对比以整组版本为单位，请只指定组号和版本。' }
   if (kind === 'undo') {
     const rest = body.replace(first, '')

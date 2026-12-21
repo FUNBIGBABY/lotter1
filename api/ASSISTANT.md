@@ -1,6 +1,8 @@
 # 拾彩本机助手试用
 
-2026-12-20 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI24 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+2026-12-21 · I01–I03、I07-A/B、I08–I12、L05–L06、AI01–AI25 · [开发计划](../docs/DEVELOPMENT_PLAN.md) · [产品规则](../docs/PRD.md#assistant) · [第 4 批迁移](./migrations/README.md#batch4) · [OpenAPI](./openapi.json)
+
+**[AI25 统一聊天入口](../docs/AI_UPGRADE.md#ai25)**　沿用 `/api/v1/me/conversations/plan`。在[原话核对](./app/plan_facts.py)中识别本条消息的共同初值、单注覆盖和被明确保留的球号。跨会话指代或缺少本题依据仍拒绝。见[正反例](./tests/test_plan_entry.py)和[本机模拟检查](./tests/check_live_questions.py)的 `--entry`、`--legacy-entry`。无需迁移，无模型、费率或历史授权变化。
 
 **[AI24 独立验收](../docs/AI24_ACCEPTANCE.md)**　产品接口和预算规则沿用 AI23。[离线计分](./tests/plan_acceptance.py)只接收脱敏判定。按首答证据确定可纠正失败，按网页最终交付确定是否挽回。复用 [AI11 逐步计分](./tests/agent_evaluation.py)校验历史任务，区分两次都用模型、都在本机处理和调用方式变化的任务。
 

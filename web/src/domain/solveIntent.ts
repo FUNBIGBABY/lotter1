@@ -1,6 +1,6 @@
 import type { components } from '../data/api.generated'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
-import { readRequest } from './assistantRequest'
+import { readRequest, ticketUnits } from './assistantRequest'
 export { localOnly as localSolveOnly } from './assistantRequest'
 
 export type SolveSpec = components['schemas']['SolveSpec']
@@ -170,9 +170,19 @@ export function parseSolveCondition(line: string): Part | string | undefined {
 // A positive generation request and at least one solver-specific signal are
 // required. Once admitted, consume every clause or ask for clarification.
 // Never silently erase a negative, a target index, or an unfamiliar limit.
+export type SolveProblem = { reason: 'unparsed' | 'incomplete' | 'quantity'; message: string }
+
 export function solveIntent(text: string, request = readRequest(text)): SolveSpec | string | undefined {
+  const result = parseSolve(text, request)
+  return typeof result === 'object' && 'reason' in result ? result.message : result
+}
+
+// Only a gap in the command grammar may be reinterpreted. All validation
+// failures remain terminal regardless of their user-facing wording.
+export function parseSolve(text: string, request: ReturnType<typeof readRequest>): SolveSpec | string | SolveProblem | undefined {
   if (request.declined) return
-  let line = (request.localOnly ? request.lookupText.normalize('NFKC') : request.line).replace(/\n/g, '')
+  const input = request.localOnly ? request.lookupText.normalize('NFKC') : request.line
+  let line = (request.unified ? ticketUnits(input) : input).replace(/\n/g, '')
     .replace(/每[一1]([注组])/g, '每$1')
     .replace(/(?:头[一1]|首)([注组])/g, '第一$1')
     .replace(/(?:任意|每|任|任何|任选)[二两2][注组]/g, '两两')
@@ -184,6 +194,14 @@ export function solveIntent(text: string, request = readRequest(text)): SolveSpe
   const first = line.matchAll(count).next().value
   if (!first) return
   const size = periodCount(first[1])
+  if (request.unified) {
+    // A second, equal number quantified by 都/均 is the subject of a
+    // shared rule. Never drop a second order, a subset or a new quantity.
+    const end = first.index! + first[0].length
+    line = line.slice(0, end) + line.slice(end)
+      .replace(/([,;。!?:])([\d一二三四五两]+)[注组](?:全都|都|均)/g,
+        (match, boundary, amount) => periodCount(amount) === size ? boundary + '每注' : match)
+  }
   if (size === 2) {
     if (/[一1]注(?:红球)?偏[大小]/.test(line)) return sizeHint
     // Only an explicitly requested pair makes “one … the other …” exhaustive.
@@ -198,7 +216,8 @@ export function solveIntent(text: string, request = readRequest(text)): SolveSpe
       !/^(?:请|要|来)?[\d零一二三四五六七八九十两]+[注组]/.test(line)) return
   const problem = textProblem(text, agentTextLimit)
   if (problem) return problem
-  if (!Number.isInteger(size) || size < 1 || size > 5 || line.match(count)?.length !== 1) return countHint
+  if (!Number.isInteger(size) || size < 1 || size > 5) return countHint
+  if (line.match(count)?.length !== 1) return { reason: 'quantity', message: countHint }
   const rules: Rule[] = []
   line = line.replace(count, '').replace(issue, '').replace(/上[一1]期|前[一1]期/g, '上期')
     .replace(/最近/g, '近').replace(livePeriodPattern, '')
@@ -214,9 +233,9 @@ export function solveIntent(text: string, request = readRequest(text)): SolveSpe
   while (line) {
     const scope = line.match(/^(?:第([\d零一二三四五六七八九十两]+)|每|各)[注组]/)
     if (scope) {
-      if (needsCondition) return targetHint
+      if (needsCondition) return { reason: 'incomplete', message: targetHint }
       target = scope[1] ? periodCount(scope[1]) : 0
-      if (!Number.isInteger(target) || target > size || (scope[1] && target < 1)) return targetHint
+      if (!Number.isInteger(target) || target > size || (scope[1] && target < 1)) return { reason: 'incomplete', message: targetHint }
       needsCondition = true
       line = line.slice(scope[0].length)
       continue
@@ -254,7 +273,11 @@ export function solveIntent(text: string, request = readRequest(text)): SolveSpe
     if (disjoint && !disjoint[1] && !disjoint[2] && (target || size < 2 || /期|开奖/.test(text))) {
       return '请说明红球是「任意两注不重复」，还是要「避开上期」的全部同色号码。'
     }
-    const token = disjoint ? part(disjoint, 'overlap', 0) : parseSolveCondition(line)
+    const shape = request.unified && needsCondition &&
+      line.match(/^([0-6零一二三四五六两])[个颗枚]([奇偶单双大小])(?:数|号|球)(?=[,;。!?]|$)/)
+    const token = shape ? part(shape, /[大小]/.test(shape[2]) ? 'small' : 'odd',
+      /[奇单小]/.test(shape[2]) ? periodCount(shape[1]) : 6 - periodCount(shape[1]))
+      : disjoint ? part(disjoint, 'overlap', 0) : parseSolveCondition(line)
     if (typeof token === 'string') return token
     if (token) {
       const { length, kind, values } = token
@@ -285,9 +308,9 @@ export function solveIntent(text: string, request = readRequest(text)): SolveSpe
       continue
     }
     const prefix = line.match(/^(?:[,、;。!?:]|请你?|麻烦|让|用|本机|本地|免费|DeepSeek|AI|帮我|给我|为我|我就?想要?|我要|想要|今天|只买|买|再|来|要求|要|选出?|生成|推荐|预测|配|挑|双色球|号码|球码|并且|同时|但是?|并|以及|且|和|也|的|都|各|满足|必须|一定|有|红球|根据|参考|基于|结合|按照?|过去|近|走势|统计|开奖|中奖球|中奖号码|数据|历史|当前|范围|顺便|顺带|(?:说说|说明|解释|看看|讲讲)(?:一下)?(?:选号|搭配)?(?:思路|理由|原因)|讲讲搭配|吧|吗|谢谢)/i)
-    if (!prefix) return unknown
+    if (!prefix) return { reason: 'unparsed', message: unknown }
     line = line.slice(prefix[0].length)
   }
   if (definesSize && !rules.some(rule => rule.kind === 'small')) return sizeHint
-  return rules.length && !soft && !needsCondition ? { count: size, rules } : unknown
+  return rules.length && !soft && !needsCondition ? { count: size, rules } : { reason: 'incomplete', message: unknown }
 }

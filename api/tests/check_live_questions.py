@@ -295,6 +295,40 @@ def interpretation_response(request: httpx.Request, *, replay: list[dict]) -> ht
                                         usage=dict(prompt_tokens=880, completion_tokens=120)))
 
 
+def entry_draws():
+    # Five hits in twenty for R08. The browser counts them from the synthetic rows.
+    return tuple([replace(draw, reds=(1, 4, 8, 10, 12, 33)) if i % 4 == 0 else draw
+                  for i, draw in enumerate(source)] for source in synthetic_pages())
+
+
+def entry_response(request: httpx.Request) -> httpx.Response:
+    """Independent proposals for public AI25 examples. No other task or retry is permitted."""
+    payload = json.loads(request.content)
+    assert [m["role"] for m in payload["messages"]] == ["system", "user"] and "tools" not in payload
+    user = json.loads(payload["messages"][1]["content"])
+    assert set(user) == {"clauses", "planning"}
+    question = "".join(user["clauses"].values())
+
+    def rule(kind, number, sources, targets=(0,)):
+        return dict(kind=kind, targets=list(targets), values=[number], soft=False, sources=sources)
+
+    if question == "三注蓝球原本都选04。想了想，只把中间那注换成13。三注红球都得带29。":
+        proposal = dict(status="ready", count=3, periods=None, rules=[
+            rule("keep_blue", 4, [1], [1, 3]), rule("keep_blue", 13, [1, 3], [2]),
+            rule("keep_red", 29, [4]),
+        ])
+    elif question == "帮忙给我一注，红球固定05、19。刚才的19改为24，05照旧。蓝球排除05。":
+        proposal = dict(status="ready", count=1, periods=None, rules=[
+            rule("keep_red", 5, [2, 3]), rule("keep_red", 24, [2, 3]), rule("avoid_blue", 5, [4]),
+        ])
+    else:
+        assert question == "来两注，按近18期看，红球每注奇数恰好占一半，蓝球别撞车。"
+        return interpretation_response(request, replay=[])
+    message = dict(role="assistant", content=json.dumps(proposal))
+    return httpx.Response(200, json=dict(model="deepseek-flash", choices=[dict(message=message, finish_reason="stop")],
+                                        usage=dict(prompt_tokens=880, completion_tokens=120)))
+
+
 def reply_response(request: httpx.Request) -> httpx.Response:
     body = json.loads(json.loads(request.content)["messages"][1]["content"])
     pick = dict(reds=[30, 12, 10, 5, 4, 1], blue=1)
@@ -469,6 +503,8 @@ def main():
     mode.add_argument("--replies", action="store_true", help="Exercise AI10 validation and read-only chart inspection")
     mode.add_argument("--journey", action="store_true", help="Exercise an AI11 local multi-turn journey with no model calls")
     mode.add_argument("--interpret", action="store_true", help="Exercise AI13–23 scoped corrections and approved local execution")
+    mode.add_argument("--legacy-entry", action="store_true", help="Exercise the legacy assistant entry with AI25 off")
+    mode.add_argument("--entry", action="store_true", help="Exercise AI25 ordinary submission through local verification")
     args = parser.parse_args()
     if not __debug__ or not (PUBLIC / "index.html").is_file():
         raise SystemExit("Enable assertions and build the live frontend first.")
@@ -478,6 +514,8 @@ def main():
     if args.interpret:
         replay = []
         provider = partial(interpretation_response, replay=replay)
+    if args.entry:
+        provider = entry_response
     if args.history:
         provider = history_response
     if args.solve:
@@ -488,10 +526,11 @@ def main():
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with personal_storage(args.pg_bin.resolve(), Path(folder) / "live", live=True) as storage:
-            draws = DrawMonitor(storage.cluster, download=interpretation_draws if args.interpret else synthetic_pages)
+            download = interpretation_draws if args.interpret else entry_draws if args.entry else synthetic_pages
+            draws = DrawMonitor(storage.cluster, download=download)
             assert draws.check() and draws.status().verified_count == 100
             agent = (args.agent or args.tools or args.plans or args.history or args.solve or args.revisions
-                     or args.replies or args.journey or args.interpret)
+                     or args.replies or args.journey or args.interpret or args.legacy_entry or args.entry)
             assistant = personal_assistant(False, provider_fixture=True, live=agent)
             assert assistant.deepseek_budget.snapshot()["attempts"] == 0
             api = make_site(storage, origin, assistant, updates=draws, public=PUBLIC)
@@ -522,7 +561,9 @@ def main():
                     script = "scripts/check-agent-journey.mjs"
                 if args.interpret:
                     script = "scripts/check-agent-interpret.mjs"
-                subprocess.run(["node", script, args.browser, origin],
+                if args.legacy_entry or args.entry:
+                    script = "scripts/check-agent-entry.mjs"
+                subprocess.run(["node", script, args.browser, origin, *(["legacy"] if args.legacy_entry else [])],
                                cwd=WEB, check=True, timeout=180, env={**os.environ, "SHICAI_L05_FIXTURE": marker})
                 if args.interpret:
                     assert not replay
@@ -531,8 +572,13 @@ def main():
                     reasons = api.state.assistant_report.snapshot()["http_process"]["reasons"]
                     assert reasons == {"PLAN_SCHEMA": 2, "PLAN_TARGET": 2}, reasons
             budget = assistant.deepseek_budget.snapshot()
-            if args.revisions or args.journey:
+            if args.revisions or args.journey or args.legacy_entry:
                 assert budget["attempts"] == budget["success"] == 0
+            elif args.entry:
+                # Per viewport: one late response, then three successful interpretations.
+                assert budget["attempts"] == budget["success"] == 8
+                assert budget["pending"] == budget["held_micro_cny"] == 0
+                assert budget["spending"]["day_estimated"] == 8 * (880 * 2 + 120 * 8)
             elif args.interpret:
                 # Per viewport: 7 legacy calls (including the rejected partial
                 # list), 1 immediate success, 2 repaired and 2 failed pairs,

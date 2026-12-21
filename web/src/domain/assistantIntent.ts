@@ -5,7 +5,7 @@ import { readRequest, queryDelta, type RequestFrame } from './assistantRequest'
 import { constrainEdit } from './conditionEdit'
 import { followQuestion, isBallEdit, type Follow, type Reference } from './assistantFollow'
 import { previousUnavailable, toolInstruction } from './assistantTools'
-import { solveIntent, type SolveSpec } from './solveIntent'
+import { parseSolve, type SolveProblem, type SolveSpec } from './solveIntent'
 import { historyFollowUp, historyRoute, localHistoryOnly, type HistoryRequest } from './historyQuery'
 import { hasResult, type Draw } from './draw'
 import { asksForInterpretation, continueLocal, continuesAnalysis, recentVerifiedRows } from './liveAnalysis'
@@ -17,7 +17,7 @@ import { strategyIntent, type StrategyIntent } from './strategyIntent'
 import { toTicket, type Ticket } from './tickets'
 import { pairedFrequency, trendQuery, type TrendQuery } from './trendQuery'
 
-type Context = ReturnType<typeof assistantContext> & {
+export type AssistantContext = ReturnType<typeof assistantContext> & {
   live: boolean
   deepseek: boolean
   draft: Draft
@@ -36,13 +36,13 @@ export type AssistantRoute =
   | { kind: 'preference'; value: Intent }
   | { kind: 'comparison'; value: PeriodComparison | string }
   | { kind: 'lookup'; value: TrendQuery | string }
-  | { kind: 'instruction'; value: Instruction | string }
+  | { kind: 'instruction'; value: Instruction | string; reason?: SolveProblem['reason'] | 'invalid' }
 
 const noPick = '当前对话没有可引用的候选号，请先生成一注或点选有号码的答复。'
 const noReply = '当前没有可引用的答复，请点「追问」或写明新问题和期数。'
 const cancelled = '已取消引用。请重新选择要追问的答复，或写明独立的新要求。'
 
-function conditionalPick(text: string, ctx: Context, spec: SolveSpec, draft: Draft, sample?: Reference): AssistantRoute {
+function conditionalPick(text: string, ctx: AssistantContext, spec: SolveSpec, draft: Draft, sample?: Reference): AssistantRoute {
   const avoid = spec.rules.some(rule => rule.kind === 'avoid_previous')
   const previous = avoid ? ctx.all.at(-1) : undefined
   if (avoid && (!previous || previous.code !== ctx.solver?.previousCode ||
@@ -55,7 +55,7 @@ function conditionalPick(text: string, ctx: Context, spec: SolveSpec, draft: Dra
   } }
 }
 
-function withContext(text: string, ctx: Context, follow: Follow | string, request: RequestFrame, addRules = false): AssistantRoute {
+function withContext(text: string, ctx: AssistantContext, follow: Follow | string, request: RequestFrame, addRules = false): AssistantRoute {
   if (typeof follow === 'string') return { kind: 'instruction', value: follow }
   const source = ctx.available.get(follow.reference)
   if (!source) return { kind: 'instruction', value: noReply }
@@ -82,8 +82,7 @@ function withContext(text: string, ctx: Context, follow: Follow | string, reques
 
 // The composer preview and submit button consume the same decision. No side
 // effects here: a local question, a clarification or a cancel cannot spend quota.
-export function routeAssistant(text: string, ctx: Context): AssistantRoute {
-  const request = readRequest(text)
+export function routeAssistant(text: string, ctx: AssistantContext, request = readRequest(text)): AssistantRoute {
   const route = dispatch(text, ctx, request)
   if (!ctx.live || route.kind !== 'instruction' || typeof route.value === 'string') return route
   const instruction = route.value
@@ -107,7 +106,7 @@ export function routeAssistant(text: string, ctx: Context): AssistantRoute {
     ...(request.output === 'analysis' && { draft: createHistory().present }) } }
 }
 
-function dispatch(text: string, ctx: Context, request: RequestFrame): AssistantRoute {
+function dispatch(text: string, ctx: AssistantContext, request: RequestFrame): AssistantRoute {
   const { live, deepseek, draft, history, all, selected, recent } = ctx
   const { line, generate, localOnly, declined } = request
   const lookupText = declined || localOnly ? request.lookupText : text
@@ -159,8 +158,9 @@ function dispatch(text: string, ctx: Context, request: RequestFrame): AssistantR
     }
   }
   if (live && line && ctx.solver) {
-    const spec = solveIntent(text, request)
-    if (typeof spec === 'string') return { kind: 'instruction', value: spec }
+    const spec = parseSolve(text, request)
+    if (typeof spec === 'string') return { kind: 'instruction', value: spec, reason: 'invalid' }
+    if (spec && 'reason' in spec) return { kind: 'instruction', value: spec.message, reason: spec.reason }
     if (spec) {
       if (selected) return { kind: 'instruction', value: '新方案不引用原注，请先取消引用。' }
       return conditionalPick(text, ctx, spec, draft)

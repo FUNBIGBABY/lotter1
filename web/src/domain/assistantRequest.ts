@@ -1,4 +1,5 @@
 import { livePeriodPattern, periodCount } from './assistantQuestion'
+import { unifiedEntry } from '../trialModes'
 
 // Facts about the request, independent of the selected provider and of how
 // many turns are available. A draw window describes evidence, never an action.
@@ -37,10 +38,17 @@ const query = /统计|查询|查一?下|查查|开奖|分析|解读|解释|说�
 const readOnly = /只(?:想|需要|需|要)?(?:查|统计|分析|解读|解释|了解|问)/
 const existing = /生日|记住|偏好|号码单|已存|查重|第.+[注组]|(?:上|这|那)一?[注组]|刚才|刚刚|不变|不动|别动|换掉|改成|改为/
 
-export function readRequest(text: string) {
+// Only the command grammar sees equivalent ticket units. Keep the actual
+// message intact for privacy checks, consent, the API and every quotation.
+export function ticketUnits(line: string) {
+  return line.replace(/([\d零一二三四五六七八九十百两每各])[张份套](?!图|表|纸|数据|记录|报告)/g, '$1注')
+}
+
+export function readRequest(text: string, unified = unifiedEntry) {
   const line = compact(text)
   const restricted = localOnly(line)
-  const clauses = line.split(/[,;。!?\n]/).filter(Boolean)
+  const commands = unified ? ticketUnits(line) : line
+  const clauses = commands.split(/[,;。!?\n]/).filter(Boolean)
   const clean: string[] = []
   let declined = false
   let wants = false
@@ -57,7 +65,8 @@ export function readRequest(text: string) {
     if (amount && !/是否|能中|中了|中奖的|之前的|选的|刚才的/.test(positive)) {
       count ??= periodCount(amount[1])
       const prefix = positive.slice(0, amount.index)
-      if (verb.test(prefix) || !prefix || /^(?:请|麻烦|帮忙|劳驾|随机|随便|双色球|想试试)$/.test(prefix)) wants = true
+      if (verb.test(prefix) || !prefix || unified && /(?:做|弄|搭|开)$/.test(prefix) ||
+          /^(?:请|麻烦|帮忙|劳驾|随机|随便|双色球|想试试)$/.test(prefix)) wants = true
     }
     if (pickVerb.test(positive) || /(?:帮我|给我|为我)(?:挑|配|选)(?!的|过)|生成一期|预测最有可能的[一1]注/.test(positive)) wants = true
   }
@@ -66,10 +75,10 @@ export function readRequest(text: string) {
   const repeating = !reset && (repeatRules.test(line) ||
     /(?:跟|和)(?:刚才|上次|上一?[注组])一样/.test(line) && /再来|再选|要求|条件|规则/.test(line) ||
     remainder.includes('再') && replay.test(remainder))
-  const generate = wants && !declined && !existing.test(line)
+  const generate = wants && !declined && !existing.test(commands)
   const output: Output | undefined = declined ? 'analysis' : generate ? 'ticket' :
     !wants && count === undefined && query.test(line) ? 'analysis' : undefined
-  return { line, localOnly: restricted, declined, generate, count, output, reset, repeating,
+  return { line, unified, wants, localOnly: restricted, declined, generate, count, output, reset, repeating,
     repeatOnly: repeating && replay.test(remainder), lookupText: clean.join('，') }
 }
 

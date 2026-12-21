@@ -2,7 +2,7 @@ import type { components } from '../data/api.generated'
 import type { Instruction } from './assistantCommands'
 import { agentTextLimit, livePeriodPattern, periodCount, textProblem } from './assistantQuestion'
 import { readRequest } from './assistantRequest'
-import { editsPriorTicket, reviewCoverage, scopeMismatch, unresolvedSubject } from './planScope'
+import { planOrigin, reviewCoverage, scopeMismatch, unresolvedColor, unresolvedSubject } from './planScope'
 import { previousUnavailable } from './assistantTools'
 import { hasResult, type Draw } from './draw'
 import { recentVerifiedRows } from './liveAnalysis'
@@ -83,18 +83,27 @@ export const repairFocus: Record<RepairReason, string> = {
   conflict: '每注和整组的必选要求',
 }
 
-export function planProblem(message: string) {
-  if (!message.trim()) return '请先输入新选号的要求，例如「两注，各留三个奇数，蓝球不要重样」。'
+// The composer, network boundary and response review use the same policy.
+// A nonempty problem always stops planning; the reason drives routing.
+export function planAdmission(message: string, request = readRequest(message)) {
+  if (!message.trim()) return { reason: 'empty', problem: '请先输入新选号的要求，例如「两注，各留三个奇数，蓝球不要重样」。' } as const
   const problem = textProblem(message, agentTextLimit)
-  if (problem) return problem
-  const request = readRequest(message)
-  if (request.localOnly) return '已按要求留在本机。请用发送键查询或按条件选号。'
-  if (request.declined) return '本次不选号，未发送给 AI。查数或分析请用发送键。'
-  if (unresolvedSubject(request.line)) return '请先明确条件适用于哪几注，未发送给 AI。'
-  if (request.repeatOnly || editsPriorTicket(request.line)) {
-    return '理解条件只用于新选号。要沿用条件或改号，请用发送键。'
+  if (problem) return { reason: 'invalid', problem } as const
+  if (request.localOnly) return { reason: 'local', problem: '已按要求留在本机。请用发送键查询或按条件选号。' } as const
+  if (request.declined) return { reason: 'declined', problem: '本次不选号，未发送给 AI。查数或分析请用发送键。' } as const
+  if (request.unified && unresolvedColor(request.line)) {
+    return { reason: 'color', problem: '请确认球色，要选红球还是蓝球？' } as const
   }
-  return ''
+  if (unresolvedSubject(request.line)) return { reason: 'subject', problem: '请先明确条件适用于哪几注，未发送给 AI。' } as const
+  const origin = planOrigin(request.line, request.unified)
+  if (request.repeatOnly || origin === 'prior') {
+    return { reason: 'prior', problem: '理解条件只用于新选号。要沿用条件或改号，请用发送键。' } as const
+  }
+  return { reason: origin, problem: '' } as const
+}
+
+export function planProblem(message: string) {
+  return planAdmission(message).problem
 }
 
 function exactKeys(value: object, keys: string[]) {

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ChartNoAxesColumn, ChevronDown, Layers, RefreshCw, Reply as ReplyIcon, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import type { components } from '../data/api.generated'
-import { live, personal } from '../trialModes'
+import { live, personal, unifiedEntry } from '../trialModes'
 import { compareTickets, constraints, describe, prompts, type Command, type Instruction } from '../domain/assistantCommands'
 import type { ConditionEvidence } from '../domain/assistantContext'
 import type { PlanGapNotice } from '../domain/conditionPlan'
@@ -59,10 +59,9 @@ export type ChatEntry = Turn | StrategyTurn | { label: string; local: TrendQuery
 type Props = {
   view: ReturnType<typeof useReplyView>
   planReview?: ReactNode
-  changePreview?: boolean
+  entryPreview?: string
   changeBusy?: boolean
   onChangePlan?: (action: 'edit' | 'undo' | 'compare', turn: Turn) => void
-  planPreview?: boolean
   groups?: Map<string, number>
   mode: 'DeepSeek 试用' | '本机模拟' | '模式待核实'
   generation: number
@@ -271,6 +270,15 @@ export function AssistantChat(props: Props) {
   } }
   return <dialog className="assistant-chat" aria-label="拾彩选号助手" ref={dialog}
     onCancel={event => { event.preventDefault(); onClose() }}
+    onClickCapture={event => {
+      // The first click can dismiss a modal. Its second click may land on
+      // a different chat button (or the backdrop) underneath the modal.
+      if (unifiedEntry && event.detail > 1 && (event.target === dialog.current ||
+          event.target instanceof Element && event.target.closest('button'))) {
+        event.stopPropagation()
+        event.preventDefault()
+      }
+    }}
     onClick={event => { if (event.target === dialog.current) onClose() }}>
     <div className={live ? 'chat-sheet live-chat' : 'chat-sheet'}>
       <header>
@@ -312,7 +320,8 @@ export function AssistantChat(props: Props) {
           </div>
           <p>对比、统计和按频次取号在本机完成，不计次数。{props.mode === 'DeepSeek 试用' &&
             (props.agent ? '请求 DeepSeek 按用量计费。生成一注后可追问「为什么这么选？」' : '请求 DeepSeek 按用量计费。可接着问「那换成近 30 期呢？」')}</p>
-          {props.onPlan && <p>要求比较多时，输入后点「AI 理解条件」。先核对每条要求，再在本机生成。</p>}
+          {props.onPlan && <p>{unifiedEntry ? '可直接发送选号要求，也可点「AI 理解条件」。外发前先确认，核对条件后再在本机生成。'
+            : '要求比较多时，输入后点「AI 理解条件」。先核对每条要求，再在本机生成。'}</p>}
           {props.agent && <p>比较后可问「让 AI 解读一下」，再问「那蓝球呢？」。每次解读前会确认范围和费用。</p>}
           <p>{props.temporary ? '临时对话不存档。' : '普通对话保存在本机，提问原文和免费统计不存档。'}</p>
           {props.navigation && <p>想看之前的号码，可以问「刚才那组第二注的蓝球是多少？」。本机回看不计费。</p>}
@@ -347,9 +356,7 @@ export function AssistantChat(props: Props) {
         <div className="chat-credit">
           <strong>{props.remaining}</strong>{props.reload}
           {props.agent}
-          {props.view.preview ? <div className="agent-preview">{props.view.preview}</div> :
-          props.changePreview ? <div className="agent-preview">本机版本操作 · 免费</div> :
-          props.planPreview ? <div className="agent-preview">本机回看 · 不计费</div> :
+          {props.entryPreview ? <div className="agent-preview">{props.entryPreview}</div> :
           props.solvePreview ? <div className="agent-preview">条件选号 · {props.solvePreview} 注 · 本机免费</div> :
           props.historyPreview ? <div className="agent-preview">AI 历史分析 · 确认后计费</div> :
           props.agent ? (props.batchPreview || props.strategyPreview || props.localPreview) &&

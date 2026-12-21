@@ -1,4 +1,5 @@
 import type { components } from '../data/api.generated'
+import { unifiedEntry } from '../trialModes'
 import { isBallEdit } from './assistantFollow'
 import { livePeriodPattern, periodCount } from './assistantQuestion'
 import { ballClauses, normalizeBallChoices } from './ballClauses'
@@ -141,6 +142,22 @@ export function unresolvedSubject(line: string) {
     pending.test(line) && /注序|序号|顺序|位置|哪|分配|其中|给谁|先挑|先选/.test(line))
 }
 
+export function unresolvedColor(line: string) {
+  return /球色|颜色|红[色球号]?(?:还是|或(?:者)?|跟|和|、|与)蓝|蓝[色球号]?(?:还是|或(?:者)?|跟|和|、|与)红/.test(line) &&
+    (pending.test(line) || /没(?:有|想)?决定|未决定|没确定|不确定|没想清楚|没选好/.test(line))
+}
+
+// The command parser counts all quantities. A named subset (e.g. 前两注)
+// or a complete sequence of batches can instead account for the extra
+// numbers. Ambiguous alternatives must still be clarified locally.
+export function groupedSelection(line: string) {
+  const staged = scopeLine(line)
+  const totals = [...markers(staged)].filter(m => m[5])
+  if (totals.length !== 1) return false
+  const size = periodCount(totals[0][5])
+  return size > 1 && !!subjects(staged, size)?.named.size
+}
+
 // A recipient can follow its condition. Bind only the trailing clause,
 // leaving previous conditions with their original subject.
 const recipient = /(?:只|仅)?(?:分配|指定|安排|分|交|放|加|留|塞|配|用|归|适用)?(?:给|在|到|进|入|由|归|用于|放|加)$/
@@ -258,10 +275,11 @@ const replacementBall = /^的?([红蓝])[色球号]?[改换][成为定选用](\d
 // A self-correction can mention a number instead of repeating the colour.
 // Accept a local reference only when the immediately preceding requirement
 // uniquely contains the retracted value. Never search earlier chat turns.
-function itemRevision(line: string) {
+function itemRevision(line: string, unified = unifiedEntry) {
   const named = /[,;。!?\n](?:(?:刚才|刚刚|前面|之前)(?:说|写|提到)的)?(?:那个|那颗)?(\d{1,2})号?(?:(?:说|写|打|输|填|搞)错|作废|撤回|不要)了?[,;。!?\n]?(?:[把将]?它|([红蓝])[球色号]?)?[换改][成为用选定](\d{1,2})(?=$|[,;。!?\n])/.exec(line)
   const pair = /[,;。!?\n](?:把|将)?(?:([红蓝])[球色号]?)?(\d{1,2})号?[改换][成为用选定](?:([红蓝])[球色号]?)?(\d{1,2})号?(?=$|[,;。!?\n])/.exec(line)
-  const correction = named ?? pair
+  const pointed = unified && /[,;。!?\n](?:把|将)?(?:刚才|刚刚)(?:说|写|提到)?的(?:([红蓝])[球色号]?)?(\d{1,2})号?[改换][成为用选定](?:([红蓝])[球色号]?)?(\d{1,2})号?(?:,(\d{1,2})号?(?:照旧|不变|保留))?(?=$|[,;。!?\n])/.exec(line)
+  const correction = named ?? pair ?? pointed
   if (!correction) return
   const parts = line.slice(0, correction.index).split(clauseEnd)
   if (retraction.test(parts.at(-1)!)) parts.pop()
@@ -273,11 +291,15 @@ function itemRevision(line: string) {
   const from = Number(named ? named[1] : correction[2]), to = Number(named ? named[3] : correction[4])
   const colors = named ? [named[2]] : [correction[1], correction[3]]
   const [old] = rules
+  const retained = correction[5]
   if (!complete || rules.length !== 1 || old.soft || !old.kind.startsWith('keep_') ||
       colors.some(color => color && old.kind !== (color === '红' ? 'keep_red' : 'keep_blue')) ||
       (old.kind === 'keep_blue' && old.values.length !== 1) ||
+      (retained && (Number(retained) === from || !old.values.includes(Number(retained)))) ||
       !old.values.includes(from) || old.values.includes(to) || to < 1 ||
       to > (old.kind.endsWith('blue') ? 16 : 33)) return
+  if (pointed && (new Set(old.values).size !== old.values.length || parts.slice(0, -1).some(part =>
+    /[红蓝]/.test(part) && part.match(/\d+/g)?.some(n => Number(n) === from)))) return
   return { from, to, source, kind: old.kind, phrase: correction[0] }
 }
 
@@ -299,20 +321,34 @@ function hasEdit(line: string) {
   return isBallEdit(content) || /[红蓝][色球号]?改[定选用]\d|修改.*(?:号码单|收藏|方案|红球|蓝球)/.test(content)
 }
 
-export function editsPriorTicket(line: string) {
-  return hasEdit(line) && !scopedNewBatch(line)
+const priorPlan = /上[一1]?(?:次|回)(?!开奖)|上一?版|旧方案|原方案|先前|之前的|前面那|已存|号码单|收藏|沿用|同上|第[\d一二三四五六七八九十两]+版|(?:刚才|刚刚)(?:你|的|推荐|生成|选)|(?:这|那|上)[一1]?[注组套张]/
+// A group number alone can be the subject of a new rule. Copying from
+// a numbered plan, or asking for its numbers, needs an existing reference.
+const numberedReference = /(?:参[考照]|照搬|按照?|套用|复制|(?<![注组份套张])[跟和同])第[\d一二三四五六七八九十百两]+(?:组|套|个?方案)(?=方案|的|红|蓝|号码|一样|相同|一致|照旧|$|[,;。!?\n])/
+const refersToPlan = (line: string) => priorPlan.test(line) || numberedReference.test(line)
+const relativePosition = (line: string) => line.replace(/(中间|最后|首|末)那(?=[一1]?[注组份套张])/g, '$1')
+
+// Use only explicit evidence from this message. A named group such as
+// “中间那注” is local only when its initial choice and revision are proven.
+export function planOrigin(line: string, unified = unifiedEntry) {
+  const editing = hasEdit(line)
+  if (editing && scopedNewBatch(line, unified)) return 'revision'
+  if (editing || (unified && refersToPlan(relativePosition(line)))) return 'prior'
+  return 'plain'
 }
 
-function scopedNewBatch(line: string) {
+function scopedNewBatch(line: string, unified: boolean) {
   const total = [...markers(line)].find(m => m[5])
   if (!total) return false
   const lead = line.slice(0, total.index)
   if (lead && !/(?:给我?|生成|做|出|来|推荐|选|配|凑|挑|想要|帮[忙我]想|安排|弄|整|开)(?:出|一共|总计|全新|新的?|一下|双色球|号码)*(?:共)?$/.test(lead)) return false
   const count = periodCount(total[5])
-  const change = count === 1 && itemRevision(line)
+  const change = count === 1 && itemRevision(line, unified)
   const normalized = conditionalExclusions(change ? line.replace(change.phrase, '') :
     (count === 1 ? singleRevision(line)?.rest : undefined) ?? line)
-  if (/上次|刚才|刚刚|之前|原来|原有|原先|原注|原方案|旧号|现有|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(normalized) ||
+  const rest = unified ? relativePosition(normalized) : normalized
+  if (unified && refersToPlan(rest)) return false
+  if (/上次|刚才|刚刚|之前|原来|原有|原先|原注|原方案|旧号|现有|已有|已存|已选|修改|改掉|换掉|只改|只换|不动|不变|(?:这|那|上)[一二两三四五1-5]?[注组份套张]/.test(rest) ||
       /号码单|收藏|前一[注组份套张]|照旧|沿用|同上/.test(normalized)) return false
   if (normalized !== line) {
     return count >= 1 && count <= 5 && !hasEdit(normalized)
@@ -323,8 +359,8 @@ function scopedNewBatch(line: string) {
   if (!parts) return false
   // A bare quantity can describe an existing group. Require a self-contained
   // change to an earlier choice when there is no new-selection verb.
-  if (!lead) return parts.segments.some((part, i) =>
-    i > 0 && parts.named.has(part.targets) && !!revisedGroup(parts.segments[i - 1], part))
+  if (!lead || rest !== normalized) return parts.segments.some((part, i) =>
+    i > 0 && parts.named.has(part.targets) && !!revisedGroup(parts.segments[i - 1], part, unified))
   return parts.segments.some(p => p.targets !== all)
 }
 
@@ -387,6 +423,7 @@ function readConditions(text: string, blueTopic = false, context: Context = {}) 
       continue
     }
     const clean = normalizeBallChoices(conditionalExclusions(clause)).replace(preference, '').replace(mandatory, '')
+      .replace(/^([红蓝]球?)(?:都|全部|均)?得带(?=\d)/, '$1保留')
       .replace(/^(?:[2-5两二三四五]个|所有号码)(?=全都|统统|全部|都)/, '')
       .replace(/([红蓝])(?:色的?|号)球?/g, '$1球')
       .replace(/([红蓝]球)(?:里|中|先|都|全|全部|均)*(?:定为?|用|选|要有|保留|固定为?)(?=\d)/, '$1保留')
@@ -447,10 +484,11 @@ function readConditions(text: string, blueTopic = false, context: Context = {}) 
 
 // A change without a colour requires a unique prior positive selection.
 const replacement = /^(?:的|只|就)?(?:([红蓝])[色球号]?|把?它)?[改换][成为定选用](\d{1,2})号?$/
-function revisedBall(source: string, changed: string) {
+function revisedBall(source: string, changed: string, unified = unifiedEntry) {
   const next = changed.match(replacement)
   if (!next) return
-  const tentative = source.match(tentativeBall)
+  const tentative = source.match(tentativeBall) ?? (unified &&
+    source.match(/^的?([红蓝])[色球号]?(?:原本|本来|起初|最初)(?:全都|都|均)?(?:定|固定|选|用|留)(?:为|在)?(\d{1,2})号?$/))
   const parsed = readConditions(tentative ? tentative[1] + '球保留' + tentative[2] : source)
   const [old] = parsed.rules
   if (!old || !['keep_red', 'keep_blue'].includes(old.kind)) return
@@ -461,11 +499,14 @@ function revisedBall(source: string, changed: string) {
   return { old: { ...old, source }, next: { ...old, values: [Number(next[2])], source: changed } }
 }
 
-function revisedGroup(before: Segment, after: Segment) {
+function revisedGroup(before: Segment, after: Segment, unified = unifiedEntry) {
   if (before.targets !== all && !after.targets.every(i => before.targets.includes(i))) return
   const prior = before.text.split(clauseEnd).filter((s, i, parts) => s || i === parts.length - 1)
-  if (prior.pop() !== '' || prior.length !== 1 && !(prior.length === 2 && retraction.test(prior[1]))) return
-  return revisedBall(prior[0], after.text.split(clauseEnd, 1)[0])
+  const prefix = prior.pop()
+  if (prefix !== '' && !(unified && prefix && /^(?:只|仅|就)?[把将]$/.test(prefix))) return
+  if (prior.length !== 1 && !(prior.length === 2 && (retraction.test(prior[1]) ||
+      unified && /^(?:想了想|再想想|考虑了下|考虑了一下)$/.test(prior[1])))) return
+  return revisedBall(prior[0], after.text.split(clauseEnd, 1)[0], unified)
 }
 
 // Follow the group being changed, not merely the last group mentioned.
@@ -575,9 +616,15 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
       { kind: 'distinct_blue', target: 0, soft: false, values: [], source })
   }
   let complete = true, blueTopic = false
+  const amendments = new Map<Segment, string>()
   let selection: Fact | undefined
   for (const [index, segment] of scope.segments.entries()) {
-    const { text, targets } = segment
+    const { targets } = segment
+    // Once bound, the replacement itself is a known condition. Do not let
+    // it mark the rest of an otherwise complete message as unverified.
+    const change = reviewed && spec.count === 1 && itemRevision(segment.text)
+    const text = change && unifiedEntry ? segment.text.replace(change.phrase, change.phrase[0])
+      : segment.text.slice(amendments.get(segment)?.length ?? 0)
     const inheritBlue = blueTopic && scope.named.has(targets)
     if (reviewed) blueTopic = nextBlueTopic(text, index === 0, blueTopic)
     const next = scope.segments[index + 1]
@@ -594,6 +641,7 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
       const change = revisedGroup(segment, successor)
       if (change) {
         const { old, next: replacement } = change
+        if (unifiedEntry && replacement.source) amendments.set(successor, replacement.source)
         if (spec.rules.some(r => r.kind === old.kind && r.values.includes(old.values[0]) &&
             (!r.target || successor.targets.includes(r.target)))) return colors
         const initial = targets === all ? Array.from({ length: spec.count }, (_, i) => i + 1) : targets
@@ -623,7 +671,6 @@ export function scopeMismatch(line: string, spec: SolveSpec, evidence: string[],
     if (reviewed && individual.complete && individual.rules.length === 1 && ball.test(individual.rules[0].kind) &&
         /[,;。!?\n]$/.test(text) && (shared < 0 || shared === text.length - 1) &&
         targets !== all) selection = individual.rules[0]
-    const change = reviewed && spec.count === 1 && itemRevision(text)
     if (change) {
       const original = [...individual.rules, ...common.rules].find(r =>
         r.source === change.source && r.kind === change.kind && r.values.includes(change.from))

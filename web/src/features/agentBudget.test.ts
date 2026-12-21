@@ -98,6 +98,25 @@ it.each([true, false])('纠错开关 %s 只改变当次理解授权，网页只�
   })
 })
 
+it.each(['只在本机处理，帮我选两注，每注三个奇数。', '只查最近20期红球08开过几次，别给我选号。',
+  '来一注，锁定07，球色还没决定。', '把上次推荐的第二注蓝球换成13。'])(
+  '规划请求边界复核禁止外发、只读、待定及历史引用 %s', async message => {
+    for (const repair of [true, false]) {
+      await expect(requestPlan(csrf, message, 'smart', controller.signal, repair, spending)).rejects.toThrow()
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+it('首次理解也要有足额预留和有效授权，停止后不启动', async () => {
+  const text = '来两注，蓝球别撞车'
+  const day = modes.smart.reserve - 1
+  const low = { ...spending, day_remaining: day, day_estimated: spending.day_limit - day,
+    month_estimated: spending.day_limit - day, month_remaining: spending.month_limit - spending.day_limit + day }
+  await expect(requestPlan(csrf, text, 'smart', controller.signal, false, low)).rejects.toThrow()
+  await expect(requestPlan(csrf, text, 'smart', AbortSignal.abort(), false, spending)).rejects.toThrow()
+  expect(fetchMock).not.toHaveBeenCalled()
+})
+
 it('理解接口无法核实时提示保留输入和核对费用，不猜测缺失条件或付费次数', async () => {
   const id = crypto.randomUUID()
   fetchMock.mockResolvedValueOnce(Response.json({

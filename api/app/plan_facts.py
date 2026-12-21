@@ -291,10 +291,18 @@ class _BallContext:
 _TENTATIVE = re.compile(
     r"([红蓝])(?:色|球|号)?(?:本来?想|原[本来]?想|原[本来]?打算|原计划)(?:定|固定|选|用|留)(?:为|在)?(\d{1,2})号?"
 )
+_INITIAL_GROUP = re.compile(
+    rf"^({_NUM}{_TICKET}的?[红蓝][球号色]?)(?:原本|本来|起初|最初)(?=(?:都|均)(?:固定|选|用|留))"
+)
+_PRIOR_TICKET = re.compile(
+    r"上[一1]?(?:次|回)(?!开奖)|之前|前面那|(?:旧|原|上一?)(?:方案|票|版|注)|已存|号码单|沿用|同上"
+    rf"|[这那上](?:{_NUM})?{_TICKET}"
+)
 _RETRACT = re.compile(r"算了|等等|不对|作废|撤回|我改主意了")
 _REPLACEMENT = re.compile(
     r"(?:只[有是]?|仅|就|则|再)?(?:把|将)?的?(?:(?P<colour>[红蓝])(?:色|球|号)?(?:里的?|的)?|它)?"
-    r"(?:其中的?|原来[的用]?|原先的?|原本的?|从)?(?:(?P<old>\d{1,2})号?)?"
+    r"(?:其中的?|原来[的用]?|原先的?|原本的?|从|(?P<point>(?:刚才|刚刚)(?:说|写|提到)?的))?"
+    r"(?:(?P<old>\d{1,2})号?)?"
     r"(?:改|换)(?:为|成|定|选|用)(?P<new>\d{1,2})号?(?:,(?P<retain>\d{1,2})(?:还要|不变|保留|照旧))?"
 )
 _RETIRED_VALUE = re.compile(r"(?:(?:刚才|刚刚|前面|之前)(?:说|提到|写)的)?(?:那个|那颗)?(\d{1,2})号?"
@@ -329,9 +337,16 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
     active: dict[int, tuple[Fact, frozenset[int]]] = {}
     all_slots = frozenset(range(1, count + 1))
     previous_targets = frozenset()
+    # Read relative positions first. A centered slot is not a reference
+    # to a previous ticket, even if its surface form includes 那注.
+    standalone = not _PRIOR_TICKET.search(scope("".join(parts.values()), count).rest)
     for key, part in parts.items():
         n = int(key)
         current = _text(part).strip(_EDGE)
+        # Only a stated group, colour and common initial choice can
+        # supply this binding. Keep the verbatim clause for source checks.
+        if standalone:
+            current = _INITIAL_GROUP.sub(r"\1", current)
         clause = scope(current, count)
         text = clause.rest.replace(" ", "").removeprefix("的")
         inherited = previous_targets if n > 1 and parts[str(n - 1)].rstrip().endswith(("，", ",")) else frozenset()
@@ -380,6 +395,11 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
             continue
         previous, = candidates
         old, group = active[previous]
+        # A pointed number must be present in the immediately preceding
+        # choice. No intervening clause or model citation supplies history.
+        if new["point"] and (not standalone or count != 1 or not new["old"] or previous != n - 1
+                             or len(set(old.values)) != len(old.values)):
+            continue
         # Removing a member of a multi-value selection from only some
         # tickets would require two separate residual groups.
         if len(old.values) > 1 and (not literal or group != changed):
@@ -403,6 +423,8 @@ def _changes(parts: dict[str, str], count: int, source: SourceFacts) -> dict[int
             changes[previous] = Requirement(old, tuple(sorted(remaining)), (previous,))
         if named:
             source.local_references.add(n - 1)
+        if new["point"]:
+            source.local_references.add(n)
         sources = (previous, n - 1, n) if named else ((previous, n) if not new["colour"] or literal else (n,))
         if len(sources) > 1:
             source.dependencies[n] = sources[:-1]
